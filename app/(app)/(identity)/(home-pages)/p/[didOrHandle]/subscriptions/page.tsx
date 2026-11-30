@@ -1,4 +1,4 @@
-import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { getSubscriptions } from "actions/reader/getSubscriptions";
 import { ProfileSubscriptionsContent } from "./SubscriptionsContent";
 
@@ -8,7 +8,7 @@ export default async function ProfileSubscriptionsPage(props: {
   const params = await props.params;
   const didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  const did = await resolveDid(didOrHandle);
+  const did = await resolveVerifiedDid(didOrHandle);
   if (!did) return null;
 
   const { subscriptions, nextCursor } = await getSubscriptions(did);

@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { getProfileComments } from "./getProfileComments";
 import { ProfileCommentsContent } from "./CommentsContent";
 
@@ -9,7 +9,7 @@ export default async function ProfileCommentsPage(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  const did = await resolveDid(didOrHandle);
+  const did = await resolveVerifiedDid(didOrHandle);
   if (!did) return null;
 
   return (

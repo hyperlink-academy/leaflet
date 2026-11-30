@@ -1,4 +1,4 @@
-import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { fallbackProfile } from "src/identity/fallbackProfile";
 import { blockedAmong } from "src/review/blocked";
 import { NotFoundLayout } from "components/PageLayouts/NotFoundLayout";
@@ -34,7 +34,7 @@ export async function generateMetadata(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveVerifiedDid(didOrHandle);
   if (!did) return { title: "Profile - Leaflet" };
 
   let profileData = await getCachedProfileData(did);
@@ -75,7 +75,7 @@ async function ProfilePageLayoutInner(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveVerifiedDid(didOrHandle);
   if (!did) {
     return (
       <NotFoundLayout>
