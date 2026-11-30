@@ -1,4 +1,5 @@
 import { idResolver } from "src/identity";
+import { fallbackProfile } from "src/identity/fallbackProfile";
 import { blockedAmong } from "src/review/blocked";
 import { NotFoundLayout } from "components/PageLayouts/NotFoundLayout";
 import { supabaseServerClient } from "supabase/serverClient";
@@ -41,9 +42,7 @@ export async function generateMetadata(props: {
   }
 
   let profileData = await getCachedProfileData(did);
-  let { profile } = profileData.result;
-
-  if (!profile) return { title: "Profile - Leaflet" };
+  let profile = profileData.result.profile ?? (await fallbackProfile(did));
 
   const displayName = profile.displayName;
   const handle = profile.handle;
@@ -107,9 +106,8 @@ async function ProfilePageLayoutInner(props: {
       </NotFoundLayout>
     );
   let profileData = await getCachedProfileData(did);
-  let { publications, profile } = profileData.result;
-
-  if (!profile) return null;
+  let { publications } = profileData.result;
+  let profile = profileData.result.profile ?? (await fallbackProfile(did));
 
   let displayName = profile.displayName || profile.handle;
 

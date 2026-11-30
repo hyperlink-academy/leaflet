@@ -51,6 +51,7 @@ import { DatePicker, TimePicker } from "components/DatePicker";
 import { Popover } from "components/Popover";
 import { useLocalizedDate } from "src/hooks/useLocalizedDate";
 import { useHasPageLoaded } from "components/InitialPageLoadProvider";
+import { useToaster } from "components/Toast";
 import { Separator } from "components/Layout";
 import { StandardSiteExternalEmbed } from "components/Blocks/BlueskyPostBlock/BskyEmbed";
 
@@ -154,6 +155,7 @@ const PublishPostForm = (
         : { bluesky: true, postToReaders: true, email: true, quiet: false },
     );
   let [isLoading, setIsLoading] = useState(false);
+  let toaster = useToaster();
   const nothingSelected =
     !shareState.bluesky &&
     !shareState.postToReaders &&
@@ -345,18 +347,37 @@ const PublishPostForm = (
       ? editorStateToFacetedText(editorStateRef.current)
       : [];
     if (shareState.bluesky && !shareState.quiet) {
-      let bskyResult = await publishPostToBsky({
-        facets: facets || [],
-        text: text || "",
-        url: post_url,
-        document_record: result.record,
-        rkey: result.rkey,
-        // For publications the post must be authored by the owner's PDS (where
-        // the record lives); standalone publishes leave this undefined.
-        ownerDid: props.publication_uri ? props.publicationOwnerDid : undefined,
-        langs: viewerPostLangs(),
-      });
-      if (!bskyResult.success && isOAuthSessionError(bskyResult.error)) {
+      // The post is already published by now, so a Bluesky failure must still
+      // land the author on the success screen rather than leave them stuck.
+      let bskyResult: Awaited<ReturnType<typeof publishPostToBsky>> | null =
+        null;
+      try {
+        bskyResult = await publishPostToBsky({
+          facets: facets || [],
+          text: text || "",
+          url: post_url,
+          document_record: result.record,
+          rkey: result.rkey,
+          // For publications the post must be authored by the owner's PDS (where
+          // the record lives); standalone publishes leave this undefined.
+          ownerDid: props.publication_uri
+            ? props.publicationOwnerDid
+            : undefined,
+          langs: viewerPostLangs(),
+        });
+      } catch (error) {
+        console.error(error);
+        toaster({
+          content:
+            "Your post is published, but we couldn't share it to Bluesky.",
+          type: "error",
+        });
+      }
+      if (
+        bskyResult &&
+        !bskyResult.success &&
+        isOAuthSessionError(bskyResult.error)
+      ) {
         setIsLoading(false);
         setOauthError(bskyResult.error);
         return;

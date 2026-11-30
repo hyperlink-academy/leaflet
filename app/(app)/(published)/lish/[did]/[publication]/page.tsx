@@ -94,8 +94,11 @@ export default async function Publication(props: {
   // SSR HTML. The profile lookup is independent of the post queries, so it
   // runs alongside the rows → bylines chain.
   const agent = new BskyAgent({ service: "https://public.api.bsky.app" });
-  const [{ data: profile }, posts] = await Promise.all([
-    agent.getProfile({ actor: did }),
+  const [profile, posts] = await Promise.all([
+    agent.getProfile({ actor: did }).then(
+      (res) => res.data,
+      () => undefined,
+    ),
     fetchPublicationPostRows(publication.uri).then(async (rows) => {
       const posts = buildPublicationPosts(rows);
       return attachBylineProfiles(
