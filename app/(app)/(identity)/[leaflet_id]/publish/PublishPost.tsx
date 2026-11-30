@@ -1,7 +1,13 @@
 "use client";
 import { publishToPublication } from "actions/publishToPublication";
 import { DotLoader } from "components/utils/DotLoader";
-import { useState, useRef, useCallback, type CSSProperties } from "react";
+import {
+  useState,
+  useRef,
+  useCallback,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useLocalStorageState } from "src/hooks/useLocalStorageState";
 import { clearDraftDoc } from "src/utils/prosemirror/draftPersistence";
 import {
@@ -347,12 +353,11 @@ const PublishPostForm = (
       ? editorStateToFacetedText(editorStateRef.current)
       : [];
     if (shareState.bluesky && !shareState.quiet) {
-      // The post is already published by now, so a Bluesky failure must still
-      // land the author on the success screen rather than leave them stuck.
-      let bskyResult: Awaited<ReturnType<typeof publishPostToBsky>> | null =
-        null;
+      // The post is already published by now, so a Bluesky failure is
+      // reported alongside the success screen rather than in place of it.
+      let bskyError: ReactNode = null;
       try {
-        bskyResult = await publishPostToBsky({
+        let bskyResult = await publishPostToBsky({
           facets: facets || [],
           text: text || "",
           url: post_url,
@@ -365,23 +370,24 @@ const PublishPostForm = (
             : undefined,
           langs: viewerPostLangs(),
         });
+        if (!bskyResult.success)
+          bskyError = (
+            <div className="flex flex-col gap-1">
+              <p>
+                Your post is published, but we couldn&apos;t share it to
+                Bluesky.
+              </p>
+              {isOAuthSessionError(bskyResult.error) && (
+                <OAuthErrorMessage error={bskyResult.error} />
+              )}
+            </div>
+          );
       } catch (error) {
         console.error(error);
-        toaster({
-          content:
-            "Your post is published, but we couldn't share it to Bluesky.",
-          type: "error",
-        });
+        bskyError =
+          "Your post is published, but we couldn't share it to Bluesky.";
       }
-      if (
-        bskyResult &&
-        !bskyResult.success &&
-        isOAuthSessionError(bskyResult.error)
-      ) {
-        setIsLoading(false);
-        setOauthError(bskyResult.error);
-        return;
-      }
+      if (bskyError) toaster({ content: bskyError, type: "error" });
     }
     setIsLoading(false);
     // The post is out; drop the persisted publish draft so a later visit to

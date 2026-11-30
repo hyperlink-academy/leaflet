@@ -122,7 +122,7 @@ export default async function PublishLeafletPage(props: Props) {
       ? agent
           .getProfile({ actor: publicationOwnerDid! })
           .then((res) => res.data)
-          .catch(() => undefined)
+          .catch(() => fallbackProfile(publicationOwnerDid!))
       : Promise.resolve(undefined),
     newsletterEnabled
       ? supabaseServerClient

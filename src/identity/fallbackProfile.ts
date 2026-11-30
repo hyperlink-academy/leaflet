@@ -9,9 +9,16 @@ import { idResolver } from "./idResolver";
 export const fallbackProfile = cache(async function fallbackProfile(
   did: string,
 ): Promise<ProfileViewDetailed> {
-  let handle = await idResolver.did
-    .resolveAtprotoData(did)
-    .then((data) => data.handle)
-    .catch(() => did);
-  return { did, handle };
+  return { did, handle: await verifiedHandle(did) };
 });
+
+// A DID document's handle is only a claim: it counts once the handle resolves
+// back to the same DID, otherwise a stale claim could show someone else's
+// handle. https://atproto.com/specs/handle#handle-resolution
+async function verifiedHandle(did: string): Promise<string> {
+  try {
+    let { handle } = await idResolver.did.resolveAtprotoData(did);
+    if ((await idResolver.handle.resolve(handle)) === did) return handle;
+  } catch {}
+  return did;
+}
