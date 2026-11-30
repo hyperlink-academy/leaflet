@@ -180,7 +180,10 @@ const UpdateButton = () => {
         if (!result.success) {
           toaster({
             content: isOAuthSessionError(result.error) ? (
-              <OAuthErrorMessage error={result.error} />
+              <OAuthErrorMessage
+                error={result.error}
+                viewerDid={identity?.atp_did ?? undefined}
+              />
             ) : (
               result.error.message
             ),
