@@ -47,8 +47,8 @@ export async function generateMetadata(props: {
     ? `${displayName} (@${handle}) - Leaflet`
     : `@${handle} - Leaflet`;
 
-  // The DID form is the one URL per profile (the page permanently redirects
-  // handle spellings onto it).
+  // Handle URLs render the profile too; the canonical points every spelling at
+  // the DID form so search engines index one URL per profile.
   return { title, alternates: { canonical: `/p/${encodeURIComponent(did)}` } };
 }
 
