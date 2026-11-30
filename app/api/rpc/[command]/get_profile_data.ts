@@ -16,6 +16,7 @@ export type GetProfileDataReturnType = Awaited<
   ReturnType<(typeof get_profile_data)["handler"]>
 >;
 
+const PUBLIC_PROFILE_TIMEOUT_MS = 3000;
 const VIEWER_PROFILE_DEADLINE_MS = 1500;
 
 // Resolves to undefined if `promise` rejects or hasn't settled by `ms`.
@@ -47,7 +48,10 @@ export const get_profile_data = makeRoute({
     }
     const publicAgent = new Agent({ service: "https://public.api.bsky.app" });
     let publicProfileReq = publicAgent.app.bsky.actor
-      .getProfile({ actor: did })
+      .getProfile(
+        { actor: did },
+        { signal: AbortSignal.timeout(PUBLIC_PROFILE_TIMEOUT_MS) },
+      )
       .then(
         (res) => res.data,
         () => undefined,
