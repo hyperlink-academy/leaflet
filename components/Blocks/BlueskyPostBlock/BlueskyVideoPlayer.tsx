@@ -11,6 +11,7 @@ type Props = {
 export const BlueskyVideoPlayer = (props: Props) => {
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<{ destroy: () => void } | null>(null);
 
@@ -20,27 +21,47 @@ export const BlueskyVideoPlayer = (props: Props) => {
     if (!video) return;
 
     let cancelled = false;
-
-    // Safari (and some iOS browsers) support HLS natively.
-    if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = props.playlist;
-      video.play().catch(() => {});
-      return () => {
-        cancelled = true;
-        video.removeAttribute("src");
-        video.load();
-      };
-    }
-
     setLoading(true);
+    setError(false);
+
+    const reportError = (reason: string, details?: unknown) => {
+      if (cancelled) return;
+      console.error("Bluesky video playback failed", {
+        playlist: props.playlist,
+        reason,
+        details,
+      });
+      setLoading(false);
+      setError(true);
+    };
+    const onVideoError = () =>
+      reportError("media element error", {
+        code: video.error?.code,
+        message: video.error?.message,
+      });
+    video.addEventListener("error", onVideoError);
+
+    // A rejected play() is usually an autoplay block, not a broken stream:
+    // leave the native controls usable instead of showing the error overlay.
+    const play = () => video.play().catch(() => setLoading(false));
+
+    const playNativelyOr = (reason: string, details?: unknown) => {
+      if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = props.playlist;
+        play();
+      } else {
+        reportError(reason, details);
+      }
+    };
+
+    // hls.js first: Chrome now reports native HLS support via canPlayType,
+    // but its built-in player can't play Bluesky's streams. iOS Safari has no
+    // MediaSource, so it falls through to its native player.
     import("hls.js")
       .then(({ default: Hls }) => {
         if (cancelled) return;
         if (!Hls.isSupported()) {
-          // Last-resort fallback: try the native element anyway.
-          video.src = props.playlist;
-          video.play().catch(() => {});
-          setLoading(false);
+          playNativelyOr("HLS is unsupported by this browser");
           return;
         }
         const hls = new Hls();
@@ -49,21 +70,26 @@ export const BlueskyVideoPlayer = (props: Props) => {
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (cancelled) return;
-          setLoading(false);
-          video.play().catch(() => {});
+          play();
+        });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (data.fatal) reportError("fatal HLS error", data);
         });
       })
-      .catch(() => {
+      .catch((cause) => {
         if (cancelled) return;
-        setLoading(false);
+        playNativelyOr("could not load hls.js", cause);
       });
 
     return () => {
       cancelled = true;
+      video.removeEventListener("error", onVideoError);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      video.removeAttribute("src");
+      video.load();
     };
   }, [playing, props.playlist]);
 
@@ -86,6 +112,7 @@ export const BlueskyVideoPlayer = (props: Props) => {
           controls
           playsInline
           poster={props.thumbnail}
+          onPlaying={() => setLoading(false)}
         />
       )}
       {!playing && (
@@ -111,6 +138,14 @@ export const BlueskyVideoPlayer = (props: Props) => {
             </svg>
           </div>
         </button>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="absolute inset-0 flex items-center justify-center bg-black/75 px-3 text-center text-xs text-white"
+        >
+          This video could not be played.
+        </div>
       )}
       {loading && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
