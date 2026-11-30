@@ -378,7 +378,10 @@ const PublishPostForm = (
                 Bluesky.
               </p>
               {isOAuthSessionError(bskyResult.error) && (
-                <OAuthErrorMessage error={bskyResult.error} />
+                <OAuthErrorMessage
+                  error={bskyResult.error}
+                  viewerDid={props.viewerProfile.did}
+                />
               )}
             </div>
           );
