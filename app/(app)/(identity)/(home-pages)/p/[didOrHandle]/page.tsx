@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { idResolver } from "src/identity";
+import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { getProfilePosts } from "./getProfilePosts";
 import { ProfilePostsContent } from "./PostsContent";
 
@@ -10,7 +10,7 @@ export default async function ProfilePostsPage(props: {
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
   if (!didOrHandle.startsWith("did:")) {
-    let resolved = await idResolver.handle.resolve(didOrHandle);
+    let resolved = await resolveDid(didOrHandle);
     if (!resolved) notFound();
     // Canonicalize handle URLs onto the DID form so a profile is one
     // indexable URL instead of one per handle spelling.

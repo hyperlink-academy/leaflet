@@ -10,6 +10,7 @@ import { redirect } from "next/navigation";
 import { scheduledPostIneligibleReason } from "src/scheduledPosts/eligibility";
 import type { ScheduledPost } from "src/scheduledPosts/types";
 import { loadReplyTargets } from "src/documentReplies";
+import { fallbackProfile } from "src/identity/fallbackProfile";
 
 export const preferredRegion = ["sfo1"];
 export const dynamic = "force-dynamic";
@@ -113,12 +114,15 @@ export default async function PublishLeafletPage(props: Props) {
     replyTargets,
     scheduling,
   ] = await Promise.all([
-    agent.getProfile({ actor: identity.atp_did }),
+    agent
+      .getProfile({ actor: identity.atp_did })
+      .then((res) => res.data)
+      .catch(() => fallbackProfile(identity.atp_did!)),
     shouldFetchOwnerProfile
       ? agent
           .getProfile({ actor: publicationOwnerDid! })
           .then((res) => res.data)
-          .catch(() => undefined)
+          .catch(() => fallbackProfile(publicationOwnerDid!))
       : Promise.resolve(undefined),
     newsletterEnabled
       ? supabaseServerClient
@@ -164,7 +168,7 @@ export default async function PublishLeafletPage(props: Props) {
       <PublishPost
         leaflet_id={leaflet_id}
         root_entity={rootEntity}
-        viewerProfile={viewerProfile.data}
+        viewerProfile={viewerProfile}
         publicationOwnerProfile={publicationOwnerProfile}
         publicationOwnerDid={publicationOwnerDid ?? undefined}
         title={title}
