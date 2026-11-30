@@ -1,4 +1,4 @@
-import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { fallbackProfile } from "src/identity/fallbackProfile";
 import { blockedAmong } from "src/review/blocked";
 import { NotFoundLayout } from "components/PageLayouts/NotFoundLayout";
@@ -34,7 +34,7 @@ export async function generateMetadata(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveVerifiedDid(didOrHandle);
   if (!did) return { title: "Profile - Leaflet" };
 
   let profileData = await getCachedProfileData(did);
@@ -47,8 +47,8 @@ export async function generateMetadata(props: {
     ? `${displayName} (@${handle}) - Leaflet`
     : `@${handle} - Leaflet`;
 
-  // The DID form is the one URL per profile (the page permanently redirects
-  // handle spellings onto it).
+  // Handle URLs render the profile too; the canonical points every spelling at
+  // the DID form so search engines index one URL per profile.
   return { title, alternates: { canonical: `/p/${encodeURIComponent(did)}` } };
 }
 
@@ -75,7 +75,7 @@ async function ProfilePageLayoutInner(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveVerifiedDid(didOrHandle);
   if (!did) {
     return (
       <NotFoundLayout>
