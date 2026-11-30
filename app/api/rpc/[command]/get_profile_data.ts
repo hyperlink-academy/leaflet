@@ -32,22 +32,29 @@ export const get_profile_data = makeRoute({
       }
       did = resolved;
     }
-    let agent;
-    let authed_identity = await getAuthIdentity();
-    if (authed_identity?.atp_did) {
-      const restored = await restoreOAuthSession(authed_identity.atp_did);
-      agent = restored.ok
-        ? new Agent(restored.value)
-        : new Agent({ service: "https://public.api.bsky.app" });
-    } else {
-      agent = new Agent({
-        service: "https://public.api.bsky.app",
-      });
-    }
-
-    let profileReq = agent.app.bsky.actor.getProfile({ actor: did }).then(
-      (res) => res.data,
-      () => undefined,
+    const publicAgent = new Agent({ service: "https://public.api.bsky.app" });
+    let publicProfileReq = publicAgent.app.bsky.actor
+      .getProfile({ actor: did })
+      .then(
+        (res) => res.data,
+        () => undefined,
+      );
+    // Only the viewer's known followers need their session. That lookup goes
+    // through their PDS and can fail mid token refresh, so it never decides
+    // whether the profile itself loads.
+    let viewerStateReq = getAuthIdentity()
+      .then(async (identity) => {
+        if (!identity?.atp_did) return undefined;
+        const restored = await restoreOAuthSession(identity.atp_did);
+        if (!restored.ok) return undefined;
+        return new Agent(restored.value).app.bsky.actor
+          .getProfile({ actor: did })
+          .then((res) => res.data.viewer);
+      })
+      .catch(() => undefined);
+    let profileReq = Promise.all([publicProfileReq, viewerStateReq]).then(
+      ([profile, viewer]) =>
+        profile && viewer ? { ...profile, viewer } : profile,
     );
 
     let publicationsReq = supabase
