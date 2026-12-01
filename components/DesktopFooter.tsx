@@ -62,7 +62,7 @@ export function DesktopPageFooter(props: { pageID: string }) {
             if (e.currentTarget === e.target) e.preventDefault();
           }}
         >
-          <FootnoteToolbar pageID={props.pageID} tableCell={editingTable} />
+          <FootnoteToolbar pageID={props.pageID} />
         </div>
       )}
     </Media>

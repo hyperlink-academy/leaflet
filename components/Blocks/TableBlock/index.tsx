@@ -131,12 +131,14 @@ function TableCell(props: {
       }}
     >
       {props.columnHandle && (
-        <div className="absolute -top-5 left-1/2 -translate-x-1/2">
+        <div className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2">
           {props.columnHandle}
         </div>
       )}
       {props.rowHandle && (
-        <div className="absolute top-0.5 right-full">{props.rowHandle}</div>
+        <div className="absolute top-1/2 right-full mr-0.5 -translate-y-1/2">
+          {props.rowHandle}
+        </div>
       )}
       {cell && props.active && props.editable ? (
         <TableCellEditor
@@ -586,7 +588,7 @@ export function TableBlock(
       isSelected={selected && !props.preview}
       areYouSure={props.areYouSure}
       setAreYouSure={props.setAreYouSure}
-      className="min-w-0 p-0! border-transparent! overflow-visible!"
+      className="min-w-0 p-0! border-transparent!"
       extraOptions={
         editable &&
         rep && (
@@ -704,7 +706,7 @@ export function TableBlock(
         }}
       >
         <div
-          className={`overflow-x-auto overscroll-x-contain ${editable ? "-ml-5 pl-5 pt-6" : ""}`}
+          className={`w-full overflow-x-auto overscroll-x-contain ${editable ? "[--table-handle-size:2rem] sm:[--table-handle-size:1.5rem] pointer-coarse:[--table-handle-size:2rem] pt-[calc(var(--table-handle-size)+0.25rem)] pl-[calc(var(--table-handle-size)+0.25rem)]" : ""}`}
           onWheel={(e) => {
             if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) e.stopPropagation();
           }}
@@ -717,7 +719,7 @@ export function TableBlock(
               if (
                 pointer &&
                 bounds &&
-                (pointer.x < bounds.left - 20 ||
+                (pointer.x < bounds.left ||
                   pointer.x > bounds.right ||
                   pointer.y < bounds.top ||
                   pointer.y > bounds.bottom)
@@ -808,7 +810,7 @@ function TableRow(props: {
     props.ensure(currentColumn);
   }, [currentColumn, cells, props]);
   return (
-    <tr>
+    <tr className="h-[var(--table-handle-size,auto)]">
       {props.columns.map((column, i) => (
         <TableCell
           key={column}
@@ -891,7 +893,7 @@ function AxisHandle({
             e.stopPropagation();
             setOpen(true);
           }}
-          className={`relative z-10 flex size-5 items-center justify-center touch-none rounded text-tertiary hover:bg-bg-light hover:text-primary ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
+          className={`relative z-10 flex size-(--table-handle-size) items-center justify-center touch-none rounded text-tertiary hover:bg-bg-light hover:text-primary ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
         >
           ⠿
         </button>

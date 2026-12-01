@@ -106,7 +106,6 @@ export function LeafletFooter(props: { entityID: string }) {
                 ? pageOfParent(focusedBlock.parent)
                 : focusedBlock.parent
             }
-            tableCell={editingTable}
           />
         </FooterLayout>
       ) : entity_set.permissions.write ? (

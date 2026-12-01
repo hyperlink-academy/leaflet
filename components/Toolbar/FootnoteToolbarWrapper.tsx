@@ -14,7 +14,7 @@ import { ToolbarPageTypeProvider } from ".";
 
 type FootnoteToolbarState = "default" | "link" | "highlight";
 
-export const FootnoteToolbar = (props: { pageID: string; tableCell?: boolean }) => {
+export const FootnoteToolbar = (props: { pageID: string }) => {
   let [toolbarState, setToolbarState] =
     useState<FootnoteToolbarState>("default");
 
@@ -42,7 +42,7 @@ export const FootnoteToolbar = (props: { pageID: string; tableCell?: boolean }) 
       >
         <div className="toolbarOptions flex gap-1 sm:gap-[6px] items-center grow">
           {toolbarState === "default" ? (
-            <FootnoteTextToolbar setToolbarState={setToolbarState} tableCell={props.tableCell} />
+            <FootnoteTextToolbar setToolbarState={setToolbarState} />
           ) : toolbarState === "highlight" ? (
             <HighlightToolbar
               pageID={props.pageID}
