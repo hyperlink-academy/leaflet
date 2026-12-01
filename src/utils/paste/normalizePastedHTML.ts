@@ -489,7 +489,12 @@ export function mergeAndNestFlattenedLists(
   for (const el of blocks) {
     const previous = merged[merged.length - 1];
     const isList = el.tagName === "UL" || el.tagName === "OL";
-    if (isList && previous && previous.tagName === el.tagName) {
+    if (
+      isList &&
+      previous &&
+      previous.tagName === el.tagName &&
+      !el.hasAttribute("start")
+    ) {
       while (el.firstChild) previous.appendChild(el.firstChild);
       continue;
     }

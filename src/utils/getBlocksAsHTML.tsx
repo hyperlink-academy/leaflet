@@ -53,7 +53,7 @@ async function renderBlocks(blocks: Block[], tx: ReadTransaction) {
       let isOrdered = pb.children[0]?.block.listData?.listStyle === "ordered";
       let tag = isOrdered ? "ol" : "ul";
       result.push(
-        `<${tag}>${(
+        `<${tag}${listStartAttribute(pb.children, isOrdered)}>${(
           await Promise.all(
             pb.children.map(async (c) => await renderList(c, tx)),
           )
@@ -74,14 +74,27 @@ async function renderList(l: List, tx: ReadTransaction): Promise<string> {
   // Check if nested children are ordered or unordered
   let isOrdered = l.children[0]?.block.listData?.listStyle === "ordered";
   let tag = isOrdered ? "ol" : "ul";
+  const value = l.block.listData?.listStart;
+  const number =
+    l.block.listData?.listStyle === "ordered" && Number.isSafeInteger(value)
+      ? ` value="${value}"`
+      : "";
 
-  return `<li ${checked ? `data-checked=${checked.data.value}` : ""}>${await renderBlock(l.block, tx)} ${
+  return `<li${number}${checked ? ` data-checked="${checked.data.value}"` : ""}>${await renderBlock(l.block, tx)} ${
     l.children.length > 0
       ? `
-  <${tag}>${children}</${tag}>
+  <${tag}${listStartAttribute(l.children, isOrdered)}>${children}</${tag}>
   `
       : ""
   }</li>`;
+}
+
+function listStartAttribute(children: List[], ordered: boolean) {
+  const list = children[0]?.block.listData;
+  const start = list?.displayNumber ?? list?.listStart;
+  return ordered && Number.isSafeInteger(start) && start !== 1
+    ? ` start="${start}"`
+    : "";
 }
 
 async function getAllFacts(
@@ -222,9 +235,25 @@ const BlockTypeToHTML: {
   "horizontal-rule": async () => <hr />,
   "members-only-delimiter": async () => null,
   image: async (b, tx, a) => {
-    let [src] = await scanIndex(tx).eav(b.entityID, "block/image");
+    const scan = scanIndex(tx);
+    const [[src], [alt], [name], [width], [fullBleed]] = await Promise.all([
+      scan.eav(b.entityID, "block/image"),
+      scan.eav(b.entityID, "image/alt"),
+      scan.eav(b.entityID, "image/name"),
+      scan.eav(b.entityID, "image/max-width"),
+      scan.eav(b.entityID, "image/full-bleed"),
+    ]);
     if (!src) return "";
-    return <img src={src.data.src} data-alignment={a} />;
+    return (
+      <img
+        src={src.data.src}
+        alt={alt?.data.value}
+        data-alignment={a}
+        data-image-name={name?.data.value}
+        data-image-max-width={width?.data.value}
+        data-image-full-bleed={fullBleed?.data.value}
+      />
+    );
   },
   "image-gallery": async (b, tx, a) => {
     let images = (await scanIndex(tx).eav(b.entityID, "gallery/image")).sort(

@@ -397,6 +397,42 @@ const clipboardFact = (attribute: string, type: string, value: unknown) => ({
 });
 
 describe("native Leaflet clipboard blocks", () => {
+  test("preserves standalone image settings, justified text, and ordered list numbering", () => {
+    const { blocks } = build(
+      '<img src="https://example.test/image.png" alt="A cat" data-image-max-width="320" data-image-full-bleed="true" data-image-name="cat.png">' +
+        '<ol start="5"><li><p data-alignment="justify">Five</p><ol start="3"><li>Nested three</li></ol></li><li value="9">Nine</li></ol>' +
+        '<ol start="2"><li>Two</li></ol>',
+    );
+    const [image, five, nested, nine, two] = blocks;
+    for (const fact of [
+      clipboardFact("image/alt", "string", "A cat"),
+      clipboardFact("image/name", "string", "cat.png"),
+      clipboardFact("image/max-width", "number", 320),
+      clipboardFact("image/full-bleed", "boolean", true),
+    ])
+      expect(image.facts).toContainEqual(expect.objectContaining(fact));
+    expect(five.facts).toContainEqual(
+      expect.objectContaining(
+        clipboardFact(
+          "block/text-alignment",
+          "text-alignment-type-union",
+          "justify",
+        ),
+      ),
+    );
+    for (const [block, number] of [
+      [five, 5],
+      [nested, 3],
+      [nine, 9],
+      [two, 2],
+    ] as const) {
+      expect(block.facts).toContainEqual(
+        expect.objectContaining(
+          clipboardFact("block/list-number", "number", number),
+        ),
+      );
+    }
+  });
   test.each(["card", "embedded-canvas"])(
     "rekeys inline footnote nodes in a copied %s",
     (type) => {

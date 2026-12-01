@@ -71,7 +71,15 @@ type BuildOptions = {
   permission_set: string;
   destination?: ClipboardDestination;
   listStyle?: "ordered" | "unordered";
+  listStart?: number;
 };
+
+function integerAttribute(el: Element, name: string): number | undefined {
+  const value = el.getAttribute(name)?.trim();
+  if (!value || !/^[+-]?\d+$/.test(value)) return;
+  const number = Number(value);
+  if (Number.isSafeInteger(number)) return number;
+}
 
 function mergeInto(target: BuildResult, source: BuildResult) {
   target.blocks.push(...source.blocks);
@@ -152,12 +160,16 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
 
   if (child.tagName === "UL" || child.tagName === "OL") {
     const childListStyle = child.tagName === "OL" ? "ordered" : "unordered";
-    for (const c of Array.from(child.children)) {
+    for (const [index, c] of Array.from(child.children).entries()) {
       mergeInto(
         result,
         buildBlockFromHTML(c, {
           ...opts,
           listStyle: childListStyle,
+          listStart:
+            childListStyle === "ordered" && index === 0
+              ? integerAttribute(child, "start")
+              : undefined,
         }),
       );
     }
@@ -255,19 +267,29 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
     });
   }
 
-  const alignment = child.getAttribute("data-alignment");
-  if (alignment && ["right", "left", "center"].includes(alignment)) {
+  const textWrapper = child.tagName === "LI" ? child.firstElementChild : null;
+  const alignment =
+    child.getAttribute("data-alignment") ??
+    textWrapper?.getAttribute("data-alignment");
+  if (
+    alignment === "right" ||
+    alignment === "left" ||
+    alignment === "center" ||
+    alignment === "justify"
+  ) {
     facts.push({
       entity: entityID,
       attribute: "block/text-alignment",
       data: {
         type: "text-alignment-type-union",
-        value: alignment as "right" | "left" | "center",
+        value: alignment,
       },
     });
   }
 
-  const textSize = child.getAttribute("data-text-size");
+  const textSize =
+    child.getAttribute("data-text-size") ??
+    textWrapper?.getAttribute("data-text-size");
   if (textSize && ["default", "small", "large"].includes(textSize)) {
     facts.push({
       entity: entityID,
@@ -396,6 +418,32 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
         attribute: "block/image",
       });
     }
+    for (const [htmlAttribute, attribute] of [
+      ["alt", "image/alt"],
+      ["data-image-name", "image/name"],
+    ] as const) {
+      const value = child.getAttribute(htmlAttribute);
+      if (value !== null)
+        facts.push({
+          entity: entityID,
+          attribute,
+          data: { type: "string", value },
+        });
+    }
+    const width = Number(child.getAttribute("data-image-max-width"));
+    if (Number.isFinite(width) && width > 0)
+      facts.push({
+        entity: entityID,
+        attribute: "image/max-width",
+        data: { type: "number", value: width },
+      });
+    const fullBleed = child.getAttribute("data-image-full-bleed");
+    if (fullBleed === "true" || fullBleed === "false")
+      facts.push({
+        entity: entityID,
+        attribute: "image/full-bleed",
+        data: { type: "boolean", value: fullBleed === "true" },
+      });
   }
 
   // DIV with data-tex → math (markdown "$$…$$" wraps the tex in newlines)
@@ -549,6 +597,15 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
         attribute: "block/list-style",
         data: { type: "list-style-union", value: listStyle },
       });
+    }
+    if (listStyle === "ordered") {
+      const value = integerAttribute(child, "value") ?? opts.listStart;
+      if (value !== undefined)
+        facts.push({
+          entity: entityID,
+          attribute: "block/list-number",
+          data: { type: "number", value },
+        });
     }
     if (nestedList) {
       const nested = buildBlockFromHTML(nestedList, {

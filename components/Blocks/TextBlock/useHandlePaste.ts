@@ -150,7 +150,7 @@ export const useHandlePaste = (
       let htmlIsOnlyImages =
         !textHTML ||
         parsePasteHTMLToElements(textHTML).every((el) => el.tagName === "IMG");
-      if (imageFiles.length > 1 && htmlIsOnlyImages) {
+      if (!isLeafletCopy && imageFiles.length > 1 && htmlIsOnlyImages) {
         const intoEmptyBlock = editorState.editor.doc.textContent.length === 0;
         const entity = intoEmptyBlock ? propsRef.current.entityID : v7();
         (async () => {
@@ -223,6 +223,7 @@ export const useHandlePaste = (
           if (item.type.includes("image")) hasImage = true;
         }
         if (
+          isLeafletCopy ||
           !(children.length === 1 && children[0].tagName === "IMG" && hasImage)
         ) {
           resolveCopiedFootnoteRefs(children, (footnoteEntityID) =>
@@ -251,6 +252,12 @@ export const useHandlePaste = (
             }),
           );
         }
+      }
+
+      if (isLeafletCopy && textHTML) {
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
       }
 
       for (let item of e.clipboardData.items) {
