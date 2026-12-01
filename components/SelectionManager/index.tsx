@@ -30,6 +30,8 @@ import {
 import { moveBlockUp, moveBlockDown } from "src/utils/moveBlock";
 import { zoomIntoBlock } from "src/utils/zoomIntoBlock";
 import { useLeafletPublicationData } from "components/PageSWRDataProvider";
+import { useToaster } from "components/Toast";
+import { containsCopyOnlyBlock } from "src/utils/checkBlockCut";
 
 //How should I model selection? As ranges w/ a start and end? Store *blocks* so that I can just construct ranges?
 // How does this relate to *when dragging* ?
@@ -39,6 +41,7 @@ export function SelectionManager() {
   let entity_set = useEntitySetContext();
   let { rep, undoManager } = useReplicache();
   const publication = useLeafletPublicationData().data?.publications?.uri;
+  const toast = useToaster();
   let isMobile = useIsMobile();
   useEffect(() => {
     if (!entity_set.permissions.write || !rep) return;
@@ -521,6 +524,15 @@ export function SelectionManager() {
           )
             return;
           e.preventDefault();
+          if (e.key === "x" && await rep.query((tx) =>
+            containsCopyOnlyBlock(tx, selectionWithFoldedChildren)
+          )) {
+            toast({
+              type: "info",
+              content: "This selection includes a block that can’t be cut. Use Copy to paste a new instance of supported blocks.",
+            });
+            return;
+          }
           await copySelection(rep, selectionWithFoldedChildren, publication);
           if (e.key === "x") await deleteBlocks();
         }
@@ -530,7 +542,7 @@ export function SelectionManager() {
       removeListener();
       window.removeEventListener("keydown", listener);
     };
-  }, [moreThanOneSelected, rep, entity_set.permissions.write, publication]);
+  }, [moreThanOneSelected, rep, entity_set.permissions.write, publication, toast]);
 
   // Show a pointer cursor on links while cmd/ctrl is held, since cmd+click
   // opens the link instead of editing it.

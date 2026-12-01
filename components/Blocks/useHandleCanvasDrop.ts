@@ -11,6 +11,7 @@ import { clipboardBlockSelector } from "src/utils/paste/clipboardBlocks";
 import { parsePasteHTMLToElements } from "src/utils/paste/htmlToBlocks";
 import { bulkPaste } from "./TextBlock/useHandlePaste";
 import { useClipboardDestination } from "./useClipboardDestination";
+import { usePasteNotice } from "./usePasteNotice";
 import { pageOfParent } from "src/utils/blockGroups";
 
 const IMAGE_WIDTH = 360;
@@ -116,6 +117,7 @@ export const useHandleCanvasPaste = (
   const { rep, undoManager } = useReplicache();
   const { set } = useEntitySetContext();
   const getDestination = useClipboardDestination();
+  const onSkipped = usePasteNotice();
 
   useEffect(() => {
     if (!enabled) return;
@@ -175,6 +177,7 @@ export const useHandleCanvasPaste = (
           position: null,
           nextPosition: null,
           destination: getDestination(entityID, true),
+          onSkipped,
           canvasPosition: clampToCanvas(
             { x: center.x - IMAGE_WIDTH / 2, y: center.y },
             { width: IMAGE_WIDTH, height: 100 },
@@ -207,5 +210,6 @@ export const useHandleCanvasPaste = (
     undoManager,
     set,
     getDestination,
+    onSkipped,
   ]);
 };

@@ -46,12 +46,14 @@ export type BuildResult = {
   blocks: BuiltBlock[];
   extraEntities: Array<{ entityID: string; permission_set: string }>;
   imageTasks: ImageRefetchTask[];
+  skipped: BlockType[];
 };
 
 const emptyBuildResult = (): BuildResult => ({
   blocks: [],
   extraEntities: [],
   imageTasks: [],
+  skipped: [],
 });
 
 export type ClipboardDestination = {
@@ -75,6 +77,7 @@ function mergeInto(target: BuildResult, source: BuildResult) {
   target.blocks.push(...source.blocks);
   target.extraEntities.push(...source.extraEntities);
   target.imageTasks.push(...source.imageTasks);
+  target.skipped.push(...source.skipped);
 }
 
 // Parse a clipboard text/html payload into the block-level elements the block
@@ -572,6 +575,10 @@ function buildClipboardBlock(
 ): BuildResult {
   const result = emptyBuildResult();
   const { destination, parent, permission_set } = opts;
+  const skip = () => {
+    result.skipped.push(type);
+    return result;
+  };
   const groupContent = () => flattenHTMLToTextBlocks(element, true);
   if (type === "group" && !destination?.canvas)
     return buildBlocksFromElements(groupContent(), opts);
@@ -579,29 +586,29 @@ function buildClipboardBlock(
     (type === "signup" || type === "recommended-pubs") &&
     !destination?.publication
   )
-    return result;
-  if (type === "posts-list" && !destination?.publicationPage) return result;
+    return skip();
+  if (type === "posts-list" && !destination?.publicationPage) return skip();
   if (
     type === "post-header" &&
     (!destination?.canvas ||
       !destination.publication ||
       destination.publicationPage)
   )
-    return result;
+    return skip();
   if (type === "members-only-delimiter" && !destination?.membersOnly)
-    return result;
+    return skip();
   if (
     (type === "reply" || type === "questions") &&
     destination?.publicationPage
   )
-    return result;
+    return skip();
 
   let config: Partial<ClipboardConfig>;
   try {
     config = JSON.parse(element.getAttribute("data-leaflet-config") ?? "null");
-    if (!config || typeof config !== "object") return result;
+    if (!config || !Array.isArray(config.facts)) return skip();
   } catch {
-    return result;
+    return skip();
   }
   let values = readClipboardFacts(config.facts, clipboardBlockAttributes[type]);
   if (type === "members-only-delimiter") {
@@ -702,7 +709,7 @@ function buildClipboardBlock(
       destination: { ...destination, canvas: false, membersOnly: undefined },
     });
     const children = nested.blocks.filter((b) => b.parent === entityID);
-    if (children.length === 0) return result;
+    if (children.length === 0) return nested.skipped.length ? nested : skip();
     const positions = generateNKeysBetween(null, null, children.length);
     children.forEach((b, i) =>
       facts.push({

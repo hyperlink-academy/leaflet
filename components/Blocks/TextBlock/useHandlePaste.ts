@@ -34,6 +34,7 @@ import { scanIndex } from "src/replicache/utils";
 import { groupCanvasBlock } from "src/utils/groupCanvasBlock";
 import { addGalleryImages } from "../ImageGalleryBlock/addGalleryImages";
 import { useClipboardDestination } from "../useClipboardDestination";
+import { usePasteNotice } from "../usePasteNotice";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
 
 export const useHandlePaste = (
@@ -43,6 +44,7 @@ export const useHandlePaste = (
   let { rep, undoManager } = useReplicache();
   let entity_set = useEntitySetContext();
   const getDestination = useClipboardDestination();
+  const onSkipped = usePasteNotice();
   return useCallback(
     (view: EditorView, e: ClipboardEvent) => {
       if (!rep) return;
@@ -123,6 +125,7 @@ export const useHandlePaste = (
               position: null,
               nextPosition: null,
               destination: getDestination(canvas, true),
+              onSkipped,
               canvasPosition: point
                 ? { x: point.x + 32, y: point.y + 32 }
                 : { x: 16, y: 16 },
@@ -252,6 +255,7 @@ export const useHandlePaste = (
               destination: getDestination(
                 groupEntity ?? (listData ? listData.parent : parent),
               ),
+              onSkipped,
             }),
           );
         }
@@ -352,7 +356,15 @@ export const useHandlePaste = (
       e.stopPropagation();
       return true;
     },
-    [rep, entity_set, entityID, propsRef, undoManager, getDestination],
+    [
+      rep,
+      entity_set,
+      entityID,
+      propsRef,
+      undoManager,
+      getDestination,
+      onSkipped,
+    ],
   );
 };
 
@@ -368,6 +380,7 @@ export async function bulkPaste({
   prepareParent,
   destination,
   canvasPosition,
+  onSkipped,
 }: {
   children: HTMLElement[];
   rep: Replicache<ReplicacheMutators>;
@@ -382,12 +395,14 @@ export async function bulkPaste({
   prepareParent?: () => Promise<void>;
   destination?: ClipboardDestination;
   canvasPosition?: { x: number; y: number };
+  onSkipped?: (types: BlockType[]) => void;
 }) {
   let result = buildBlocksFromElements(children, {
     parent: pasteParent,
     permission_set: entity_set.set,
     destination,
   });
+  if (result.skipped.length) onSkipped?.(result.skipped);
   if (result.blocks.length === 0) return;
 
   // Determine if the first built block should reuse the active block.

@@ -395,6 +395,13 @@ const clipboardFact = (attribute: string, type: string, value: unknown) => ({
 });
 
 describe("native Leaflet clipboard blocks", () => {
+  test("reports incompatible blocks without dropping compatible neighbors", () => {
+    const result = build(
+      `<p>Before</p>${clipboardBlock("signup", { facts: [] })}<p>After</p>`,
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["text", "text"]);
+    expect(result.skipped).toEqual(["signup"]);
+  });
   test("only copied link cards become blocks within prose", () => {
     const url = "https://example.test/";
     const card = clipboardBlock(
