@@ -12,6 +12,14 @@ import type { Fact } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
 import type { FilterAttributes } from "src/replicache/attributes";
 import {
+  clipboardBlockAttributes,
+  clipboardBlockSelector,
+  clipboardChildren,
+  isClipboardBlockType,
+  readClipboardFacts,
+  type ClipboardConfig,
+} from "./clipboardBlocks";
+import {
   mergeAndNestFlattenedLists,
   normalizePastedHTML,
 } from "./normalizePastedHTML";
@@ -46,6 +54,23 @@ const emptyBuildResult = (): BuildResult => ({
   imageTasks: [],
 });
 
+export type ClipboardDestination = {
+  canvas?: boolean;
+  publication?: string;
+  publicationPage?: boolean;
+  membersOnly?: {
+    defaultAudience: "paid" | "subscribers";
+    tierIds: string[];
+  };
+};
+
+type BuildOptions = {
+  parent: string;
+  permission_set: string;
+  destination?: ClipboardDestination;
+  listStyle?: "ordered" | "unordered";
+};
+
 function mergeInto(target: BuildResult, source: BuildResult) {
   target.blocks.push(...source.blocks);
   target.extraEntities.push(...source.extraEntities);
@@ -69,11 +94,18 @@ export function parsePasteHTMLToElements(html: string): HTMLElement[] {
 
 export function buildBlocksFromElements(
   children: Element[],
-  opts: { parent: string; permission_set: string },
+  opts: BuildOptions,
 ): BuildResult {
   const result = emptyBuildResult();
-  for (const child of children)
-    mergeInto(result, buildBlockFromHTML(child, opts));
+  for (const child of children) {
+    const next = buildBlockFromHTML(child, opts);
+    mergeInto(result, next);
+    if (next.blocks.some((b) => b.type === "members-only-delimiter"))
+      opts = {
+        ...opts,
+        destination: { ...opts.destination, membersOnly: undefined },
+      };
+  }
   return result;
 }
 
@@ -81,21 +113,39 @@ export function buildBlocksFromElements(
 // builds in two steps (it inspects the elements first); tests drive this.
 export function buildBlocksFromPasteHTML(
   html: string,
-  opts: { parent: string; permission_set: string },
+  opts: BuildOptions,
 ): BuildResult {
   return buildBlocksFromElements(parsePasteHTMLToElements(html), opts);
 }
 
-function buildBlockFromHTML(
-  child: Element,
-  opts: {
-    parent: string;
-    permission_set: string;
-    listStyle?: "ordered" | "unordered";
-  },
-): BuildResult {
+function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
   const { parent, permission_set, listStyle } = opts;
   const result = emptyBuildResult();
+  const copiedType = child.getAttribute("data-leaflet-block");
+  if (child.tagName === "DIV" && isClipboardBlockType(copiedType))
+    return buildClipboardBlock(child as HTMLElement, copiedType, opts);
+  const legacyType = child.getAttribute("data-type");
+  const legacyURI = child.getAttribute("data-uri");
+  if (
+    child.tagName === "DIV" &&
+    legacyURI &&
+    (legacyType === "standard-site-post" ||
+      legacyType === "standard-site-publication")
+  ) {
+    const element = child.cloneNode(false) as HTMLElement;
+    element.setAttribute(
+      "data-leaflet-config",
+      JSON.stringify({
+        facts: [
+          {
+            attribute: `block/${legacyType}`,
+            data: { type: "string", value: legacyURI },
+          },
+        ],
+      }),
+    );
+    return buildClipboardBlock(element, legacyType, opts);
+  }
 
   if (child.tagName === "UL" || child.tagName === "OL") {
     const childListStyle = child.tagName === "OL" ? "ordered" : "unordered";
@@ -103,8 +153,7 @@ function buildBlockFromHTML(
       mergeInto(
         result,
         buildBlockFromHTML(c, {
-          parent,
-          permission_set,
+          ...opts,
           listStyle: childListStyle,
         }),
       );
@@ -479,8 +528,8 @@ function buildBlockFromHTML(
     }
     if (nestedList) {
       const nested = buildBlockFromHTML(nestedList, {
+        ...opts,
         parent: entityID,
-        permission_set,
       });
       const nestedTopLevel = nested.blocks.filter((b) => b.parent === entityID);
       if (nestedTopLevel.length > 0) {
@@ -513,6 +562,163 @@ function buildBlockFromHTML(
     facts,
     parsedContent,
   });
+  return result;
+}
+
+function buildClipboardBlock(
+  element: HTMLElement,
+  type: keyof typeof clipboardBlockAttributes,
+  opts: BuildOptions,
+): BuildResult {
+  const result = emptyBuildResult();
+  const { destination, parent, permission_set } = opts;
+  const groupContent = () => flattenHTMLToTextBlocks(element, true);
+  if (type === "group" && !destination?.canvas)
+    return buildBlocksFromElements(groupContent(), opts);
+  if (
+    (type === "signup" || type === "recommended-pubs") &&
+    !destination?.publication
+  )
+    return result;
+  if (type === "posts-list" && !destination?.publicationPage) return result;
+  if (
+    type === "post-header" &&
+    (!destination?.canvas ||
+      !destination.publication ||
+      destination.publicationPage)
+  )
+    return result;
+  if (type === "members-only-delimiter" && !destination?.membersOnly)
+    return result;
+  if (
+    (type === "reply" || type === "questions") &&
+    destination?.publicationPage
+  )
+    return result;
+
+  let config: Partial<ClipboardConfig>;
+  try {
+    config = JSON.parse(element.getAttribute("data-leaflet-config") ?? "null");
+    if (!config || typeof config !== "object") return result;
+  } catch {
+    return result;
+  }
+  let values = readClipboardFacts(config.facts, clipboardBlockAttributes[type]);
+  if (type === "members-only-delimiter") {
+    const policy = destination!.membersOnly!;
+    const audience = values.find(
+      (f) => f.attribute === "block/members-only-audience",
+    )?.data;
+    const tiers = values.filter(
+      (f) =>
+        f.attribute === "block/members-only-tier" &&
+        f.data.type === "string" &&
+        policy.tierIds.includes(f.data.value),
+    );
+    const samePublication =
+      !!destination?.publication &&
+      config.publication === destination.publication;
+    if (
+      !samePublication ||
+      audience?.type !== "string" ||
+      !["paid", "subscribers", "tiers"].includes(audience.value) ||
+      (audience.value === "tiers" && tiers.length === 0)
+    ) {
+      values = [
+        {
+          attribute: "block/members-only-audience",
+          data: { type: "string", value: policy.defaultAudience },
+        },
+      ];
+    } else {
+      values = [
+        { attribute: "block/members-only-audience", data: audience },
+        ...tiers,
+      ];
+    }
+  }
+  const entityID = v7();
+  const facts: FactInput[] = [
+    {
+      entity: entityID,
+      attribute: "block/type",
+      data: { type: "block-type-union", value: type },
+    },
+  ];
+  if (
+    destination?.canvas &&
+    typeof config.canvasWidth === "number" &&
+    Number.isFinite(config.canvasWidth) &&
+    config.canvasWidth > 0
+  ) {
+    facts.push({
+      entity: entityID,
+      attribute: "canvas/block/width",
+      data: { type: "number", value: config.canvasWidth },
+    });
+  }
+  const addFacts = (
+    entity: string,
+    values: ReturnType<typeof readClipboardFacts>,
+  ) => {
+    for (const { attribute, data } of values) {
+      if (data.type === "image" && attribute === "block/image") {
+        result.imageTasks.push({ entityID: entity, attribute, url: data.src });
+      } else {
+        // Link previews use shared URL-preview storage. Drop any local image URL.
+        const copiedData = { ...data };
+        if (copiedData.type === "image") delete copiedData.local;
+        facts.push({
+          entity,
+          id: v7(),
+          attribute,
+          data: copiedData,
+        } as FactInput);
+      }
+    }
+  };
+  addFacts(entityID, values);
+  if (type === "image-gallery" || type === "poll") {
+    const { reference, attributes } = clipboardChildren[type];
+    const children = Array.isArray(config.children) ? config.children : [];
+    const positions = generateNKeysBetween(null, null, children.length);
+    children.forEach((raw, i) => {
+      const childFacts = readClipboardFacts(raw, attributes);
+      if (!childFacts.length) return;
+      const id = v7();
+      result.extraEntities.push({ entityID: id, permission_set });
+      facts.push({
+        entity: entityID,
+        id: v7(),
+        attribute: reference,
+        data: { type: "ordered-reference", value: id, position: positions[i] },
+      });
+      addFacts(id, childFacts);
+    });
+  } else if (type === "group") {
+    const nested = buildBlocksFromElements(groupContent(), {
+      ...opts,
+      parent: entityID,
+      destination: { ...destination, canvas: false, membersOnly: undefined },
+    });
+    const children = nested.blocks.filter((b) => b.parent === entityID);
+    if (children.length === 0) return result;
+    const positions = generateNKeysBetween(null, null, children.length);
+    children.forEach((b, i) =>
+      facts.push({
+        entity: entityID,
+        id: v7(),
+        attribute: "card/block",
+        data: {
+          type: "ordered-reference",
+          value: b.entityID,
+          position: positions[i],
+        },
+      }),
+    );
+    mergeInto(result, nested);
+  }
+  result.blocks.unshift({ entityID, parent, type, facts });
   return result;
 }
 
@@ -600,10 +806,19 @@ const INLINE_FLATTEN_TAGS = new Set([
   "WBR",
 ]);
 
-export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
+export function flattenHTMLToTextBlocks(
+  element: HTMLElement,
+  unwrapRoot = false,
+): HTMLElement[] {
   const htmlBlocks: HTMLElement[] = [];
 
   const isSpecialBlock = (el: HTMLElement) =>
+    el.matches(clipboardBlockSelector) ||
+    (el.tagName === "DIV" &&
+      ["standard-site-post", "standard-site-publication"].includes(
+        el.getAttribute("data-type") ?? "",
+      ) &&
+      !!el.getAttribute("data-uri")) ||
     !!el.getAttribute("data-entityid") ||
     !!el.getAttribute("data-tex") ||
     !!el.getAttribute("data-bluesky-post");
@@ -614,7 +829,9 @@ export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
   const wrapsOnlySpecialBlock = (el: HTMLElement) =>
     el.tagName === "P" &&
     !isSpecialBlock(el) &&
-    !!el.querySelector("[data-tex], [data-entityid], [data-bluesky-post]") &&
+    !!el.querySelector(
+      `[data-tex], [data-entityid], [data-bluesky-post], ${clipboardBlockSelector}`,
+    ) &&
     !Array.from(el.childNodes).some(
       (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim() !== "",
     );
@@ -685,6 +902,7 @@ export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
   // A block/special element passed directly (e.g. the nested-list lookup in the
   // LI handler hands us a <ul>/<ol>) is returned as-is.
   if (
+    !unwrapRoot &&
     element.nodeType === Node.ELEMENT_NODE &&
     (BLOCK_FLATTEN_TAGS.has(element.tagName) || isSpecialBlock(element))
   ) {
@@ -701,6 +919,7 @@ const BLOCK_CONTENT_SELECTOR = [
   "[data-entityid]",
   "[data-tex]",
   "[data-bluesky-post]",
+  clipboardBlockSelector,
 ].join(",");
 
 function containsBlockContent(el: Element): boolean {

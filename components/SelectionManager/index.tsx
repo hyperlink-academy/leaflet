@@ -24,10 +24,12 @@ import { MarkType } from "prosemirror-model";
 import {
   useSelectingMouse,
   getSelectedOrFocusedBlocks,
+  getBlocksToCopy,
   getSortedSelection,
 } from "./selectionState";
 import { moveBlockUp, moveBlockDown } from "src/utils/moveBlock";
 import { zoomIntoBlock } from "src/utils/zoomIntoBlock";
+import { useLeafletPublicationData } from "components/PageSWRDataProvider";
 
 //How should I model selection? As ranges w/ a start and end? Store *blocks* so that I can just construct ranges?
 // How does this relate to *when dragging* ?
@@ -36,6 +38,7 @@ export function SelectionManager() {
   let moreThanOneSelected = useUIState((s) => s.selectedBlocks.length > 1);
   let entity_set = useEntitySetContext();
   let { rep, undoManager } = useReplicache();
+  const publication = useLeafletPublicationData().data?.publications?.uri;
   let isMobile = useIsMobile();
   useEffect(() => {
     if (!entity_set.permissions.write || !rep) return;
@@ -498,9 +501,11 @@ export function SelectionManager() {
         if ((e.key === "c" || e.key === "x") && (e.metaKey || e.ctrlKey)) {
           if (!rep) return;
           if (e.shiftKey || (e.metaKey && e.ctrlKey)) return;
-          let [, , selectionWithFoldedChildren] =
-            await getSortedSelectionBound();
-          if (!selectionWithFoldedChildren) return;
+          const selectionWithFoldedChildren =
+            e.key === "c"
+              ? await getBlocksToCopy(rep)
+              : (await getSortedSelectionBound())[2];
+          if (!selectionWithFoldedChildren?.length) return;
           let el = document.activeElement as HTMLElement;
           if (
             el?.tagName === "LABEL" ||
@@ -516,7 +521,7 @@ export function SelectionManager() {
           )
             return;
           e.preventDefault();
-          await copySelection(rep, selectionWithFoldedChildren);
+          await copySelection(rep, selectionWithFoldedChildren, publication);
           if (e.key === "x") await deleteBlocks();
         }
       });
@@ -525,7 +530,7 @@ export function SelectionManager() {
       removeListener();
       window.removeEventListener("keydown", listener);
     };
-  }, [moreThanOneSelected, rep, entity_set.permissions.write]);
+  }, [moreThanOneSelected, rep, entity_set.permissions.write, publication]);
 
   // Show a pointer cursor on links while cmd/ctrl is held, since cmd+click
   // opens the link instead of editing it.

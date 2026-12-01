@@ -1,5 +1,6 @@
 import { ReadTransaction, Replicache } from "replicache";
 import type { Fact, ReplicacheMutators } from "src/replicache";
+import type { Attribute } from "src/replicache/attributes";
 import { scanIndex } from "src/replicache/utils";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RenderYJSFragment } from "components/Blocks/TextBlock/RenderYJSFragment";
@@ -8,6 +9,16 @@ import { List, parseBlocksToList } from "./parseBlocksToList";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
 import Katex from "katex";
 import { renderFootnoteDefHTML } from "./renderFootnoteDefHTML";
+import { AtUri } from "@atproto/syntax";
+import { InkSvg } from "components/Blocks/DrawingBlock/InkSvg";
+import { drawingFills } from "components/Blocks/DrawingBlock/ink";
+import {
+  clipboardBlockAttributes,
+  clipboardChildren,
+  isClipboardBlockType,
+  webClipboardURL,
+  type ClipboardConfig,
+} from "./paste/clipboardBlocks";
 
 // Definition HTML for each footnote the block owns, keyed by entity id, so the
 // copied refs carry their content instead of a bare entity reference — see
@@ -77,7 +88,14 @@ async function getAllFacts(
   tx: ReadTransaction,
   entity: string,
 ): Promise<Array<Fact<any>>> {
-  let facts = await scanIndex(tx).eav(entity, "");
+  let facts = (await scanIndex(tx).eav(entity, "")).filter(
+    (f) =>
+      !["questions/answer", "mailbox/draft", "mailbox/archive"].includes(
+        f.attribute,
+      ) &&
+      !f.attribute.startsWith("comment/") &&
+      f.attribute !== "block/comment",
+  );
   let childFacts = (
     await Promise.all(
       facts.map((f) => {
@@ -102,15 +120,60 @@ const BlockTypeToHTML: {
     alignment?: Fact<"block/text-alignment">["data"]["value"],
   ) => Promise<React.ReactNode>;
 } = {
-  datetime: async () => null,
+  datetime: async (b, tx) => {
+    let [date] = await scanIndex(tx).eav(b.entityID, "block/date-time");
+    if (!date) return null;
+    const { value, dateOnly, originalTimezone } = date.data;
+    try {
+      return (
+        <time dateTime={value}>
+          {new Intl.DateTimeFormat(undefined, {
+            dateStyle: "medium",
+            ...(dateOnly ? {} : { timeStyle: "short" }),
+            timeZone: originalTimezone,
+          }).format(new Date(value))}
+        </time>
+      );
+    } catch {
+      return <time dateTime={value}>{value}</time>;
+    }
+  },
   rsvp: async () => null,
   mailbox: async () => null,
   poll: async () => null,
-  embed: async () => null,
+  embed: async (b, tx) => {
+    const [html] = await scanIndex(tx).eav(b.entityID, "embed/html");
+    if (html) return null;
+    const [url] = await scanIndex(tx).eav(b.entityID, "embed/url");
+    const href = webClipboardURL(url?.data.value);
+    return href ? <a href={href}>{href}</a> : null;
+  },
   html: async () => null,
   signup: async () => null,
   "post-header": async () => null,
-  drawing: async () => null,
+  drawing: async (b, tx) => {
+    const [viewBox] = await scanIndex(tx).eav(b.entityID, "drawing/view-box");
+    if (!viewBox) return null;
+    const [alt] = await scanIndex(tx).eav(b.entityID, "image/alt");
+    const strokes = (await scanIndex(tx).eav(b.entityID, "drawing/stroke"))
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((fact) => ({ id: fact.id, stroke: fact.data.value }));
+    const svg = renderToStaticMarkup(
+      <InkSvg
+        viewBox={viewBox.data.value}
+        strokes={strokes}
+        fills={drawingFills(strokes)}
+      />,
+    );
+    return (
+      <img
+        src={`data:image/svg+xml,${encodeURIComponent(svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'))}`}
+        alt={alt?.data.value || "Drawing"}
+        width={viewBox.data.value.width}
+        height={viewBox.data.value.height}
+      />
+    );
+  },
   group: async (b, tx) => {
     let facts = await getAllFacts(tx, b.entityID);
     let html = await renderBlocks(
@@ -121,31 +184,19 @@ const BlockTypeToHTML: {
   },
   "bluesky-post": async (b, tx) => {
     let [post] = await scanIndex(tx).eav(b.entityID, "block/bluesky-post");
-    if (!post) return null;
-    let [view] = await scanIndex(tx).eav(b.entityID, "bluesky-post/view");
-    return (
-      <div
-        data-type="bluesky-post"
-        data-bluesky-post={JSON.stringify(post.data.value)}
-        data-view={view?.data.value}
-      />
-    );
+    const uri = post?.data.value.post?.uri;
+    if (typeof uri !== "string") return null;
+    try {
+      const { host, rkey } = new AtUri(uri);
+      const href = `https://bsky.app/profile/${host}/post/${rkey}`;
+      return <a href={href}>{href}</a>;
+    } catch {
+      return null;
+    }
   },
-  "standard-site-post": async (b, tx) => {
-    let [uri] = await scanIndex(tx).eav(b.entityID, "block/standard-site-post");
-    if (!uri) return null;
-    return <div data-type="standard-site-post" data-uri={uri.data.value} />;
-  },
-  "standard-site-publication": async (b, tx) => {
-    let [uri] = await scanIndex(tx).eav(
-      b.entityID,
-      "block/standard-site-publication",
-    );
-    if (!uri) return null;
-    return (
-      <div data-type="standard-site-publication" data-uri={uri.data.value} />
-    );
-  },
+  // copySelection resolves these record references to public URLs.
+  "standard-site-post": async () => null,
+  "standard-site-publication": async () => null,
   math: async (b, tx, a) => {
     let [math] = await scanIndex(tx).eav(b.entityID, "block/math");
     const html = Katex.renderToString(math?.data.value || "", {
@@ -258,7 +309,7 @@ const BlockTypeToHTML: {
     if (!url) return "";
     return (
       <a href={url.data.value} target="_blank">
-        {title.data.value}
+        {title?.data.value || url.data.value}
       </a>
     );
   },
@@ -317,5 +368,46 @@ async function renderBlock(b: Block, tx: ReadTransaction) {
   let [alignment] = await scanIndex(tx).eav(b.entityID, "block/text-alignment");
   let toHtml = BlockTypeToHTML[b.type];
   let element = await toHtml(b, tx, alignment?.data.value);
+  if (isClipboardBlockType(b.type)) {
+    const attributes = clipboardBlockAttributes[b.type];
+    const [width] = await scanIndex(tx).eav(b.entityID, "canvas/block/width");
+    const readConfig = async (entity: string, keys: readonly Attribute[]) =>
+      (
+        await Promise.all(
+          keys.map(async (key) =>
+            (await scanIndex(tx).eav(entity, key))
+              .sort((a, b) => a.id.localeCompare(b.id))
+              .map(({ attribute, data }) => ({ attribute, data })),
+          ),
+        )
+      ).flat();
+    const config: ClipboardConfig = {
+      facts: await readConfig(b.entityID, attributes),
+      canvasWidth: width?.data.value,
+    };
+    if (b.type === "image-gallery" || b.type === "poll") {
+      const { reference, attributes } = clipboardChildren[b.type];
+      const children = await scanIndex(tx).eav(b.entityID, reference);
+      config.children = await Promise.all(
+        children
+          .sort((a, b) =>
+            a.data.position < b.data.position
+              ? -1
+              : a.data.position > b.data.position
+                ? 1
+                : 0,
+          )
+          .map((child) => readConfig(child.data.value, attributes)),
+      );
+    }
+    return renderToStaticMarkup(
+      <div
+        data-leaflet-block={b.type}
+        data-leaflet-config={JSON.stringify(config)}
+      >
+        {element}
+      </div>,
+    );
+  }
   return renderToStaticMarkup(element);
 }

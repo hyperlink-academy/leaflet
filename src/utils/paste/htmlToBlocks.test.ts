@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from "vitest";
+import { buildBlocksFromPasteHTML } from "./htmlToBlocks";
+import type { ClipboardBlockType } from "./clipboardBlocks";
 import {
   blockFootnotes,
   blockStartingWith,
@@ -376,6 +378,166 @@ describe("Leaflet copy → paste round trip", () => {
     expect(
       embedded.facts.find((f) => f.attribute === "image/alt")?.data,
     ).toEqual({ type: "string", value: "A sketch of a cat" });
+  });
+});
+
+function clipboardBlock(type: ClipboardBlockType, config: object, html = "") {
+  const el = document.createElement("div");
+  el.setAttribute("data-leaflet-block", type);
+  el.setAttribute("data-leaflet-config", JSON.stringify(config));
+  el.innerHTML = html;
+  return el.outerHTML;
+}
+
+const clipboardFact = (attribute: string, type: string, value: unknown) => ({
+  attribute,
+  data: { type, value },
+});
+
+describe("native Leaflet clipboard blocks", () => {
+  test("only copied link cards become blocks within prose", () => {
+    const url = "https://example.test/";
+    const card = clipboardBlock(
+      "link",
+      {
+        facts: [
+          clipboardFact("link/url", "string", url),
+          clipboardFact("link/title", "string", "Example"),
+        ],
+      },
+      '<a href="https://example.test/">Example</a>',
+    );
+    const result = build(
+      `Before <a href="${url}">inline</a> after.${card}<p>End</p>`,
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["text", "link", "text"]);
+    expect(result.blocks[0].parsedContent?.textContent).toBe(
+      "Before inline after.",
+    );
+    expect(result.blocks[1].facts).toContainEqual(
+      expect.objectContaining(clipboardFact("link/title", "string", "Example")),
+    );
+  });
+
+  test.each(["standard-site-post", "standard-site-publication"] as const)(
+    "restores a copied %s both alone and in a mixed selection",
+    (type) => {
+      const uri = `at://did:plc:author/site.standard.${type === "standard-site-post" ? "document" : "publication"}/example`;
+      const reference = clipboardFact(`block/${type}`, "string", uri);
+      const html = clipboardBlock(
+        type,
+        { facts: [reference] },
+        '<a href="https://example.test/">Example</a>',
+      );
+      expect(build(html).blocks.map((b) => b.type)).toEqual([type]);
+      const mixed = build(`<p>Before</p>${html}<p>After</p>`).blocks;
+      expect(mixed.map((b) => b.type)).toEqual(["text", type, "text"]);
+      expect(mixed[1].facts).toContainEqual(expect.objectContaining(reference));
+    },
+  );
+
+  test("restores gallery order and settings without treating the fallback images as separate blocks", () => {
+    const image = (src: string) => ({
+      attribute: "block/image",
+      data: { type: "image", src },
+    });
+    const format = clipboardFact(
+      "gallery/format",
+      "gallery-format-union",
+      "grid",
+    );
+    const result = build(
+      clipboardBlock(
+        "image-gallery",
+        {
+          facts: [format],
+          children: [
+            [image("https://a.test/image.png")],
+            [image("https://b.test/image.png")],
+          ],
+        },
+        '<img src="https://a.test/image.png"><img src="https://b.test/image.png">',
+      ),
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["image-gallery"]);
+    expect(result.blocks[0].facts).toContainEqual(
+      expect.objectContaining(format),
+    );
+    expect(result.imageTasks.map((task) => task.url)).toEqual([
+      "https://a.test/image.png",
+      "https://b.test/image.png",
+    ]);
+  });
+
+  test("makes a new canvas group with newly keyed children, or flattens it into a document", () => {
+    const html = clipboardBlock(
+      "group",
+      { facts: [] },
+      "<div><p>One</p><p>Two</p></div>",
+    );
+    const result = buildBlocksFromPasteHTML(html, {
+      parent: "canvas",
+      permission_set: "set",
+      destination: { canvas: true },
+    });
+    const [group, one, two] = result.blocks;
+    expect(group.type).toBe("group");
+    expect([one.parent, two.parent]).toEqual([group.entityID, group.entityID]);
+    expect(
+      group.facts
+        .filter((f) => f.attribute === "card/block")
+        .map((f) => f.data.value),
+    ).toEqual([one.entityID, two.entityID]);
+    expect(build(html).blocks.map((b) => b.type)).toEqual(["text", "text"]);
+  });
+
+  test("copies question settings without a reference to the original answers", () => {
+    const button = clipboardFact("questions/button-text", "string", "Ask me");
+    const result = build(
+      clipboardBlock("questions", {
+        facts: [
+          button,
+          clipboardFact("questions/answer", "reference", "original-answer"),
+        ],
+      }),
+    );
+    expect(result.blocks[0].facts).toContainEqual(
+      expect.objectContaining(button),
+    );
+    expect(
+      result.blocks[0].facts.some((f) => f.attribute === "questions/answer"),
+    ).toBe(false);
+  });
+
+  test("keeps the paywall settings within a publication and uses defaults across publications", () => {
+    const html = clipboardBlock("members-only-delimiter", {
+      publication: "original",
+      facts: [
+        clipboardFact("block/members-only-audience", "string", "tiers"),
+        clipboardFact("block/members-only-tier", "string", "active-tier"),
+      ],
+    });
+    const pasteTo = (publication: string) =>
+      buildBlocksFromPasteHTML(html + html, {
+        parent: "post",
+        permission_set: "set",
+        destination: {
+          publication,
+          membersOnly: { defaultAudience: "paid", tierIds: ["active-tier"] },
+        },
+      }).blocks;
+    expect(pasteTo("original")).toHaveLength(1);
+    expect(pasteTo("original")[0].facts).toContainEqual(
+      expect.objectContaining(
+        clipboardFact("block/members-only-tier", "string", "active-tier"),
+      ),
+    );
+    expect(
+      pasteTo("different")[0].facts.map((f) =>
+        "value" in f.data ? f.data.value : undefined,
+      ),
+    ).toEqual(["members-only-delimiter", "paid"]);
+    expect(build(html).blocks).toEqual([]);
   });
 });
 

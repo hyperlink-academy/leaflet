@@ -77,3 +77,18 @@ export const getSortedSelection = async (
     sortedBlocksWithChildren,
   ];
 };
+
+export async function getBlocksToCopy(rep: Replicache<ReplicacheMutators>) {
+  const [, , documentBlocks] = await getSortedSelection(rep);
+  if (documentBlocks?.length) return documentBlocks;
+
+  const { selectedBlocks, focusedEntity } = useUIState.getState();
+  const candidates = selectedBlocks.length
+    ? selectedBlocks
+    : focusedEntity?.entityType === "block"
+      ? [focusedEntity]
+      : [];
+  return candidates.flatMap(
+    (block) => getCanvasBlock(rep, block.parent, block.entityID, true) ?? [],
+  );
+}
