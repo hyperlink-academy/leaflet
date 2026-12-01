@@ -37,7 +37,10 @@ import { useClipboardDestination } from "../useClipboardDestination";
 import { usePasteNotice } from "../usePasteNotice";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
 import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
-import { hydrateBlueskyPosts } from "src/utils/paste/hydrateBlueskyPosts";
+import {
+  hydrateBlueskyPosts,
+  stageBlueskyPostLinks,
+} from "src/utils/paste/hydrateBlueskyPosts";
 
 export const useHandlePaste = (
   entityID: string,
@@ -536,11 +539,13 @@ export async function bulkPaste({
     }
   }
   allFacts.push(...reuseFacts);
-  if (result.blueskyPosts.length) {
-    const fallbacks = await hydrateBlueskyPosts(allFacts, result.blueskyPosts);
-    for (const block of bulkBlocks)
-      if (fallbacks.has(block.entityID)) block.type = "link";
-  }
+  const pendingPosts = stageBlueskyPostLinks(allFacts, result.blueskyPosts);
+  const pendingPostIDs = new Set(pendingPosts.map((post) => post.entityID));
+  for (const block of bulkBlocks)
+    if (pendingPostIDs.has(block.entityID)) block.type = "link";
+  const enrichPosts = () => {
+    if (pendingPosts.length) void hydrateBlueskyPosts(rep, pendingPosts);
+  };
 
   // Apply active-block reuse via the live editor BEFORE committing the bulk
   // payload so the user sees the absorbed content immediately. The Replicache
@@ -629,12 +634,14 @@ export async function bulkPaste({
           await rep.mutate.createEntity(e);
           await rep.mutate.assertFact(f);
           uploadImages();
+          enrichPosts();
         },
       });
     }
   });
 
   uploadImages();
+  enrichPosts();
 
   // Cursor placement: focus the end of the last bulk-added block, or the
   // active block if reuse absorbed everything.

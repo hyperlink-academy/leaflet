@@ -1,54 +1,63 @@
+import type { Replicache } from "replicache";
+import type { ReplicacheMutators } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
 import { fetchBlueskyPostThread } from "src/utils/addLinkBlock";
 import { blueskyPostWebURL } from "src/utils/blueskyPostReference";
 import type { BuildResult } from "./htmlToBlocks";
 
-export async function hydrateBlueskyPosts(
+// Start with a usable link. This also gives Undo/Redo a complete snapshot
+// without depending on when Bluesky responds.
+export function stageBlueskyPostLinks(
   facts: FactInput[],
   posts: BuildResult["blueskyPosts"],
+) {
+  if (posts.length === 0) return [];
+  const refs = new Map(posts.map(({ entityID, uri }) => [entityID, uri]));
+  const staged: BuildResult["blueskyPosts"] = [];
+  for (const fact of facts.slice()) {
+    if (fact.attribute !== "block/type" || fact.data.value !== "bluesky-post")
+      continue;
+    const uri = refs.get(fact.entity);
+    if (!uri) continue;
+    staged.push({ entityID: fact.entity, uri });
+    fact.data = { type: "block-type-union", value: "link" };
+    facts.push(
+      {
+        entity: fact.entity,
+        attribute: "link/url",
+        data: { type: "string", value: blueskyPostWebURL(uri) },
+      },
+      {
+        entity: fact.entity,
+        attribute: "bluesky-post/url",
+        data: { type: "string", value: uri },
+      },
+    );
+  }
+  return staged;
+}
+
+export async function hydrateBlueskyPosts(
+  rep: Pick<Replicache<ReplicacheMutators>, "mutate">,
+  posts: BuildResult["blueskyPosts"],
   fetchThread = fetchBlueskyPostThread,
-): Promise<Set<string>> {
+) {
   const threads = new Map<string, ReturnType<typeof fetchThread>>();
-  const fallbacks = new Set<string>();
-  const blueskyBlocks = new Set(
-    facts.flatMap((fact) =>
-      fact.attribute === "block/type" && fact.data.value === "bluesky-post"
-        ? [fact.entity]
-        : [],
-    ),
-  );
-  const refs = new Map(
-    posts
-      .filter(({ entityID }) => blueskyBlocks.has(entityID))
-      .map(({ entityID, uri }) => [entityID, uri]),
-  );
-  const additions = await Promise.all(
-    [...refs].map(async ([entityID, uri]) => {
+  await Promise.allSettled(
+    posts.map(async ({ entityID, uri }) => {
       let pending = threads.get(uri);
       if (!pending) {
         pending = fetchThread(uri).catch(() => undefined);
         threads.set(uri, pending);
       }
-      const thread = await pending;
-      if (thread)
-        return {
-          entity: entityID,
-          attribute: "block/bluesky-post",
-          data: { type: "bluesky-post", value: thread },
-        } satisfies FactInput;
-
-      fallbacks.add(entityID);
-      return {
+      const post = await pending;
+      await rep.mutate.finishPastedBlueskyPost({
         entity: entityID,
-        attribute: "link/url",
-        data: { type: "string", value: blueskyPostWebURL(uri) },
-      } satisfies FactInput;
+        uri,
+        linkURL: blueskyPostWebURL(uri),
+        ...(post ? { post } : {}),
+        ignoreUndo: true,
+      });
     }),
   );
-  for (const fact of facts) {
-    if (fact.attribute === "block/type" && fallbacks.has(fact.entity))
-      fact.data = { type: "block-type-union", value: "link" };
-  }
-  facts.push(...additions);
-  return fallbacks;
 }

@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
-import { hydrateBlueskyPosts } from "./hydrateBlueskyPosts";
+import {
+  hydrateBlueskyPosts,
+  stageBlueskyPostLinks,
+} from "./hydrateBlueskyPosts";
 import { build } from "./testHelpers";
+import { mutations, type MutationContext } from "src/replicache/mutations";
 
 const uri = "at://did:plc:example/app.bsky.feed.post/example";
 
@@ -29,14 +33,31 @@ test("legacy and native clipboard embeds retain only the URI until fetched", asy
     false,
   );
   const fetched = { post: { uri, record: { text: "from Bluesky" } } };
-  const lookup = vi.fn(async () => fetched as never);
-  await hydrateBlueskyPosts(facts, result.blueskyPosts, lookup);
+  const staged = stageBlueskyPostLinks(facts, result.blueskyPosts);
+  let resolve!: (value: typeof fetched) => void;
+  const pending = new Promise<typeof fetched>((done) => {
+    resolve = done;
+  });
+  const finishPastedBlueskyPost = vi.fn(async () => {});
+  const rep = { mutate: { finishPastedBlueskyPost } } as unknown as Parameters<
+    typeof hydrateBlueskyPosts
+  >[0];
+  const lookup = vi.fn(() => pending as never);
+  const enrichment = hydrateBlueskyPosts(rep, staged, lookup);
+  expect(finishPastedBlueskyPost).not.toHaveBeenCalled();
+  expect(facts.filter((f) => f.attribute === "link/url")).toHaveLength(2);
+  resolve(fetched);
+  await enrichment;
   expect(lookup).toHaveBeenCalledExactlyOnceWith(uri);
-  expect(
-    facts
-      .filter((f) => f.attribute === "block/bluesky-post")
-      .map((f) => f.data.value),
-  ).toEqual([fetched, fetched]);
+  expect(finishPastedBlueskyPost.mock.calls).toEqual(
+    staged.map(({ entityID }) => [
+      expect.objectContaining({
+        entity: entityID,
+        post: fetched,
+        ignoreUndo: true,
+      }),
+    ]),
+  );
 });
 
 test("a failed Bluesky fetch pastes a link to the public post", async () => {
@@ -44,17 +65,74 @@ test("a failed Bluesky fetch pastes a link to the public post", async () => {
     `<div data-bluesky-post='{"post":{"uri":"${uri}"}}'></div>`,
   );
   const facts = result.blocks[0].facts;
-  const fallbacks = await hydrateBlueskyPosts(
-    facts,
-    result.blueskyPosts,
+  const staged = stageBlueskyPostLinks(facts, result.blueskyPosts);
+  const finishPastedBlueskyPost = vi.fn(async () => {});
+  await hydrateBlueskyPosts(
+    { mutate: { finishPastedBlueskyPost } } as unknown as Parameters<
+      typeof hydrateBlueskyPosts
+    >[0],
+    staged,
     async () => undefined,
   );
-  expect(fallbacks.has(result.blocks[0].entityID)).toBe(true);
-  expect(facts).toMatchObject([
+  expect(finishPastedBlueskyPost).toHaveBeenCalledWith({
+    entity: result.blocks[0].entityID,
+    uri,
+    linkURL: "https://bsky.app/profile/did:plc:example/post/example",
+    ignoreUndo: true,
+  });
+  expect(facts.slice(0, 2)).toMatchObject([
     { attribute: "block/type", data: { value: "link" } },
     {
       attribute: "link/url",
-      data: { value: "https://bsky.app/profile/did:plc:example/post/example" },
+      data: {
+        value: "https://bsky.app/profile/did:plc:example/post/example",
+      },
     },
   ]);
 });
+
+test.each(["removed", "edited", "untouched"])(
+  "a background response only upgrades a link still waiting for that post (%s)",
+  async (state) => {
+    const linkURL = "https://bsky.app/profile/did:plc:example/post/example";
+    const stored: Record<string, unknown[]> =
+      state === "removed"
+        ? {}
+        : {
+            "bluesky-post/url": [{ id: "pending", data: { value: uri } }],
+            "block/type": [{ id: "type", data: { value: "link" } }],
+            "link/url": [
+              {
+                id: "url",
+                data: {
+                  value: state === "edited" ? "https://example.test" : linkURL,
+                },
+              },
+            ],
+          };
+    const assertFact = vi.fn(async () => {});
+    const retractFact = vi.fn(async () => {});
+    const ctx = {
+      scanIndex: {
+        eav: async (_entity: string, attribute: string) =>
+          stored[attribute] ?? [],
+      },
+      assertFact,
+      retractFact,
+    } as unknown as MutationContext;
+    const post = { post: { uri } } as never;
+    await mutations.finishPastedBlueskyPost(
+      { entity: "paste", uri, linkURL, post },
+      ctx,
+    );
+    if (state === "untouched") {
+      expect(retractFact.mock.calls).toEqual([["pending"], ["url"]]);
+      expect(assertFact).toHaveBeenCalledWith(
+        expect.objectContaining({ attribute: "block/bluesky-post" }),
+      );
+    } else {
+      expect(retractFact).not.toHaveBeenCalled();
+      expect(assertFact).not.toHaveBeenCalled();
+    }
+  },
+);

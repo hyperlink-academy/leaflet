@@ -772,6 +772,34 @@ const removeBlock: Mutation<
   }
 };
 
+const finishPastedBlueskyPost: Mutation<{
+  entity: string;
+  uri: string;
+  linkURL: string;
+  post?: Fact<"block/bluesky-post">["data"]["value"];
+}> = async ({ entity, uri, linkURL, post }, ctx) => {
+  const [pending] = await ctx.scanIndex.eav(entity, "bluesky-post/url");
+  if (pending?.data.value !== uri) return;
+  const [type] = await ctx.scanIndex.eav(entity, "block/type");
+  const [link] = await ctx.scanIndex.eav(entity, "link/url");
+  if (type?.data.value !== "link" || link?.data.value !== linkURL) return;
+  // These checks and writes share a transaction. Late responses cannot bring
+  // back deleted blocks or replace a link the author has already edited.
+  await ctx.retractFact(pending.id);
+  if (!post) return;
+  await ctx.retractFact(link.id);
+  await ctx.assertFact({
+    entity,
+    attribute: "block/bluesky-post",
+    data: { type: "bluesky-post", value: post },
+  });
+  await ctx.assertFact({
+    entity,
+    attribute: "block/type",
+    data: { type: "block-type-union", value: "bluesky-post" },
+  });
+};
+
 async function removeAnswer(answerEntity: string, ctx: MutationContext) {
   await removeDescendants(answerEntity, ctx);
   await ctx.deleteEntity(answerEntity);
@@ -1640,6 +1668,7 @@ export const mutations = {
   assertFact,
   retractFact,
   removeBlock,
+  finishPastedBlueskyPost,
   deleteEntity,
   moveChildren,
   increaseHeadingLevel,

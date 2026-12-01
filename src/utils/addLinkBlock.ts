@@ -308,11 +308,10 @@ export async function fetchBlueskyPostThread(
 ): Promise<Fact<"block/bluesky-post">["data"]["value"] | undefined> {
   const agent = new AtpAgent({ service: "https://public.api.bsky.app" });
   try {
-    const { data } = await agent.getPostThread({
-      uri: uri,
-      depth: 0,
-      parentHeight: 0,
-    });
+    const { data } = await agent.getPostThread(
+      { uri, depth: 0, parentHeight: 0 },
+      { signal: AbortSignal.timeout(5000) },
+    );
     if (AppBskyFeedDefs.isThreadViewPost(data.thread))
       return JSON.parse(JSON.stringify(data.thread));
   } catch {}
