@@ -7,6 +7,7 @@ import { callRPC } from "app/api/rpc/client";
 import { getDocumentURL, getPublicationURL } from "./getPublicationURL";
 import {
   clipboardBlockSelector,
+  clipboardSelectionAttribute,
   webClipboardURL,
   type ClipboardConfig,
 } from "./paste/clipboardBlocks";
@@ -105,5 +106,8 @@ async function addClipboardLinks(html: string, publication?: string) {
         );
     }),
   ]);
-  return doc.body.innerHTML;
+  const selection = doc.createElement("div");
+  selection.setAttribute(clipboardSelectionAttribute, "1");
+  while (doc.body.firstChild) selection.appendChild(doc.body.firstChild);
+  return selection.outerHTML;
 }

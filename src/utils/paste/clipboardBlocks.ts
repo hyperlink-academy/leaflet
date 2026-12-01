@@ -59,6 +59,14 @@ export const clipboardBlockAttributes = {
 
 export type ClipboardBlockType = keyof typeof clipboardBlockAttributes;
 export const clipboardBlockSelector = "div[data-leaflet-block]";
+export const clipboardSelectionAttribute = "data-leaflet-selection";
+
+export function hasLeafletClipboardMarkup(html: string) {
+  return (
+    html.includes(`${clipboardSelectionAttribute}=`) ||
+    html.includes("data-leaflet-block=")
+  );
+}
 
 export function isClipboardBlockType(
   type: string | null,

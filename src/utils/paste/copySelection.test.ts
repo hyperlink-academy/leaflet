@@ -7,9 +7,26 @@ import { afterEach, expect, test, vi } from "vitest";
 import { callRPC } from "app/api/rpc/client";
 import { copySelection } from "../copySelection";
 import { buildBlocksFromPasteHTML } from "./htmlToBlocks";
+import { hasLeafletClipboardMarkup } from "./clipboardBlocks";
 
 vi.mock("app/api/rpc/client", () => ({ callRPC: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
+
+async function readCopy(rep: Replicache<ReplicacheMutators>, blocks: Block[]) {
+  class TestClipboardItem {
+    constructor(public entries: Record<string, Promise<Blob>>) {}
+  }
+  const write = vi.fn(async (_items: TestClipboardItem[]) => {});
+  vi.stubGlobal("ClipboardItem", TestClipboardItem);
+  vi.stubGlobal("Blob", Blob);
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  await copySelection(rep, blocks);
+  const { entries } = write.mock.calls[0][0][0];
+  return {
+    html: await (await entries["text/html"]).text(),
+    plain: await (await entries["text/plain"]).text(),
+  };
+}
 
 test("writes public hyperlinks and restores the native cards from the same clipboard", async () => {
   const postURI = "at://did:plc:example/site.standard.document/example";
@@ -108,17 +125,7 @@ test("writes public hyperlinks and restores the native cards from the same clipb
       position: "a3",
     },
   ];
-  class TestClipboardItem {
-    constructor(public entries: Record<string, Promise<Blob>>) {}
-  }
-  const write = vi.fn(async (_items: TestClipboardItem[]) => {});
-  vi.stubGlobal("ClipboardItem", TestClipboardItem);
-  vi.stubGlobal("Blob", Blob);
-  vi.stubGlobal("navigator", { clipboard: { write } });
-  await copySelection(rep, blocks);
-  const { entries: clipboard } = write.mock.calls[0][0][0];
-  const html = await (await clipboard["text/html"]).text();
-  const plain = await (await clipboard["text/plain"]).text();
+  const { html, plain } = await readCopy(rep, blocks);
   expect(plain).toContain("https://example.test/link");
   expect(plain).toContain("https://example.test/post");
   expect(plain).toContain("/lish/did:plc:example/example");
@@ -136,4 +143,39 @@ test("writes public hyperlinks and restores the native cards from the same clipb
   expect(
     pasted.blocks.every((block, i) => block.entityID !== blocks[i].entityID),
   ).toBe(true);
+});
+
+test("a copy of only ordinary blocks is recognized as a native canvas paste", async () => {
+  const tx = { scan: () => ({ toArray: async () => [] }) };
+  const rep = {
+    query: (read: (tx: unknown) => unknown) => read(tx),
+  } as unknown as Replicache<ReplicacheMutators>;
+  const selection: Block[] = [
+    {
+      type: "horizontal-rule",
+      entityID: "rule",
+      parent: "page",
+      factID: "1",
+      position: "a0",
+    },
+    {
+      type: "horizontal-rule",
+      entityID: "rule-2",
+      parent: "page",
+      factID: "2",
+      position: "a1",
+    },
+  ];
+  const { html, plain } = await readCopy(rep, selection);
+  expect(hasLeafletClipboardMarkup(html)).toBe(true);
+  expect(hasLeafletClipboardMarkup(plain)).toBe(false);
+  const pasted = buildBlocksFromPasteHTML(html, {
+    parent: "canvas",
+    permission_set: "set",
+    destination: { canvas: true },
+  });
+  expect(pasted.blocks.map((block) => [block.type, block.parent])).toEqual([
+    ["horizontal-rule", "canvas"],
+    ["horizontal-rule", "canvas"],
+  ]);
 });

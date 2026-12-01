@@ -7,7 +7,7 @@ import { clientToCanvas } from "src/canvasZoom/session";
 import { useUIState } from "src/useUIState";
 import { elementId } from "src/utils/elementId";
 import { type CanvasBounds, clampToCanvas } from "src/utils/embeddedCanvasSize";
-import { clipboardBlockSelector } from "src/utils/paste/clipboardBlocks";
+import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
 import { parsePasteHTMLToElements } from "src/utils/paste/htmlToBlocks";
 import { bulkPaste } from "./TextBlock/useHandlePaste";
 import { useClipboardDestination } from "./useClipboardDestination";
@@ -143,12 +143,11 @@ export const useHandleCanvasPaste = (
         elementId.page(entityID).canvasScrollArea,
       );
       if (!content.current || !scrollArea) return;
-      const html = e.clipboardData?.getData("text/html");
-      const blocks = html?.includes("data-leaflet-block=")
+      const html = e.clipboardData?.getData("text/html") ?? "";
+      const blocks = hasLeafletClipboardMarkup(html)
         ? parsePasteHTMLToElements(html)
         : [];
-      const hasLeafletBlocks =
-        rep && blocks.some((block) => block.matches(clipboardBlockSelector));
+      const hasLeafletBlocks = rep && blocks.length > 0;
       if (
         !hasLeafletBlocks &&
         (focused?.entityType !== "page" || imageFiles.length === 0)

@@ -36,6 +36,7 @@ import { addGalleryImages } from "../ImageGalleryBlock/addGalleryImages";
 import { useClipboardDestination } from "../useClipboardDestination";
 import { usePasteNotice } from "../usePasteNotice";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
+import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
 
 export const useHandlePaste = (
   entityID: string,
@@ -51,13 +52,10 @@ export const useHandlePaste = (
       if (!e.clipboardData) return;
       let textHTML = e.clipboardData.getData("text/html");
       let text = e.clipboardData.getData("text");
+      const isLeafletCopy = hasLeafletClipboardMarkup(textHTML);
       let editorState = useEditorStates.getState().editorStates[entityID];
       if (!editorState) return;
-      if (
-        text &&
-        betterIsUrl(text) &&
-        !textHTML.includes("data-leaflet-block=")
-      ) {
+      if (text && betterIsUrl(text) && !isLeafletCopy) {
         let selection = view.state.selection as TextSelection;
         let tr = view.state.tr;
         let { from, to } = selection;
@@ -94,17 +92,11 @@ export const useHandlePaste = (
       }
       const { listData, parent, position, nextPosition } = propsRef.current;
       const nativeCanvasBlocks =
-        textHTML.includes("data-leaflet-block=") &&
+        isLeafletCopy &&
         (propsRef.current.pageType === "canvas" || isBlockGroup(parent))
           ? parsePasteHTMLToElements(textHTML)
           : [];
-      if (
-        nativeCanvasBlocks.some((block) =>
-          ["group", "post-header", "drawing"].includes(
-            block.getAttribute("data-leaflet-block") ?? "",
-          ),
-        )
-      ) {
+      if (nativeCanvasBlocks.length > 0) {
         e.preventDefault();
         const canvas = pageOfParent(parent);
         const anchor = canvas === parent ? entityID : parent;
