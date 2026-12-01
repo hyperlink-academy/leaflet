@@ -443,18 +443,30 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
       } catch {
         cardFacts = [];
       }
-      const oldToNew: { [k: string]: string } = {};
-      const seen = new Set<string>();
+      const oldToNew = new Map<string, string>();
+      const footnotesByBlock = new Map<string, Map<string, string>>();
       for (const f of cardFacts) {
-        if (!seen.has(f.entity)) {
-          seen.add(f.entity);
+        if (!oldToNew.has(f.entity)) {
           const newID = v7();
-          oldToNew[f.entity] = newID;
+          oldToNew.set(f.entity, newID);
           result.extraEntities.push({ entityID: newID, permission_set });
         }
       }
+      for (const f of cardFacts) {
+        if (
+          f.attribute !== "block/footnote" ||
+          f.data.type !== "ordered-reference"
+        )
+          continue;
+        const newID = oldToNew.get(f.data.value);
+        if (!newID) continue;
+        const refs =
+          footnotesByBlock.get(f.entity) ?? new Map<string, string>();
+        refs.set(f.data.value, newID);
+        footnotesByBlock.set(f.entity, refs);
+      }
       for (const fact of cardFacts) {
-        const newEntity = oldToNew[fact.entity];
+        const newEntity = oldToNew.get(fact.entity);
         if (!newEntity) continue;
         const data = { ...fact.data };
         if (
@@ -462,7 +474,15 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
           data.type === "spatial-reference" ||
           data.type === "reference"
         ) {
-          data.value = oldToNew[data.value] ?? data.value;
+          data.value = oldToNew.get(data.value) ?? data.value;
+        }
+        const footnotes = footnotesByBlock.get(fact.entity);
+        if (
+          fact.attribute === "block/text" &&
+          data.type === "text" &&
+          footnotes
+        ) {
+          data.value = rekeyFootnoteNodes(data.value, footnotes);
         }
         if (data.type === "image") {
           result.imageTasks.push({
@@ -475,10 +495,11 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
             entity: newEntity,
             attribute: fact.attribute,
             data,
+            ...(fact.attribute === "block/footnote" ? { id: v7() } : {}),
           } as FactInput);
         }
       }
-      const newRootID = oldToNew[oldRootID];
+      const newRootID = oldToNew.get(oldRootID);
       if (newRootID) {
         facts.push({
           entity: entityID,
@@ -566,6 +587,31 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
     parsedContent,
   });
   return result;
+}
+
+// A packed page copies Yjs text directly. Its inline footnote nodes carry
+// entity IDs inside the update, apart from the block's ordered references.
+function rekeyFootnoteNodes(value: string, ids: Map<string, string>) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, base64.toByteArray(value));
+    let changed = false;
+    for (const node of doc
+      .getXmlFragment("prosemirror")
+      .querySelectorAll("footnote")) {
+      if (!(node instanceof Y.XmlElement)) continue;
+      const oldID = node.getAttribute("footnoteEntityID");
+      const newID = oldID && ids.get(oldID);
+      if (!newID) continue;
+      node.setAttribute("footnoteEntityID", newID);
+      changed = true;
+    }
+    return changed ? base64.fromByteArray(Y.encodeStateAsUpdate(doc)) : value;
+  } catch {
+    return value;
+  } finally {
+    doc.destroy();
+  }
 }
 
 function buildClipboardBlock(

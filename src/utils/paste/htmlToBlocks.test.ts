@@ -2,6 +2,8 @@
 import { describe, expect, test } from "vitest";
 import { buildBlocksFromPasteHTML } from "./htmlToBlocks";
 import type { ClipboardBlockType } from "./clipboardBlocks";
+import * as Y from "yjs";
+import * as base64 from "base64-js";
 import {
   blockFootnotes,
   blockStartingWith,
@@ -395,6 +397,56 @@ const clipboardFact = (attribute: string, type: string, value: unknown) => ({
 });
 
 describe("native Leaflet clipboard blocks", () => {
+  test.each(["card", "embedded-canvas"])(
+    "rekeys inline footnote nodes in a copied %s",
+    (type) => {
+      const source = build(
+        '<p>Note<span data-footnote-def="A definition"></span></p>',
+      ).blocks[0];
+      const originalNote = source.facts.find(
+        (f) => f.attribute === "block/footnote",
+      )!.data.value;
+      const wrapper = document.createElement("div");
+      wrapper.setAttribute("data-type", type);
+      wrapper.setAttribute("data-entityid", "original-page");
+      wrapper.setAttribute(
+        "data-facts",
+        JSON.stringify([
+          ...source.facts,
+          {
+            entity: "original-page",
+            attribute: "page/type",
+            data: {
+              type: "page-type-union",
+              value: type === "card" ? "doc" : "canvas",
+            },
+          },
+        ]),
+      );
+      const pasted = build(wrapper.outerHTML).blocks[0];
+      const newNote = pasted.facts.find(
+        (f) => f.attribute === "block/footnote",
+      )!;
+      const copiedText = pasted.facts.find(
+        (f) => f.attribute === "block/text" && f.entity === newNote.entity,
+      )?.data;
+      if (copiedText?.type !== "text") throw new Error("Missing copied text");
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, base64.toByteArray(copiedText.value));
+      const node = doc.getXmlFragment("prosemirror").querySelector("footnote");
+      expect(newNote.data.value).not.toBe(originalNote);
+      expect(
+        node instanceof Y.XmlElement && node.getAttribute("footnoteEntityID"),
+      ).toBe(newNote.data.value);
+      expect(
+        pasted.facts.some(
+          (f) =>
+            f.attribute === "block/text" && f.entity === newNote.data.value,
+        ),
+      ).toBe(true);
+      doc.destroy();
+    },
+  );
   test("reports incompatible blocks without dropping compatible neighbors", () => {
     const result = build(
       `<p>Before</p>${clipboardBlock("signup", { facts: [] })}<p>After</p>`,
