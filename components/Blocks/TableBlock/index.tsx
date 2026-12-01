@@ -128,7 +128,7 @@ function TableCell(props: {
     <Tag
       scope={props.header ? "col" : undefined}
       data-drop-edge={props.dropEdge}
-      className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""} ${props.active ? "outline outline-accent-contrast outline-offset-[-2px]" : ""}`}
+      className={`group/table-cell relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""} ${props.active ? "outline outline-accent-contrast outline-offset-[-2px]" : ""}`}
       style={{
         boxShadow:
           !props.active && props.remoteHue !== undefined
@@ -178,12 +178,12 @@ function TableCell(props: {
       }}
     >
       {props.columnHandle && (
-        <div className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2">
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-start">
           {props.columnHandle}
         </div>
       )}
       {props.rowHandle && (
-        <div className="absolute top-1/2 right-full mr-0.5 -translate-y-1/2">
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center">
           {props.rowHandle}
         </div>
       )}
@@ -561,6 +561,10 @@ export function TableBlock(
         entity={entity}
         label={`${isRow ? "Row" : "Column"} ${index + 1} options`}
         pinned={pinned}
+        visible={
+          entity === (isRow ? contextRow : contextColumn) ||
+          dragged?.axis === axis
+        }
       >
         <MenuItem disabled={pinned} onSelect={() => addBeside("before")}>
           {isRow ? "Add row above" : "Add column to the left"}
@@ -813,7 +817,7 @@ export function TableBlock(
         }}
       >
         <div
-          className={`w-full overflow-x-auto overscroll-x-contain ${editable ? "[--table-handle-size:2rem] sm:[--table-handle-size:1.5rem] pointer-coarse:[--table-handle-size:2rem] pt-[calc(var(--table-handle-size)+0.25rem)] pl-[calc(var(--table-handle-size)+0.25rem)]" : ""}`}
+          className="w-full overflow-x-auto overscroll-x-contain"
           onWheel={(e) => {
             if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) e.stopPropagation();
           }}
@@ -928,7 +932,7 @@ function TableRow(props: {
     props.ensure(currentColumn);
   }, [currentColumn, cells, props]);
   return (
-    <tr className="h-[var(--table-handle-size,auto)]">
+    <tr>
       {props.columns.map((column, i) => (
         <TableCell
           key={column}
@@ -969,10 +973,12 @@ function AxisHandle({
   entity,
   label,
   pinned,
+  visible,
   children,
 }: AxisTarget & {
   label: string;
   pinned: boolean;
+  visible: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -1013,9 +1019,14 @@ function AxisHandle({
             e.stopPropagation();
             setOpen(true);
           }}
-          className={`relative z-10 flex size-(--table-handle-size) items-center justify-center touch-none rounded text-tertiary hover:bg-bg-light hover:text-primary ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
+          className={`relative z-10 flex h-full max-h-8 w-8 items-center justify-center touch-none rounded text-secondary hover:text-primary sm:max-h-6 sm:w-6 pointer-coarse:max-h-8 pointer-coarse:w-8 ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${visible || open ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/table-cell:pointer-events-auto pointer-fine:group-hover/table-cell:opacity-100"}`}
         >
-          ⠿
+          <span
+            aria-hidden
+            className="pointer-events-none rounded border border-border-light bg-bg-page px-0.5 leading-none shadow-sm"
+          >
+            ⠿
+          </span>
         </button>
       }
     >

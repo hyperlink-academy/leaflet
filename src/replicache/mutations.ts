@@ -399,14 +399,18 @@ async function createTableAxis(
 
 async function deleteTableRowEntity(row: string, ctx: MutationContext) {
   for (const cell of await ctx.scanIndex.eav(row, "table/row/cell"))
-    await ctx.deleteEntity(cell.data.value);
+    await deleteTableCell(cell.data.value, ctx);
   await ctx.deleteEntity(row);
 }
 
-// Keep authored thread facts intact so undo can restore their original authors.
-async function unlinkTableCellComments(cell: string, ctx: MutationContext) {
+async function deleteTableCellComments(cell: string, ctx: MutationContext) {
   for (const comment of await ctx.scanIndex.eav(cell, "block/comment"))
-    await ctx.retractFact(comment.id);
+    await deleteEditorCommentThread(comment.data.value, comment.id, ctx);
+}
+
+async function deleteTableCell(cell: string, ctx: MutationContext) {
+  await deleteTableCellComments(cell, ctx);
+  await ctx.deleteEntity(cell);
 }
 
 async function deleteTableDescendants(table: string, ctx: MutationContext) {
@@ -641,7 +645,7 @@ const editTableAxis: Mutation<
           "table/cell/column",
         );
         if (column?.data.value === change.entity)
-          await ctx.deleteEntity(entry.data.value);
+          await deleteTableCell(entry.data.value, ctx);
       }
     }
     await ctx.deleteEntity(change.entity);
@@ -762,7 +766,7 @@ const pasteTableGrid: Mutation<
         cells.get(column) ??
         (await createTableCell(rowID, column, args.permission_set, ctx));
       const [previous] = await ctx.scanIndex.eav(cell, "block/text");
-      await unlinkTableCellComments(cell, ctx);
+      await deleteTableCellComments(cell, ctx);
       // Retraction is intentional: asserting block/text merges Yjs documents.
       if (previous) await ctx.retractFact(previous.id);
       if (value)
@@ -2129,16 +2133,21 @@ const deleteEditorComment: Mutation<{
   // leaves marks in a second block that doesn't own it; deleting that text
   // must not destroy a thread still anchored in the first.
   if (!fact) return;
-  await ctx.retractFact(fact.id);
-  // Cell threads can be restored by relinking without rewriting authored facts.
-  const [column] = await ctx.scanIndex.eav(args.blockID, "table/cell/column");
-  if (column) return;
-  let replies = await ctx.scanIndex.eav(args.commentEntityID, "comment/reply");
+  await deleteEditorCommentThread(args.commentEntityID, fact.id, ctx);
+};
+
+async function deleteEditorCommentThread(
+  id: string,
+  referenceID: string,
+  ctx: MutationContext,
+) {
+  await ctx.retractFact(referenceID);
+  let replies = await ctx.scanIndex.eav(id, "comment/reply");
   for (let reply of replies) {
     await ctx.deleteEntity(reply.data.value);
   }
-  await ctx.deleteEntity(args.commentEntityID);
-};
+  await ctx.deleteEntity(id);
+}
 
 const deleteEditorCommentReply: Mutation<{
   replyEntityID: string;

@@ -126,6 +126,7 @@ describe("table mutations", () => {
       const column = axis();
       const cell = tableCellID(row.entityID, column.entityID);
       const commentEntityID = v7();
+      const replyEntityID = v7();
       const original = commentedText(commentEntityID);
       const replacement = createYjsText("two");
       await rep.mutate.createTable({
@@ -151,6 +152,16 @@ describe("table mutations", () => {
         anchorEnd: 4,
         content: createYjsText("Private"),
       });
+      await rep.mutate.createEditorCommentReply({
+        commentEntityID,
+        replyEntityID,
+        permission_set: permissionSet,
+        replyFactID: v7(),
+        position: "a0",
+        authorDid: "did:plc:reply-author",
+        createdAt: "2026-12-01T00:00:00Z",
+        content: createYjsText("Private reply"),
+      });
       const snapshot = () =>
         rep.query(async (tx) => {
           const scan = scanIndex(tx);
@@ -158,6 +169,8 @@ describe("table mutations", () => {
             columns: (await scan.eav(table, "table/column")).length,
             value: (await scan.eav(cell, "block/text"))[0]?.data.value,
             comments: (await scan.eav(cell, "block/comment")).length,
+            thread: (await scan.eav(commentEntityID, "block/text")).length,
+            reply: (await scan.eav(replyEntityID, "block/text")).length,
           };
         });
       await undoManager.withUndoGroup(() =>
@@ -176,18 +189,24 @@ describe("table mutations", () => {
         columns: 2,
         value: replacement,
         comments: 0,
+        thread: 0,
+        reply: 0,
       });
       await undoManager.undo();
       expect(await snapshot()).toEqual({
         columns: 1,
         value: original,
         comments: 1,
+        thread: 1,
+        reply: 1,
       });
       await undoManager.redo();
       expect(await snapshot()).toEqual({
         columns: 2,
         value: replacement,
         comments: 0,
+        thread: 0,
+        reply: 0,
       });
     } finally {
       await rep.close();
@@ -262,6 +281,20 @@ describe("table mutations", () => {
     expect(observeText(...copies)).toEqual([
       { insert: "one", attributes: { strong: {} } },
     ]);
+    const copiedRow = axis();
+    await mutations.editTableAxis(
+      {
+        ...target,
+        axis: "row",
+        change: { type: "add", item: copiedRow, duplicate: row.entityID },
+      },
+      ctx,
+    );
+    const rowCopyCell = tableCellID(copiedRow.entityID, column.entityID);
+    expect(get(rowCopyCell, "block/comment")).toHaveLength(0);
+    expect(observeText(get(rowCopyCell, "block/text")[0].data.value)).toEqual([
+      { insert: "one", attributes: { strong: {} } },
+    ]);
     await mutations.editTableAxis(
       {
         ...target,
@@ -271,9 +304,7 @@ describe("table mutations", () => {
       ctx,
     );
     expect(get(cell, "block/comment")).toHaveLength(0);
-    expect(get(commentEntityID, "comment/author")[0].data.value).toBe(
-      "did:plc:author",
-    );
+    expect(get(commentEntityID, "comment/author")).toHaveLength(0);
   });
   test("reorders columns without moving text, pins the header and cascades deletes", async () => {
     const { ctx, get, entities } = fixture();

@@ -327,6 +327,7 @@ export function TableCellEditor(props: {
       });
   }, [props.editorRef, props.label, props.cell, props.generation]);
 
+  // Reinstall these mark views whenever the editor is recreated, even if its threads are unchanged.
   useLayoutEffect(() => {
     const enabled = new Set(props.comments?.split(" ") ?? []);
     props.editorRef.current?.setProps({
