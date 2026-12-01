@@ -746,6 +746,15 @@ const removeBlock: Mutation<
         "questions/answer",
       ))
         await removeAnswer(answer.data.value, ctx);
+    for (const footnote of await ctx.scanIndex.eav(
+      block.blockEntity,
+      "block/footnote",
+    )) {
+      await deleteFootnote(
+        { footnoteEntityID: footnote.data.value, blockID: block.blockEntity },
+        ctx,
+      );
+    }
     let [image] = await ctx.scanIndex.eav(block.blockEntity, "block/image");
     await ctx.runOnServer(async ({ supabase }) => {
       if (image) await enqueueBlobCleanup(supabase, image.data.src);

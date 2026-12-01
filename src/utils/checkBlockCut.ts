@@ -2,6 +2,7 @@ import type { ReadTransaction, Replicache } from "replicache";
 import type { ReplicacheMutators } from "src/replicache";
 import type { Block } from "components/Blocks/Block";
 import { scanIndex } from "src/replicache/utils";
+import { removeBlocksAndClosePages } from "./removeBlocksAndClosePages";
 
 const copyOnlyTypes = new Set<Block["type"]>([
   "poll",
@@ -53,7 +54,8 @@ export async function cutBlockSelection(
 ) {
   if (await rep.query((tx) => containsCopyOnlyBlock(tx, blocks))) return false;
   await writeClipboard();
-  await rep.mutate.removeBlock(
+  await removeBlocksAndClosePages(
+    rep,
     blocks.map((block) => ({
       blockEntity: block.entityID,
       parent: block.parent,

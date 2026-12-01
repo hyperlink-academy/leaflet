@@ -564,7 +564,6 @@ export function SelectionManager() {
             return;
           }
           const ui = useUIState.getState();
-          ui.closePage([...removed]);
           ui.setSelectedBlocks([]);
           if (neighbor) focusBlock(neighbor, { type: "end" });
           else ui.setFocusedBlock({ entityType: "page", entityID: page });
