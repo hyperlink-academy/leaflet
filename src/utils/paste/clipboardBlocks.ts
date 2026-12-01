@@ -1,6 +1,7 @@
 import { Attributes, type Attribute } from "src/replicache/attributes";
 import type { Fact } from "src/replicache";
 import type { DeepReadonlyObject } from "replicache";
+import { isWiderReleaseDelay } from "src/membership";
 
 // Only author-owned configuration goes on the clipboard. In particular,
 // reply/question instances and poll options are recreated with fresh IDs.
@@ -15,11 +16,7 @@ export const clipboardBlockAttributes = {
     "block/standard-site-publication",
     "standard-site-publication/show-publication-theme",
   ],
-  "bluesky-post": [
-    "block/bluesky-post",
-    "bluesky-post/host",
-    "bluesky-post/view",
-  ],
+  "bluesky-post": ["bluesky-post/host", "bluesky-post/view"],
   "image-gallery": ["gallery/format", "gallery/gap", "gallery/max-width"],
   group: [],
   "posts-list": [
@@ -45,15 +42,22 @@ export const clipboardBlockAttributes = {
     "reply/button-text",
     "reply/prompt-text",
     "reply/show-publication-theme",
+    "reply/audience",
+    "reply/audience-tier",
+    "reply/closes-at",
   ],
   questions: [
     "questions/button-text",
     "questions/audience",
     "questions/show-pending",
+    "questions/audience-tier",
+    "questions/closes-at",
   ],
   "members-only-delimiter": [
     "block/members-only-audience",
     "block/members-only-tier",
+    "block/members-only-wider-release-timeline",
+    "block/members-only-wider-release-audience",
   ],
 } satisfies Partial<Record<Fact<"block/type">["data"]["value"], Attribute[]>>;
 
@@ -90,6 +94,7 @@ export type ClipboardConfig = {
   children?: ClipboardFact[][];
   publication?: string;
   canvasWidth?: number;
+  blueskyURI?: string;
 };
 
 export function webClipboardURL(value: unknown): string | undefined {
@@ -98,6 +103,14 @@ export function webClipboardURL(value: unknown): string | undefined {
     const url = new URL(value);
     if (url.protocol === "https:" || url.protocol === "http:") return url.href;
   } catch {}
+}
+
+export function isClipboardDeadline(attribute: string) {
+  return attribute === "reply/closes-at" || attribute === "questions/closes-at";
+}
+
+export function isFutureClipboardDeadline(value: unknown) {
+  return typeof value === "string" && Date.parse(value) > Date.now();
 }
 
 export function readClipboardFacts(
@@ -114,6 +127,15 @@ export function readClipboardFacts(
         return Number.isFinite(data.value);
       case "boolean":
         return typeof data.value === "boolean";
+      case "audience-union":
+        return (
+          ["public", "subscribers", "paid"].includes(data.value?.audience) ||
+          (data.value?.audience === "tiers" &&
+            Array.isArray(data.value.tierIds) &&
+            data.value.tierIds.every(
+              (id: unknown) => typeof id === "string" && id.length > 0,
+            ))
+        );
       case "image":
         return !!webClipboardURL(data.src);
       case "date-time":
@@ -149,6 +171,10 @@ export function readClipboardFacts(
       case "bluesky-post":
         return !!data.value && typeof data.value === "object";
       default:
+        if (attribute === "block/members-only-wider-release-timeline")
+          return isWiderReleaseDelay(data.value);
+        if (isClipboardDeadline(attribute))
+          return isFutureClipboardDeadline(data.value);
         return (
           typeof data.value === "string" &&
           ((attribute !== "embed/url" && attribute !== "link/url") ||

@@ -12,13 +12,18 @@ import {
   type ClipboardConfig,
 } from "./paste/clipboardBlocks";
 
+export type ClipboardSource = {
+  publication?: string;
+  publishedPageURL?: (id: string) => string | undefined;
+};
+
 export async function copySelection(
   rep: Replicache<ReplicacheMutators>,
   sortedSelection: Block[],
-  publication?: string,
+  source?: ClipboardSource,
 ) {
   const html = getBlocksAsHTML(rep, sortedSelection).then((blocks) =>
-    addClipboardLinks(blocks.join("\n"), publication),
+    addClipboardLinks(blocks.join("\n"), source),
   );
   await navigator.clipboard.write([
     new ClipboardItem({
@@ -32,7 +37,7 @@ export async function copySelection(
   ]);
 }
 
-async function addClipboardLinks(html: string, publication?: string) {
+async function addClipboardLinks(html: string, source?: ClipboardSource) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const posts = new Map<string, Element[]>();
   const publications = new Map<string, Element[]>();
@@ -41,14 +46,20 @@ async function addClipboardLinks(html: string, publication?: string) {
     if (
       type !== "standard-site-post" &&
       type !== "standard-site-publication" &&
-      type !== "members-only-delimiter"
+      type !== "members-only-delimiter" &&
+      type !== "reply" &&
+      type !== "questions"
     )
       continue;
     const config: ClipboardConfig = JSON.parse(
       block.getAttribute("data-leaflet-config")!,
     );
-    if (type === "members-only-delimiter") {
-      config.publication = publication;
+    if (
+      type === "members-only-delimiter" ||
+      type === "reply" ||
+      type === "questions"
+    ) {
+      config.publication = source?.publication;
       block.setAttribute("data-leaflet-config", JSON.stringify(config));
       continue;
     }
@@ -82,6 +93,16 @@ async function addClipboardLinks(html: string, publication?: string) {
       uris.slice(i * 100, i * 100 + 100),
     );
   };
+  for (const page of doc.body.querySelectorAll(
+    "div[data-entityid][data-facts]",
+  )) {
+    if (source?.publication)
+      page.setAttribute("data-leaflet-publication", source.publication);
+    if (page.querySelector("a")) continue;
+    const id = page.getAttribute("data-entityid");
+    const url = id && source?.publishedPageURL?.(id);
+    if (url) setLink([page], url, page.textContent ?? undefined);
+  }
   // Resolution happens outside the Replicache read transaction. A failed
   // preview lookup still leaves the native block available for internal paste.
   await Promise.allSettled([

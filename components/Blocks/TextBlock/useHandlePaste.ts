@@ -37,6 +37,7 @@ import { useClipboardDestination } from "../useClipboardDestination";
 import { usePasteNotice } from "../usePasteNotice";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
 import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
+import { hydrateBlueskyPosts } from "src/utils/paste/hydrateBlueskyPosts";
 
 export const useHandlePaste = (
   entityID: string,
@@ -535,6 +536,11 @@ export async function bulkPaste({
     }
   }
   allFacts.push(...reuseFacts);
+  if (result.blueskyPosts.length) {
+    const fallbacks = await hydrateBlueskyPosts(allFacts, result.blueskyPosts);
+    for (const block of bulkBlocks)
+      if (fallbacks.has(block.entityID)) block.type = "link";
+  }
 
   // Apply active-block reuse via the live editor BEFORE committing the bulk
   // payload so the user sees the absorbed content immediately. The Replicache

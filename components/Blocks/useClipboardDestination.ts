@@ -16,6 +16,9 @@ export function useClipboardDestination() {
   return useCallback(
     (parent: string, canvas = false): ClipboardDestination => {
       let membersOnly: ClipboardDestination["membersOnly"];
+      const tierIds = (pub?.publication_membership_tiers ?? [])
+        .filter((tier) => tier.active)
+        .map((tier) => tier.id);
       if (
         rep &&
         !canvas &&
@@ -26,15 +29,18 @@ export function useClipboardDestination() {
           (b) => b.type === "members-only-delimiter",
         )
       ) {
-        const tierIds = (pub.publication_membership_tiers ?? [])
-          .filter((tier) => tier.active)
-          .map((tier) => tier.id);
         membersOnly = {
           tierIds,
           defaultAudience: tierIds.length ? "paid" : "subscribers",
         };
       }
-      return { canvas, publicationPage, publication: pub?.uri, membersOnly };
+      return {
+        canvas,
+        publicationPage,
+        publication: pub?.uri,
+        membersOnly,
+        tierIds,
+      };
     },
     [rep, publicationPage, firstPage, pub],
   );

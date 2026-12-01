@@ -397,6 +397,58 @@ const clipboardFact = (attribute: string, type: string, value: unknown) => ({
 });
 
 describe("native Leaflet clipboard blocks", () => {
+  test.each(["reply", "questions"] as const)(
+    "%s keeps only valid same-publication tiers and future deadlines",
+    (type) => {
+      const future = new Date(Date.now() + 86400000).toISOString();
+      const past = new Date(Date.now() - 86400000).toISOString();
+      const pasteTo = (publication: string, closesAt: string) =>
+        buildBlocksFromPasteHTML(
+          clipboardBlock(type, {
+            publication: "source",
+            facts: [
+              clipboardFact(`${type}/audience`, "string", "tiers"),
+              clipboardFact(`${type}/audience-tier`, "string", "active"),
+              clipboardFact(`${type}/audience-tier`, "string", "removed"),
+              clipboardFact(`${type}/closes-at`, "string", closesAt),
+            ],
+          }),
+          {
+            parent: "post",
+            permission_set: "set",
+            destination: { publication, tierIds: ["active"] },
+          },
+        ).blocks[0].facts;
+      expect(pasteTo("source", future)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(
+            clipboardFact(`${type}/audience-tier`, "string", "active"),
+          ),
+          expect.objectContaining(
+            clipboardFact(`${type}/closes-at`, "string", future),
+          ),
+        ]),
+      );
+      expect(
+        pasteTo("source", future).filter(
+          (f) => f.attribute === `${type}/audience-tier`,
+        ),
+      ).toHaveLength(1);
+      const elsewhere = pasteTo("elsewhere", past);
+      expect(elsewhere).toContainEqual(
+        expect.objectContaining(
+          clipboardFact(`${type}/audience`, "string", "paid"),
+        ),
+      );
+      expect(
+        elsewhere.some(
+          (f) =>
+            f.attribute === `${type}/audience-tier` ||
+            f.attribute === `${type}/closes-at`,
+        ),
+      ).toBe(false);
+    },
+  );
   test("preserves standalone image settings, justified text, and ordered list numbering", () => {
     const { blocks } = build(
       '<img src="https://example.test/image.png" alt="A cat" data-image-max-width="320" data-image-full-bleed="true" data-image-name="cat.png">' +
@@ -633,6 +685,52 @@ describe("native Leaflet clipboard blocks", () => {
       ),
     ).toEqual(["members-only-delimiter", "paid"]);
     expect(build(html).blocks).toEqual([]);
+  });
+
+  test("preserves wider release and remaps its audience on cross-publication paste", () => {
+    const timeline = clipboardFact(
+      "block/members-only-wider-release-timeline",
+      "string",
+      "week",
+    );
+    const audience = (value: unknown) =>
+      clipboardFact(
+        "block/members-only-wider-release-audience",
+        "audience-union",
+        value,
+      );
+    const html = clipboardBlock("members-only-delimiter", {
+      publication: "source",
+      facts: [
+        clipboardFact("block/members-only-audience", "string", "tiers"),
+        clipboardFact("block/members-only-tier", "string", "active"),
+        timeline,
+        audience({ audience: "tiers", tierIds: ["active", "removed"] }),
+      ],
+    });
+    const pasteTo = (publication: string) =>
+      buildBlocksFromPasteHTML(html, {
+        parent: "post",
+        permission_set: "set",
+        destination: {
+          publication,
+          membersOnly: { defaultAudience: "paid", tierIds: ["active"] },
+        },
+      }).blocks[0].facts;
+    expect(pasteTo("source")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining(timeline),
+        expect.objectContaining(
+          audience({ audience: "tiers", tierIds: ["active"] }),
+        ),
+      ]),
+    );
+    expect(pasteTo("other")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining(timeline),
+        expect.objectContaining(audience({ audience: "paid" })),
+      ]),
+    );
   });
 });
 

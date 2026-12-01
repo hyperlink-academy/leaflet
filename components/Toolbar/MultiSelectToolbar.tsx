@@ -14,13 +14,13 @@ import {
 import { deleteBlock } from "src/utils/deleteBlock";
 import { Separator, ShortcutKey } from "components/Layout";
 import { ToolbarTypes } from ".";
-import { useLeafletPublicationData } from "components/PageSWRDataProvider";
+import { useClipboardSource } from "components/Blocks/useClipboardSource";
 
 export const MultiselectToolbar = (props: {
   setToolbarState: (state: ToolbarTypes) => void;
 }) => {
   const { rep, undoManager } = useReplicache();
-  const publication = useLeafletPublicationData().data?.publications?.uri;
+  const clipboardSource = useClipboardSource();
   const smoker = useSmoker();
   const toaster = useToaster();
 
@@ -28,7 +28,7 @@ export const MultiselectToolbar = (props: {
     if (!rep) return;
     const sortedSelection = await getBlocksToCopy(rep);
     if (!sortedSelection.length) return;
-    await copySelection(rep, sortedSelection, publication);
+    await copySelection(rep, sortedSelection, clipboardSource);
     smoker({
       position: { x: event.clientX, y: event.clientY },
       text: "Copied to clipboard",

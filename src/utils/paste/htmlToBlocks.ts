@@ -7,6 +7,14 @@ import * as Y from "yjs";
 import * as base64 from "base64-js";
 import { isPageLinkDisplay } from "src/utils/pageLinkDisplay";
 import { isBskyPostView } from "src/utils/bskyPostView";
+import {
+  isAudienceBlock,
+  normalizeClipboardAudiences,
+} from "./clipboardAudiences";
+import {
+  blueskyPostURI,
+  blueskyPostURIFromThread,
+} from "src/utils/blueskyPostReference";
 import { multiBlockSchema, schema } from "components/Blocks/TextBlock/schema";
 import type { Fact } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
@@ -47,6 +55,7 @@ export type BuildResult = {
   extraEntities: Array<{ entityID: string; permission_set: string }>;
   imageTasks: ImageRefetchTask[];
   skipped: BlockType[];
+  blueskyPosts: { entityID: string; uri: string }[];
 };
 
 const emptyBuildResult = (): BuildResult => ({
@@ -54,12 +63,14 @@ const emptyBuildResult = (): BuildResult => ({
   extraEntities: [],
   imageTasks: [],
   skipped: [],
+  blueskyPosts: [],
 });
 
 export type ClipboardDestination = {
   canvas?: boolean;
   publication?: string;
   publicationPage?: boolean;
+  tierIds?: readonly string[];
   membersOnly?: {
     defaultAudience: "paid" | "subscribers";
     tierIds: string[];
@@ -86,6 +97,7 @@ function mergeInto(target: BuildResult, source: BuildResult) {
   target.extraEntities.push(...source.extraEntities);
   target.imageTasks.push(...source.imageTasks);
   target.skipped.push(...source.skipped);
+  target.blueskyPosts.push(...source.blueskyPosts);
 }
 
 // Parse a clipboard text/html payload into the block-level elements the block
@@ -461,11 +473,8 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
     const postData = child.getAttribute("data-bluesky-post");
     if (postData) {
       try {
-        facts.push({
-          entity: entityID,
-          attribute: "block/bluesky-post",
-          data: { type: "bluesky-post", value: JSON.parse(postData) },
-        });
+        const uri = blueskyPostURIFromThread(JSON.parse(postData));
+        if (uri) result.blueskyPosts.push({ entityID, uri });
       } catch {
         // Malformed bluesky-post payload — leave as a bare bluesky-post block.
       }
@@ -493,12 +502,23 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
       }
       const oldToNew = new Map<string, string>();
       const footnotesByBlock = new Map<string, Map<string, string>>();
+      const audienceTypes = new Map<
+        string,
+        Parameters<typeof normalizeClipboardAudiences>[0]
+      >();
+      const audienceFacts = new Map<string, Fact<any>[]>();
       for (const f of cardFacts) {
         if (!oldToNew.has(f.entity)) {
           const newID = v7();
           oldToNew.set(f.entity, newID);
           result.extraEntities.push({ entityID: newID, permission_set });
         }
+        if (
+          f.attribute === "block/type" &&
+          f.data.type === "block-type-union" &&
+          isAudienceBlock(f.data.value)
+        )
+          audienceTypes.set(f.entity, f.data.value);
       }
       for (const f of cardFacts) {
         if (
@@ -516,7 +536,35 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
       for (const fact of cardFacts) {
         const newEntity = oldToNew.get(fact.entity);
         if (!newEntity) continue;
+        const audienceType = audienceTypes.get(fact.entity);
+        const allowed: readonly string[] = audienceType
+          ? clipboardBlockAttributes[audienceType]
+          : [];
+        if (allowed.includes(fact.attribute)) {
+          const settings = audienceFacts.get(fact.entity) ?? [];
+          settings.push(fact);
+          audienceFacts.set(fact.entity, settings);
+          continue;
+        }
+        if (
+          fact.attribute === "questions/answer" ||
+          fact.attribute.startsWith("answer/")
+        )
+          continue;
         const data = { ...fact.data };
+        if (
+          fact.attribute === "block/bluesky-post" ||
+          fact.attribute === "bluesky-post/url"
+        ) {
+          const uri =
+            data.type === "bluesky-post"
+              ? blueskyPostURIFromThread(data.value)
+              : data.type === "string"
+                ? blueskyPostURI(data.value)
+                : undefined;
+          if (uri) result.blueskyPosts.push({ entityID: newEntity, uri });
+          continue;
+        }
         if (
           data.type === "ordered-reference" ||
           data.type === "spatial-reference" ||
@@ -546,6 +594,25 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
             ...(fact.attribute === "block/footnote" ? { id: v7() } : {}),
           } as FactInput);
         }
+      }
+      const sourcePublication =
+        child.getAttribute("data-leaflet-publication") ?? undefined;
+      for (const [oldEntity, type] of audienceTypes) {
+        const settings = readClipboardFacts(
+          audienceFacts.get(oldEntity),
+          clipboardBlockAttributes[type],
+        );
+        for (const fact of normalizeClipboardAudiences(
+          type,
+          settings,
+          sourcePublication,
+          opts.destination,
+        ))
+          facts.push({
+            ...fact,
+            entity: oldToNew.get(oldEntity)!,
+            id: v7(),
+          } as FactInput);
       }
       const newRootID = oldToNew.get(oldRootID);
       if (newRootID) {
@@ -714,40 +781,26 @@ function buildClipboardBlock(
     return skip();
   }
   let values = readClipboardFacts(config.facts, clipboardBlockAttributes[type]);
-  if (type === "members-only-delimiter") {
-    const policy = destination!.membersOnly!;
-    const audience = values.find(
-      (f) => f.attribute === "block/members-only-audience",
-    )?.data;
-    const tiers = values.filter(
-      (f) =>
-        f.attribute === "block/members-only-tier" &&
-        f.data.type === "string" &&
-        policy.tierIds.includes(f.data.value),
+  if (isAudienceBlock(type))
+    values = normalizeClipboardAudiences(
+      type,
+      values,
+      config.publication,
+      destination,
     );
-    const samePublication =
-      !!destination?.publication &&
-      config.publication === destination.publication;
-    if (
-      !samePublication ||
-      audience?.type !== "string" ||
-      !["paid", "subscribers", "tiers"].includes(audience.value) ||
-      (audience.value === "tiers" && tiers.length === 0)
-    ) {
-      values = [
-        {
-          attribute: "block/members-only-audience",
-          data: { type: "string", value: policy.defaultAudience },
-        },
-      ];
-    } else {
-      values = [
-        { attribute: "block/members-only-audience", data: audience },
-        ...tiers,
-      ];
-    }
-  }
   const entityID = v7();
+  if (type === "bluesky-post") {
+    const oldThread = config.facts.find(
+      (f) => f?.attribute === "block/bluesky-post",
+    )?.data;
+    const uri =
+      blueskyPostURI(config.blueskyURI) ??
+      (oldThread?.type === "bluesky-post"
+        ? blueskyPostURIFromThread(oldThread.value)
+        : undefined);
+    if (!uri) return skip();
+    result.blueskyPosts.push({ entityID, uri });
+  }
   const facts: FactInput[] = [
     {
       entity: entityID,

@@ -5,14 +5,18 @@ import type { Block } from "components/Blocks/Block";
 import type { ReplicacheMutators } from "src/replicache";
 import { afterEach, expect, test, vi } from "vitest";
 import { callRPC } from "app/api/rpc/client";
-import { copySelection } from "../copySelection";
+import { copySelection, type ClipboardSource } from "../copySelection";
 import { buildBlocksFromPasteHTML } from "./htmlToBlocks";
 import { hasLeafletClipboardMarkup } from "./clipboardBlocks";
 
 vi.mock("app/api/rpc/client", () => ({ callRPC: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
-async function readCopy(rep: Replicache<ReplicacheMutators>, blocks: Block[]) {
+async function readCopy(
+  rep: Replicache<ReplicacheMutators>,
+  blocks: Block[],
+  source?: ClipboardSource,
+) {
   class TestClipboardItem {
     constructor(public entries: Record<string, Promise<Blob>>) {}
   }
@@ -20,13 +24,65 @@ async function readCopy(rep: Replicache<ReplicacheMutators>, blocks: Block[]) {
   vi.stubGlobal("ClipboardItem", TestClipboardItem);
   vi.stubGlobal("Blob", Blob);
   vi.stubGlobal("navigator", { clipboard: { write } });
-  await copySelection(rep, blocks);
+  await copySelection(rep, blocks, source);
   const { entries } = write.mock.calls[0][0][0];
   return {
     html: await (await entries["text/html"]).text(),
     plain: await (await entries["text/plain"]).text(),
   };
 }
+
+test("closed page cards expose a title and a known public URL on the clipboard", async () => {
+  const tx = {
+    scan: ({ prefix }: { prefix: string }) => ({
+      toArray: async () =>
+        [
+          {
+            entity: "card",
+            attribute: "block/card",
+            data: { type: "reference", value: "subpage" },
+          },
+          {
+            entity: "subpage",
+            attribute: "page/title",
+            data: { type: "string", value: "Field notes" },
+          },
+          {
+            entity: "subpage",
+            attribute: "page/type",
+            data: { type: "page-type-union", value: "doc" },
+          },
+        ].filter((fact) =>
+          `${fact.entity}-${fact.attribute}`.startsWith(prefix),
+        ),
+    }),
+  };
+  const rep = {
+    query: (read: (tx: unknown) => unknown) => read(tx),
+  } as unknown as Replicache<ReplicacheMutators>;
+  const blocks: Block[] = [
+    {
+      type: "card",
+      entityID: "card",
+      parent: "page",
+      factID: "1",
+      position: "a0",
+    },
+  ];
+  const { html, plain } = await readCopy(rep, blocks, {
+    publishedPageURL: (id) =>
+      id === "subpage" ? "https://example.test/post?page=subpage" : undefined,
+  });
+  expect(plain).toContain(
+    "[Field notes](https://example.test/post?page=subpage)",
+  );
+  expect(
+    buildBlocksFromPasteHTML(html, {
+      parent: "page",
+      permission_set: "set",
+    }).blocks.map((b) => b.type),
+  ).toEqual(["card"]);
+});
 
 test("writes public hyperlinks and restores the native cards from the same clipboard", async () => {
   const postURI = "at://did:plc:example/site.standard.document/example";

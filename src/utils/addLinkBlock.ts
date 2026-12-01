@@ -4,8 +4,8 @@ import {
   LinkPreviewMetadataResult,
 } from "app/api/link_previews/route";
 import { Replicache } from "replicache";
-import type { ReplicacheMutators } from "src/replicache";
-import { AtpAgent } from "@atproto/api";
+import type { Fact, ReplicacheMutators } from "src/replicache";
+import { AppBskyFeedDefs, AtpAgent } from "@atproto/api";
 import { v7 } from "uuid";
 import { getAspectRatio } from "src/utils/aspectRatio";
 import { selectEmbedPlayer } from "src/utils/selectEmbedPlayer";
@@ -270,8 +270,8 @@ export async function assertBlueskyPostFacts(
   rep: Replicache<ReplicacheMutators>,
   ignoreUndo?: boolean,
 ) {
-  let post = await getBlueskyPost(uri);
-  if (!post || post === undefined) return false;
+  let post = await fetchBlueskyPostThread(uri);
+  if (!post) return false;
 
   let facts: Parameters<typeof rep.mutate.assertFact>[0] & {
     ignoreUndo?: true;
@@ -287,7 +287,7 @@ export async function assertBlueskyPostFacts(
       data: {
         type: "bluesky-post",
         //TODO: this is a hack to get rid of a nested Array buffer which cannot be frozen, which replicache does on write.
-        value: JSON.parse(JSON.stringify(post.data.thread)),
+        value: post,
       },
     },
     {
@@ -303,21 +303,17 @@ export async function assertBlueskyPostFacts(
   await rep.mutate.assertFact(facts);
   return true;
 }
-async function getBlueskyPost(uri: string) {
+export async function fetchBlueskyPostThread(
+  uri: string,
+): Promise<Fact<"block/bluesky-post">["data"]["value"] | undefined> {
   const agent = new AtpAgent({ service: "https://public.api.bsky.app" });
   try {
-    let blueskyPost = await agent
-      .getPostThread({
-        uri: uri,
-        depth: 0,
-        parentHeight: 0,
-      })
-      .then((res) => {
-        return res;
-      });
-    return blueskyPost;
-  } catch (error) {
-    let rect = document;
-    return;
-  }
+    const { data } = await agent.getPostThread({
+      uri: uri,
+      depth: 0,
+      parentHeight: 0,
+    });
+    if (AppBskyFeedDefs.isThreadViewPost(data.thread))
+      return JSON.parse(JSON.stringify(data.thread));
+  } catch {}
 }

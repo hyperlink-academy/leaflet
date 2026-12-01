@@ -1,7 +1,7 @@
 import { ReadTransaction, Replicache } from "replicache";
 import type { Fact, ReplicacheMutators } from "src/replicache";
 import type { Attribute } from "src/replicache/attributes";
-import { scanIndex } from "src/replicache/utils";
+import { scanIndex, scanIndexLocal } from "src/replicache/utils";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RenderYJSFragment } from "components/Blocks/TextBlock/RenderYJSFragment";
 import { Block } from "components/Blocks/Block";
@@ -9,13 +9,19 @@ import { List, parseBlocksToList } from "./parseBlocksToList";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
 import Katex from "katex";
 import { renderFootnoteDefHTML } from "./renderFootnoteDefHTML";
-import { AtUri } from "@atproto/syntax";
+import {
+  blueskyPostURIFromThread,
+  blueskyPostWebURL,
+} from "./blueskyPostReference";
+import { extractTitleFromFacts } from "./extractTitleFromFacts";
 import { InkSvg } from "components/Blocks/DrawingBlock/InkSvg";
 import { drawingFills } from "components/Blocks/DrawingBlock/ink";
 import {
   clipboardBlockAttributes,
   clipboardChildren,
   isClipboardBlockType,
+  isClipboardDeadline,
+  isFutureClipboardDeadline,
   webClipboardURL,
   type ClipboardConfig,
 } from "./paste/clipboardBlocks";
@@ -126,6 +132,46 @@ async function getAllFacts(
   return [...facts, ...childFacts];
 }
 
+function pageClipboardContents(page: string, facts: Fact<any>[]) {
+  const scan = scanIndexLocal(facts);
+  let title = scan.eav(page, "page/title")[0]?.data.value || "";
+  if (!title) {
+    try {
+      title = extractTitleFromFacts(page, facts);
+    } catch {}
+  }
+  const href = webClipboardURL(
+    scan.eav(page, "page/external-url")[0]?.data.value,
+  );
+  return href ? <a href={href}>{title || href}</a> : title || "Untitled";
+}
+
+function packPageFacts(facts: Fact<any>[]) {
+  return JSON.stringify(
+    facts.flatMap((fact) => {
+      if (
+        isClipboardDeadline(fact.attribute) &&
+        (fact.data.type !== "string" ||
+          !isFutureClipboardDeadline(fact.data.value))
+      )
+        return [];
+      if (fact.attribute !== "block/bluesky-post") return [fact];
+      const uri =
+        fact.data.type === "bluesky-post" &&
+        blueskyPostURIFromThread(fact.data.value);
+      return uri
+        ? [
+            {
+              ...fact,
+              attribute: "bluesky-post/url",
+              data: { type: "string", value: uri },
+            },
+          ]
+        : [];
+    }),
+  );
+}
+
 const BlockTypeToHTML: {
   [K in Fact<"block/type">["data"]["value"]]: (
     b: Block,
@@ -197,15 +243,10 @@ const BlockTypeToHTML: {
   },
   "bluesky-post": async (b, tx) => {
     let [post] = await scanIndex(tx).eav(b.entityID, "block/bluesky-post");
-    const uri = post?.data.value.post?.uri;
-    if (typeof uri !== "string") return null;
-    try {
-      const { host, rkey } = new AtUri(uri);
-      const href = `https://bsky.app/profile/${host}/post/${rkey}`;
-      return <a href={href}>{href}</a>;
-    } catch {
-      return null;
-    }
+    const uri = blueskyPostURIFromThread(post?.data.value);
+    if (!uri) return null;
+    const href = blueskyPostWebURL(uri);
+    return <a href={href}>{href}</a>;
   },
   // copySelection resolves these record references to public URLs.
   "standard-site-post": async () => null,
@@ -350,10 +391,12 @@ const BlockTypeToHTML: {
     return (
       <div
         data-type="card"
-        data-facts={JSON.stringify(facts)}
+        data-facts={packPageFacts(facts)}
         data-entityid={card.data.value}
         data-display={display?.data.value}
-      />
+      >
+        {pageClipboardContents(card.data.value, facts)}
+      </div>
     );
   },
   "embedded-canvas": async (b, tx) => {
@@ -364,10 +407,12 @@ const BlockTypeToHTML: {
     return (
       <div
         data-type="embedded-canvas"
-        data-facts={JSON.stringify(facts)}
+        data-facts={packPageFacts(facts)}
         data-entityid={card.data.value}
         data-alt={alt?.data.value || undefined}
-      />
+      >
+        {pageClipboardContents(card.data.value, facts)}
+      </div>
     );
   },
   text: async (b, tx, a) => {
@@ -411,9 +456,20 @@ async function renderBlock(b: Block, tx: ReadTransaction) {
         )
       ).flat();
     const config: ClipboardConfig = {
-      facts: await readConfig(b.entityID, attributes),
+      facts: (await readConfig(b.entityID, attributes)).filter(
+        ({ attribute, data }) =>
+          !isClipboardDeadline(attribute) ||
+          (data.type === "string" && isFutureClipboardDeadline(data.value)),
+      ),
       canvasWidth: width?.data.value,
     };
+    if (b.type === "bluesky-post") {
+      const [thread] = await scanIndex(tx).eav(
+        b.entityID,
+        "block/bluesky-post",
+      );
+      config.blueskyURI = blueskyPostURIFromThread(thread?.data.value);
+    }
     if (b.type === "image-gallery" || b.type === "poll") {
       const { reference, attributes } = clipboardChildren[b.type];
       const children = await scanIndex(tx).eav(b.entityID, reference);

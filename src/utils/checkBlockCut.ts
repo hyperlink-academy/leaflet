@@ -1,4 +1,5 @@
-import type { ReadTransaction } from "replicache";
+import type { ReadTransaction, Replicache } from "replicache";
+import type { ReplicacheMutators } from "src/replicache";
 import type { Block } from "components/Blocks/Block";
 import { scanIndex } from "src/replicache/utils";
 
@@ -6,7 +7,6 @@ const copyOnlyTypes = new Set<Block["type"]>([
   "poll",
   "reply",
   "questions",
-  "members-only-delimiter",
   "mailbox",
   "rsvp",
 ]);
@@ -42,4 +42,22 @@ export async function containsCopyOnlyBlock(
   for (const block of blocks)
     if (await check(block.entityID, block.type)) return true;
   return false;
+}
+
+/** The caller owns the undo group and focus. Keep the exact clipboard selection
+ * for removal, even if focus changes while writing the clipboard. */
+export async function cutBlockSelection(
+  rep: Pick<Replicache<ReplicacheMutators>, "query" | "mutate">,
+  blocks: Block[],
+  writeClipboard: () => Promise<void>,
+) {
+  if (await rep.query((tx) => containsCopyOnlyBlock(tx, blocks))) return false;
+  await writeClipboard();
+  await rep.mutate.removeBlock(
+    blocks.map((block) => ({
+      blockEntity: block.entityID,
+      parent: block.parent,
+    })),
+  );
+  return true;
 }
