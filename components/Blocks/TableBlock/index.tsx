@@ -43,10 +43,14 @@ import { focusPage } from "src/utils/focusPage";
 import { pageOfParent } from "src/utils/blockGroups";
 import { copySelection } from "src/utils/copySelection";
 import type { TableGrid } from "src/utils/paste/tableClipboard";
-import { TableCellEditor, type Navigation } from "./TableCellEditor";
+import {
+  TableCellEditor,
+  type CellCaret,
+  type Navigation,
+} from "./TableCellEditor";
 import { useTablePresence } from "./useTablePresence";
 
-type Address = { row: string; column: string; caret?: "start" | "end" };
+type Address = { row: string; column: string; caret?: CellCaret };
 type Axis = "row" | "column";
 type AxisTarget = { axis: Axis; entity: string };
 type DropEdge = "top" | "bottom" | "left" | "right";
@@ -184,6 +188,15 @@ export function TableBlock(
   );
   const editorRef = useRef<EditorView | null>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const tableElement = useRef<HTMLTableElement>(null);
+  const [widthLock, setWidthLock] = useState<{
+    columns: string;
+    width: number;
+    widths: number[];
+  } | null>(null);
+  const columnOrder = columns.join(" ");
+  const locked =
+    active && widthLock?.columns === columnOrder ? widthLock : null;
   const toast = useToaster();
   const selected = useUIState(
     (s) =>
@@ -219,10 +232,34 @@ export function TableBlock(
 
   function activate(address: Address) {
     if (!rep || !editable) return;
+    const element = tableElement.current;
+    const firstRow = element?.rows[0];
+    if (
+      !locked &&
+      element?.offsetWidth &&
+      firstRow?.cells.length === columns.length
+    ) {
+      setWidthLock({
+        columns: columnOrder,
+        width: element.offsetWidth,
+        widths: Array.from(firstRow.cells, (cell) => cell.offsetWidth),
+      });
+    }
     useUIState.getState().focusAndSelectBlock(props);
     setContext(address);
     setActive(address);
   }
+
+  useEffect(() => {
+    const element = frame.current;
+    if (!element || !locked || typeof ResizeObserver === "undefined") return;
+    const width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth !== width) setWidthLock(null);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [locked]);
 
   useEffect(() => {
     if (
@@ -241,16 +278,21 @@ export function TableBlock(
     const element = frame.current;
     if (!element) return;
     const focusCell = (event: Event) => {
-      const last = (event as CustomEvent).detail === "last";
+      const caret = (event as CustomEvent<Extract<CellCaret, object>>).detail;
+      const last = caret.type === "bottom";
       const row = last ? rows.at(-1) : rows[0];
-      const column = last ? columns.at(-1) : columns[0];
-      if (row && column)
-        activate({ row, column, caret: last ? "end" : "start" });
+      const tableRows = tableElement.current?.rows;
+      const edgeRow = tableRows?.[last ? tableRows.length - 1 : 0];
+      const index = Array.from(edgeRow?.cells ?? []).findIndex(
+        (cell) => caret.left < cell.getBoundingClientRect().right,
+      );
+      const column = index < 0 ? columns.at(-1) : columns[index];
+      if (row && column) activate({ row, column, caret });
     };
     element.addEventListener("leaflet:focus-table-cell", focusCell);
     return () =>
       element.removeEventListener("leaflet:focus-table-cell", focusCell);
-  }, [rows, columns, editable, rep, props.parent, table]);
+  }, [rows, columns, editable, rep, props.parent, table, locked]);
 
   useEffect(() => {
     if (
@@ -372,14 +414,17 @@ export function TableBlock(
       return true;
     }
     if (direction === "ArrowUp" || direction === "ArrowDown") {
-      const row = rows[activeRow + (direction === "ArrowUp" ? -1 : 1)];
+      const up = direction === "ArrowUp";
+      const view = editorRef.current;
+      const left = view?.coordsAtPos(view.state.selection.head).left ?? 0;
+      const row = rows[activeRow + (up ? -1 : 1)];
       if (row)
         activate({
           row,
           column: columns[activeColumn],
-          caret: direction === "ArrowUp" ? "end" : "start",
+          caret: { type: up ? "bottom" : "top", left },
         });
-      else return exitToNeighbor(direction === "ArrowUp");
+      else return exitToNeighbor(up, left);
       return true;
     }
     const backward = direction === "Shift-Tab" || direction === "ArrowLeft";
@@ -399,12 +444,12 @@ export function TableBlock(
     return true;
   }
 
-  function exitToNeighbor(previous: boolean) {
+  function exitToNeighbor(previous: boolean, left?: number) {
     const block = previous ? props.previousBlock : props.nextBlock;
     if (!block) return false;
     focusBlock(block, {
       type: previous ? "bottom" : "top",
-      left: editorRef.current?.dom.getBoundingClientRect().left ?? 0,
+      left: left ?? editorRef.current?.dom.getBoundingClientRect().left ?? 0,
     });
     return true;
   }
@@ -627,31 +672,34 @@ export function TableBlock(
             <div className="px-2 text-xs text-tertiary">Style</div>
             <CheckboxMenuItem
               checked={header}
-              onSelect={() =>
+              onSelect={(event) => {
+                event.preventDefault();
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.setTableHeaderRow({ table, enabled: !header }),
-                )
-              }
+                );
+              }}
             >
               Header row
             </CheckboxMenuItem>
             <CheckboxMenuItem
               checked={borders}
-              onSelect={() =>
+              onSelect={(event) => {
+                event.preventDefault();
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.assertFact({
                     entity: table,
                     attribute: "table/borders",
                     data: { type: "boolean", value: !borders },
                   }),
-                )
-              }
+                );
+              }}
             >
               Borders
             </CheckboxMenuItem>
             <CheckboxMenuItem
               checked={striped}
-              onSelect={() =>
+              onSelect={(event) => {
+                event.preventDefault();
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.assertFact({
                     entity: table,
@@ -661,8 +709,8 @@ export function TableBlock(
                       value: striped ? "default" : "striped",
                     },
                   }),
-                )
-              }
+                );
+              }}
             >
               Striped rows
             </CheckboxMenuItem>
@@ -750,10 +798,19 @@ export function TableBlock(
             }}
           >
             <table
-              className="leaflet-table w-full table-auto"
+              ref={tableElement}
+              className={`leaflet-table ${locked ? "table-fixed" : "w-full table-auto"}`}
+              style={locked ? { width: locked.width } : undefined}
               data-bordered={borders}
               data-striped={striped}
             >
+              {locked && (
+                <colgroup>
+                  {columns.map((column, i) => (
+                    <col key={column} style={{ width: locked.widths[i] }} />
+                  ))}
+                </colgroup>
+              )}
               {header && <thead>{renderRow(rows[0], 0, true)}</thead>}
               {rows.length > Number(header) && (
                 <tbody>

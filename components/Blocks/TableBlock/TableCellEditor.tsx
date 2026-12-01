@@ -12,6 +12,7 @@ import { fromByteArray } from "base64-js";
 import { useReplicache } from "src/replicache";
 import { useEditorStates } from "src/state/useEditorState";
 import { formattingKeymap } from "src/utils/prosemirror/formattingKeymap";
+import { positionAtEditorEdge } from "src/utils/prosemirror/positionAtEditorEdge";
 import { useUIState } from "src/useUIState";
 import {
   stripCommentMarks,
@@ -24,6 +25,7 @@ import {
 } from "src/utils/paste/tableClipboard";
 import { autolink } from "../TextBlock/autolink-plugin";
 import { schema } from "../TextBlock/schema";
+import { inlineTextInputRules } from "../TextBlock/inlineTextInputRules";
 import {
   useStaleClient,
   stampDocSchemaVersion,
@@ -40,10 +42,15 @@ export type Navigation =
   | "ArrowUp"
   | "ArrowDown";
 
+export type CellCaret =
+  | "start"
+  | "end"
+  | { type: "top" | "bottom"; left: number };
+
 export function TableCellEditor(props: {
   cell: string;
   table?: string;
-  caret?: "start" | "end";
+  caret?: CellCaret;
   generation: string;
   value?: string | null;
   label: string;
@@ -129,6 +136,7 @@ export function TableCellEditor(props: {
           ArrowUp: arrow("up", "ArrowUp"),
           ArrowDown: arrow("down", "ArrowDown"),
         }),
+        inlineTextInputRules(),
         keymap(baseKeymap),
         autolink({
           type: schema.marks.link,
@@ -210,12 +218,23 @@ export function TableCellEditor(props: {
     }
     updateEditorState(view);
     props.editorRef.current = view;
-    if (latest.current.caret === "end")
-      view.dispatch(
-        view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)),
-      );
-    view.focus();
     view.dom.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const caret = latest.current.caret;
+    const doc = view.state.doc;
+    if (caret === "end" || typeof caret === "object") {
+      const pos =
+        typeof caret === "object" ? positionAtEditorEdge(view, caret) : null;
+      view.dispatch(
+        view.state.tr.setSelection(
+          pos
+            ? TextSelection.near(doc.resolve(pos.pos))
+            : caret === "end" || caret.type === "bottom"
+              ? TextSelection.atEnd(doc)
+              : TextSelection.atStart(doc),
+        ),
+      );
+    }
+    view.focus();
     return () => {
       history.off("stack-item-added", record);
       // Global undo callbacks still own the history after the view unmounts.

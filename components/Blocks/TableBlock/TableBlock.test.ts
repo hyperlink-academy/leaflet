@@ -124,7 +124,11 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
     await act(async () => root.render(h(TableBlock, block)));
     expect(node.querySelector('[aria-label="Table options"]')).toBeNull();
-    const firstRowSecondCell = node.querySelectorAll("th")[1];
+    const table = node.querySelector("table")!;
+    const [firstRowFirstCell, firstRowSecondCell] = node.querySelectorAll("th");
+    Object.defineProperty(table, "offsetWidth", { value: 250 });
+    Object.defineProperty(firstRowFirstCell, "offsetWidth", { value: 100 });
+    Object.defineProperty(firstRowSecondCell, "offsetWidth", { value: 150 });
     await act(async () => {
       firstRowSecondCell.dispatchEvent(
         new MouseEvent("pointerdown", {
@@ -135,6 +139,9 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       );
     });
     expect(activeLabel()).toBe("Row 1, column 2");
+    expect(
+      Array.from(table.querySelectorAll("col"), (col) => col.style.width),
+    ).toEqual(["100px", "150px"]);
     expect(node.querySelector('[aria-label="Table options"]')).not.toBeNull();
     const blockMouseDown = vi.fn();
     document.body.addEventListener("mousedown", blockMouseDown);
@@ -156,6 +163,13 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       );
     });
     expect(activeLabel()).toBe("Row 2, column 2");
+    expect(table.querySelectorAll("col")).toHaveLength(2);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(table.querySelectorAll("col")).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });

@@ -7,6 +7,7 @@ import { useEditorStates } from "src/state/useEditorState";
 import { scrollIntoViewIfNeeded } from "./scrollIntoViewIfNeeded";
 import { getPosAtCoordinates } from "./getCoordinatesInTextarea";
 import { flushSync } from "react-dom";
+import { positionAtEditorEdge } from "./prosemirror/positionAtEditorEdge";
 
 export function focusBlock(
   block: Pick<Block, "type" | "entityID" | "parent">,
@@ -27,7 +28,7 @@ export function focusBlock(
     if (position.type === "top" || position.type === "bottom") {
       table?.dispatchEvent(
         new CustomEvent("leaflet:focus-table-cell", {
-          detail: position.type === "top" ? "first" : "last",
+          detail: position,
         }),
       );
     } else table?.focus({ preventScroll: true });
@@ -91,7 +92,6 @@ function applyFocusToView(
   position: Position,
 ) {
   if (!nextBlock.view) return;
-  let nextBlockViewClientRect = nextBlock.view.dom.getBoundingClientRect();
   let tr = nextBlock.editor.tr;
   let pos: { pos: number } | null = null;
   switch (position.type) {
@@ -103,18 +103,9 @@ function applyFocusToView(
       pos = { pos: 1 };
       break;
     }
-    case "top": {
-      pos = nextBlock.view.posAtCoords({
-        top: nextBlockViewClientRect.top + 12,
-        left: Math.max(position.left, nextBlockViewClientRect.left),
-      });
-      break;
-    }
+    case "top":
     case "bottom": {
-      pos = nextBlock.view.posAtCoords({
-        top: nextBlockViewClientRect.bottom - 12,
-        left: Math.max(position.left, nextBlockViewClientRect.left),
-      });
+      pos = positionAtEditorEdge(nextBlock.view, position);
       break;
     }
     case "coord": {

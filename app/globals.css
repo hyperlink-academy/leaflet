@@ -1524,15 +1524,15 @@ body > iframe[src*="js.stripe.com"] {
   border-left: 1px solid var(--table-line);
 }
 
-.leaflet-table > :first-child > tr:first-child > * {
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > * {
   border-top: 1px solid var(--table-line);
 }
 
-.leaflet-table > :first-child > tr:first-child > :first-child {
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > :first-child {
   @apply rounded-tl-lg;
 }
 
-.leaflet-table > :first-child > tr:first-child > :last-child {
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > :last-child {
   @apply rounded-tr-lg;
 }
 

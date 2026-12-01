@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import type { EditorView } from "prosemirror-view";
+import { EditorView } from "prosemirror-view";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createUndoManager } from "src/undoManager";
 import { createYjsText } from "src/utils/createYjsText";
@@ -59,6 +59,7 @@ test("cell keyboard bindings navigate without splitting the document and undo te
           generation: "",
           value,
           label,
+          caret: { type: "top", left: 150 },
           editorRef,
           onNavigate,
           onPaste: () => {},
@@ -66,13 +67,40 @@ test("cell keyboard bindings navigate without splitting the document and undo te
       ),
     );
   try {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 200, 100, 40),
+    );
+    const position = vi
+      .spyOn(EditorView.prototype, "posAtCoords")
+      .mockReturnValue({ pos: 4, inside: 0 });
     await renderCell("Row 1, column 1");
     const view = editorRef.current!;
+    expect(position).toHaveBeenCalledWith({ left: 150, top: 212 });
+    expect(view.state.selection.head).toBe(4);
     expect(view.state.doc.textContent).toBe("before");
     expect(view.dom.getAttribute("aria-label")).toBe("Row 1, column 1");
     await renderCell("Row 2, column 1");
     expect(editorRef.current).toBe(view);
     expect(view.dom.getAttribute("aria-label")).toBe("Row 2, column 1");
+
+    await act(async () => {
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+        const hadBold =
+          view.state.storedMarks?.some((mark) => mark.type.name === "strong") ??
+          false;
+        view.dom.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "b",
+            ...modifier,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        expect(
+          view.state.storedMarks?.some((mark) => mark.type.name === "strong"),
+        ).toBe(!hadBold);
+      }
+    });
 
     await act(async () => {
       for (const [key, shiftKey] of [
@@ -124,6 +152,20 @@ test("cell keyboard bindings navigate without splitting the document and undo te
     });
     expect(view.state.doc.textContent).toBe("before!");
     expect(persisted).toHaveBeenCalled();
+
+    await act(async () => {
+      view.dispatch(view.state.tr.insertText(" **bold*", 8));
+      const end = view.state.doc.firstChild!.content.size + 1;
+      expect(
+        view.someProp("handleTextInput", (handle) =>
+          handle(view, end, end, "*", () => view.state.tr.insertText("*")),
+        ),
+      ).toBe(true);
+    });
+    expect(view.state.doc.textContent).toBe("before! bold");
+    expect(view.state.doc.firstChild?.lastChild?.marks[0]?.type.name).toBe(
+      "strong",
+    );
   } finally {
     await act(async () => root.unmount());
     container.remove();
