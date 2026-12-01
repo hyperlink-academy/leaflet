@@ -40,7 +40,7 @@ import {
   RadioMenuItem,
 } from "components/Menu";
 import { focusPage } from "src/utils/focusPage";
-import { pageOfParent } from "src/utils/blockGroups";
+import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
 import { copySelection } from "src/utils/copySelection";
 import type { TableGrid } from "src/utils/paste/tableClipboard";
 import {
@@ -49,6 +49,10 @@ import {
   type Navigation,
 } from "./TableCellEditor";
 import { useTablePresence } from "./useTablePresence";
+import {
+  useEditorCommentDraftStore,
+  useEditorCommentSheetStore,
+} from "components/EditorComments/editorCommentStores";
 
 type Address = { row: string; column: string; caret?: CellCaret };
 type Axis = "row" | "column";
@@ -63,9 +67,20 @@ export function focusNewTable(table: string) {
   pendingFocus.add(table);
 }
 
-const CellText = memo(function CellText({ value }: { value: string }) {
+const CellText = memo(function CellText({
+  value,
+  comments,
+}: {
+  value: string;
+  comments?: string;
+}) {
   return (
-    <RenderYJSFragment value={value} wrapper={null} renderComments={false} />
+    <RenderYJSFragment
+      value={value}
+      wrapper={null}
+      renderComments={!!comments}
+      commentIDs={comments ? new Set(comments.split(" ")) : undefined}
+    />
   );
 });
 
@@ -81,6 +96,8 @@ function TableCell(props: {
   rowHandle?: React.ReactNode;
   dropEdge?: DropEdge;
   remoteHue?: number;
+  openComment: (id: string) => void;
+  canvas: boolean;
   editable: boolean;
   editorRef: React.RefObject<EditorView | null>;
   activate: () => void;
@@ -89,6 +106,24 @@ function TableCell(props: {
 }) {
   const { id: cell, text, generation = "" } = props.cell ?? {};
   const Tag = props.header ? "th" : "td";
+  function sheetComment(event: React.MouseEvent) {
+    if (
+      !props.editable ||
+      event.shiftKey ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.button !== 0
+    )
+      return;
+    const anchor = (event.target as Element).closest<HTMLElement>(
+      ".comment-anchor",
+    );
+    if (
+      anchor &&
+      (props.canvas || !window.matchMedia("(min-width: 1280px)").matches)
+    )
+      return anchor.dataset.commentId?.split(" ")[0];
+  }
   return (
     <Tag
       scope={props.header ? "col" : undefined}
@@ -111,6 +146,7 @@ function TableCell(props: {
           !props.editable ||
           e.shiftKey ||
           props.active ||
+          sheetComment(e) ||
           (e.target as Element).closest("button")
         )
           return;
@@ -123,6 +159,13 @@ function TableCell(props: {
         if (props.editable && !e.shiftKey) e.stopPropagation();
       }}
       onClick={(e) => {
+        const comment = sheetComment(e);
+        if (comment) {
+          e.preventDefault();
+          e.stopPropagation();
+          props.openComment(comment);
+          return;
+        }
         if (
           props.editable &&
           !props.active &&
@@ -153,12 +196,16 @@ function TableCell(props: {
           generation={generation}
           value={text}
           label={props.label}
+          comments={props.cell?.comments}
           onNavigate={props.navigate}
           onPaste={props.paste}
           editorRef={props.editorRef}
         />
       ) : text ? (
-        <CellText value={text} />
+        <CellText
+          value={text}
+          comments={props.editable ? props.cell?.comments : undefined}
+        />
       ) : (
         <span aria-hidden>&nbsp;</span>
       )}
@@ -611,6 +658,12 @@ export function TableBlock(
       }
       columnDropEdge={destination?.axis === "column" ? dropEdge : undefined}
       editorRef={editorRef}
+      openComment={(id) =>
+        useEditorCommentSheetStore
+          .getState()
+          .openSheet(pageOfParent(props.parent), id)
+      }
+      canvas={props.pageType === "canvas" || isBlockGroup(props.parent)}
       navigate={navigate}
       paste={(grid) => void paste(grid)}
       activate={(column) => void activate({ row, column })}
@@ -729,6 +782,12 @@ export function TableBlock(
             useUIState.getState().focusAndSelectBlock(props);
         }}
         onBlur={(e) => {
+          const draft = useEditorCommentDraftStore.getState().draft;
+          if (
+            draft?.blockID &&
+            draft.blockID === editorRef.current?.dom.dataset.tableCellId
+          )
+            return;
           if (
             e.relatedTarget &&
             (e.currentTarget.contains(e.relatedTarget) ||
@@ -845,6 +904,8 @@ function TableRow(props: {
   currentColumn?: string;
   caret?: Address["caret"];
   editorRef: React.RefObject<EditorView | null>;
+  openComment: (id: string) => void;
+  canvas: boolean;
   navigate: (direction: Navigation) => boolean;
   paste: (grid: TableGrid | "too-large") => void;
   activate: (column: string) => void;
@@ -895,6 +956,8 @@ function TableRow(props: {
           navigate={props.navigate}
           paste={props.paste}
           editorRef={props.editorRef}
+          openComment={props.openComment}
+          canvas={props.canvas}
         />
       ))}
     </tr>

@@ -31,6 +31,21 @@ import {
   stampDocSchemaVersion,
 } from "../TextBlock/schemaVersion";
 import { useCollabText } from "../TextBlock/useCollabText";
+import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
+import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
+import type { Node } from "prosemirror-model";
+
+function commentIDs(doc: Node) {
+  const ids = new Set<string>();
+  doc.descendants((node) => {
+    for (const mark of node.marks) {
+      if (mark.type === schema.marks.comment)
+        for (const id of (mark.attrs.commentID as string).split(" "))
+          if (id) ids.add(id);
+    }
+  });
+  return ids;
+}
 
 export type Navigation =
   | "Tab"
@@ -54,6 +69,7 @@ export function TableCellEditor(props: {
   generation: string;
   value?: string | null;
   label: string;
+  comments?: string;
   onNavigate: (direction: Navigation) => boolean;
   onPaste: (grid: TableGrid | "too-large") => void;
   editorRef: React.RefObject<EditorView | null>;
@@ -83,21 +99,21 @@ export function TableCellEditor(props: {
         ignoreUndo: true,
       });
     };
+    let groupingAnchorDeletion = false;
     const record = (event: { origin: unknown; type: "undo" | "redo" }) => {
       if (event.origin !== ySyncPluginKey || event.type !== "undo") return;
-      undoManager.addGrouped(
-        {
-          undo: async () => {
-            history.undo();
-            await persist();
-          },
-          redo: async () => {
-            history.redo();
-            await persist();
-          },
+      const edit = {
+        undo: async () => {
+          history.undo();
+          await persist();
         },
-        props.cell,
-      );
+        redo: async () => {
+          history.redo();
+          await persist();
+        },
+      };
+      if (groupingAnchorDeletion) undoManager.add(edit);
+      else undoManager.addGrouped(edit, props.cell);
     };
     history.on("stack-item-added", record);
     const arrow =
@@ -112,6 +128,7 @@ export function TableCellEditor(props: {
       plugins: [
         ySyncPlugin(yText),
         cursorPlugin,
+        commentDraftPlugin,
         keymap({
           Tab: () => latest.current.onNavigate("Tab"),
           "Shift-Tab": () => latest.current.onNavigate("Shift-Tab"),
@@ -150,10 +167,44 @@ export function TableCellEditor(props: {
       {
         state,
         transformCopied: (slice) => stripFootnoteRefs(stripCommentMarks(slice)),
-        attributes: { "aria-label": latest.current.label },
+        attributes: {
+          "aria-label": latest.current.label,
+          "data-table-cell-id": props.cell,
+          "data-table-cell-generation": props.generation,
+        },
         dispatchTransaction(this: EditorView, transaction) {
-          this.updateState(this.state.apply(transaction));
-          updateEditorState(this);
+          const before = this.state.doc;
+          const next = this.state.apply(transaction);
+          const update = () => {
+            this.updateState(next);
+            updateEditorState(this);
+          };
+          if (
+            !transaction.docChanged ||
+            transaction.getMeta(ySyncPluginKey)?.isChangeOrigin ||
+            transaction.getMeta("bulkOp")
+          )
+            return update();
+
+          const remaining = commentIDs(next.doc);
+          const removed = [...commentIDs(before)].filter(
+            (id) => !remaining.has(id),
+          );
+          if (!removed.length || !rep) return update();
+
+          void undoManager.withUndoGroup(async () => {
+            groupingAnchorDeletion = true;
+            try {
+              update();
+            } finally {
+              groupingAnchorDeletion = false;
+            }
+            for (const commentEntityID of removed)
+              await rep.mutate.deleteEditorComment({
+                blockID: props.cell,
+                commentEntityID,
+              });
+          });
         },
         handlePaste(view, event) {
           const html = event.clipboardData?.getData("text/html") ?? "";
@@ -212,6 +263,7 @@ export function TableCellEditor(props: {
         editorStates: {
           ...state.editorStates,
           [syncID]: { view, editor: view.state },
+          [props.cell]: { view, editor: view.state },
           ...(props.table && { [props.table]: { view, editor: view.state } }),
         },
       }));
@@ -239,9 +291,13 @@ export function TableCellEditor(props: {
       history.off("stack-item-added", record);
       // Global undo callbacks still own the history after the view unmounts.
       if (props.editorRef.current === view) props.editorRef.current = null;
+      if (useEditorCommentDraftStore.getState().draft?.blockID === props.cell)
+        useEditorCommentDraftStore.setState({ draft: null });
       useEditorStates.setState((state) => {
         if (state.editorStates[syncID]?.view !== view) return state;
         const { [syncID]: _, ...editorStates } = state.editorStates;
+        if (editorStates[props.cell]?.view === view)
+          delete editorStates[props.cell];
         if (props.table && editorStates[props.table]?.view === view)
           delete editorStates[props.table];
         return { editorStates };
@@ -262,8 +318,42 @@ export function TableCellEditor(props: {
   useLayoutEffect(() => {
     const view = props.editorRef.current;
     if (view && view.dom.getAttribute("aria-label") !== props.label)
-      view.setProps({ attributes: { "aria-label": props.label } });
-  }, [props.editorRef, props.label]);
+      view.setProps({
+        attributes: {
+          "aria-label": props.label,
+          "data-table-cell-id": props.cell,
+          "data-table-cell-generation": props.generation,
+        },
+      });
+  }, [props.editorRef, props.label, props.cell, props.generation]);
+
+  useLayoutEffect(() => {
+    const enabled = new Set(props.comments?.split(" ") ?? []);
+    props.editorRef.current?.setProps({
+      markViews: {
+        comment(mark) {
+          const dom = document.createElement("span");
+          const ids = (mark.attrs.commentID as string)
+            .split(" ")
+            .filter((id) => enabled.has(id));
+          if (ids.length) {
+            dom.className = "comment-anchor";
+            dom.dataset.commentId = ids.join(" ");
+          }
+          return { dom };
+        },
+      },
+    });
+  }, [
+    props.comments,
+    props.editorRef,
+    syncID,
+    yText,
+    cursorPlugin,
+    props.table,
+    rep,
+    undoManager,
+  ]);
 
   return (
     <div className="relative min-h-5">

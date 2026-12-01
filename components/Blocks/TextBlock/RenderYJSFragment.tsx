@@ -16,12 +16,14 @@ export function RenderYJSFragment({
   // Read-only viewers don't see comments, so the anchor highlight markup is
   // omitted entirely rather than just hidden with CSS
   renderComments = true,
+  commentIDs,
   footnoteDefs,
 }: {
   value: string;
   wrapper: BlockElements;
   attrs?: { [k: string]: any };
   renderComments?: boolean;
+  commentIDs?: ReadonlySet<string>;
   // footnoteEntityID → definition HTML. Copy paths pass this so each ref
   // carries its definition (data-footnote-def) and paste can mint an
   // independent footnote instead of aliasing this block's entity — see
@@ -55,7 +57,11 @@ export function RenderYJSFragment({
                             <a
                               href={d.attributes.link.href}
                               key={index}
-                              {...attributesToStyle(d, renderComments)}
+                              {...attributesToStyle(
+                                d,
+                                renderComments,
+                                commentIDs,
+                              )}
                             >
                               {d.insert}
                             </a>
@@ -63,7 +69,11 @@ export function RenderYJSFragment({
                         return (
                           <span
                             key={index}
-                            {...attributesToStyle(d, renderComments)}
+                            {...attributesToStyle(
+                              d,
+                              renderComments,
+                              commentIDs,
+                            )}
                             {...attrs}
                           >
                             {d.insert}
@@ -175,7 +185,11 @@ const BlockWrapper = (props: {
   }
 };
 
-function attributesToStyle(d: Delta, renderComments: boolean = true) {
+function attributesToStyle(
+  d: Delta,
+  renderComments: boolean,
+  commentIDs?: ReadonlySet<string>,
+) {
   let props = {
     style: {},
     className: "",
@@ -201,9 +215,17 @@ function attributesToStyle(d: Delta, renderComments: boolean = true) {
           ? theme.colors["highlight-2"]
           : theme.colors["highlight-3"];
   }
-  if (renderComments && d.attributes?.comment) {
+  const anchors = renderComments && d.attributes?.comment?.commentID;
+  const visibleAnchors =
+    anchors && commentIDs
+      ? anchors
+          .split(" ")
+          .filter((id) => commentIDs.has(id))
+          .join(" ")
+      : anchors;
+  if (visibleAnchors) {
     props.className += " comment-anchor";
-    props["data-comment-id"] = d.attributes.comment.commentID;
+    props["data-comment-id"] = visibleAnchors;
   }
 
   return props;

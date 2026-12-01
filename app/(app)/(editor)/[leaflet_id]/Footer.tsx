@@ -101,6 +101,7 @@ export function LeafletFooter(props: { entityID: string }) {
           }}
         >
           <FootnoteToolbar
+            allowComments={editingTable}
             pageID={
               editingTable
                 ? pageOfParent(focusedBlock.parent)

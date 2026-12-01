@@ -14,8 +14,34 @@ import { clientMutationContext } from "./clientMutationContext";
 import { scanIndex } from "./utils";
 import { createUndoManager } from "src/undoManager";
 import type { ReplicacheMutators } from ".";
+import * as Y from "yjs";
+import { fromByteArray, toByteArray } from "base64-js";
 
 const axis = () => ({ entityID: v7(), factID: v7() });
+
+function commentedText(commentID: string) {
+  const doc = new Y.Doc();
+  const paragraph = new Y.XmlElement("paragraph");
+  const text = new Y.XmlText();
+  text.insert(0, "one", { comment: { commentID }, strong: {} });
+  paragraph.insert(0, [text]);
+  doc.getXmlFragment("prosemirror").insert(0, [paragraph]);
+  const value = fromByteArray(Y.encodeStateAsUpdate(doc));
+  doc.destroy();
+  return value;
+}
+
+function observeText(...values: string[]) {
+  const doc = new Y.Doc();
+  for (const value of values) Y.applyUpdate(doc, toByteArray(value));
+  const [paragraph] = doc
+    .getXmlFragment("prosemirror")
+    .toArray() as Y.XmlElement[];
+  const [text] = paragraph.toArray() as Y.XmlText[];
+  const delta = text.toDelta();
+  doc.destroy();
+  return delta;
+}
 
 function fixture() {
   const stored = new Map<string, Fact<Attribute>>();
@@ -99,7 +125,8 @@ describe("table mutations", () => {
       const row = axis();
       const column = axis();
       const cell = tableCellID(row.entityID, column.entityID);
-      const original = createYjsText("one");
+      const commentEntityID = v7();
+      const original = commentedText(commentEntityID);
       const replacement = createYjsText("two");
       await rep.mutate.createTable({
         table,
@@ -111,12 +138,26 @@ describe("table mutations", () => {
         columns: [column],
         values: [[original]],
       });
+      await rep.mutate.createEditorComment({
+        commentEntityID,
+        blockID: cell,
+        cellGeneration: "",
+        permission_set: permissionSet,
+        commentFactID: v7(),
+        position: "a0",
+        authorDid: "did:plc:author",
+        createdAt: "2026-12-01T00:00:00Z",
+        anchorStart: 1,
+        anchorEnd: 4,
+        content: createYjsText("Private"),
+      });
       const snapshot = () =>
         rep.query(async (tx) => {
           const scan = scanIndex(tx);
           return {
             columns: (await scan.eav(table, "table/column")).length,
             value: (await scan.eav(cell, "block/text"))[0]?.data.value,
+            comments: (await scan.eav(cell, "block/comment")).length,
           };
         });
       await undoManager.withUndoGroup(() =>
@@ -131,14 +172,108 @@ describe("table mutations", () => {
           generation: v7(),
         }),
       );
-      expect(await snapshot()).toEqual({ columns: 2, value: replacement });
+      expect(await snapshot()).toEqual({
+        columns: 2,
+        value: replacement,
+        comments: 0,
+      });
       await undoManager.undo();
-      expect(await snapshot()).toEqual({ columns: 1, value: original });
+      expect(await snapshot()).toEqual({
+        columns: 1,
+        value: original,
+        comments: 1,
+      });
       await undoManager.redo();
-      expect(await snapshot()).toEqual({ columns: 2, value: replacement });
+      expect(await snapshot()).toEqual({
+        columns: 2,
+        value: replacement,
+        comments: 0,
+      });
     } finally {
       await rep.close();
     }
+  });
+  test("cell comments follow a move and axis copies strip anchors without duplicating Yjs text", async () => {
+    const { ctx, get } = fixture();
+    const table = v7();
+    const target = { table, permission_set: v7() };
+    const row = axis();
+    const column = axis();
+    const other = axis();
+    const firstCopy = axis();
+    const secondCopy = axis();
+    const cell = tableCellID(row.entityID, column.entityID);
+    const commentEntityID = v7();
+    await mutations.createTable(
+      {
+        ...target,
+        parent: v7(),
+        tableFactID: v7(),
+        position: "a0",
+        rows: [row],
+        columns: [column, other],
+        values: [[commentedText(commentEntityID), ""]],
+      },
+      ctx,
+    );
+    await mutations.createEditorComment(
+      {
+        commentEntityID,
+        blockID: cell,
+        cellGeneration: "",
+        permission_set: target.permission_set,
+        commentFactID: v7(),
+        position: "a0",
+        authorDid: "did:plc:author",
+        createdAt: "2026-12-01T00:00:00Z",
+        anchorStart: 1,
+        anchorEnd: 4,
+        content: createYjsText("Private"),
+      },
+      ctx,
+    );
+    await mutations.editTableAxis(
+      {
+        ...target,
+        axis: "column",
+        change: {
+          type: "move",
+          entity: column.entityID,
+          target: other.entityID,
+        },
+      },
+      ctx,
+    );
+    expect(get(cell, "block/comment")[0].data.value).toBe(commentEntityID);
+    const copies = [];
+    for (const item of [firstCopy, secondCopy]) {
+      await mutations.editTableAxis(
+        {
+          ...target,
+          axis: "column",
+          change: { type: "add", item, duplicate: column.entityID },
+        },
+        ctx,
+      );
+      const duplicateCell = tableCellID(row.entityID, item.entityID);
+      expect(get(duplicateCell, "block/comment")).toHaveLength(0);
+      copies.push(get(duplicateCell, "block/text")[0].data.value);
+    }
+    expect(observeText(...copies)).toEqual([
+      { insert: "one", attributes: { strong: {} } },
+    ]);
+    await mutations.editTableAxis(
+      {
+        ...target,
+        axis: "column",
+        change: { type: "delete", entity: column.entityID },
+      },
+      ctx,
+    );
+    expect(get(cell, "block/comment")).toHaveLength(0);
+    expect(get(commentEntityID, "comment/author")[0].data.value).toBe(
+      "did:plc:author",
+    );
   });
   test("reorders columns without moving text, pins the header and cascades deletes", async () => {
     const { ctx, get, entities } = fixture();

@@ -6,12 +6,105 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createUndoManager } from "src/undoManager";
 import { createYjsText } from "src/utils/createYjsText";
 import { TableCellEditor, type Navigation } from "./TableCellEditor";
+import { schema } from "../TextBlock/schema";
+import {
+  cancelEditorCommentDraft,
+  startFocusedBlockCommentDraft,
+} from "components/EditorComments/editorCommentDraftActions";
+import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 
 const persisted = vi.hoisted(() => vi.fn(async (_args: unknown) => {}));
+const deleteComment = vi.hoisted(() => vi.fn(async (_args: unknown) => {}));
 const undoManager = createUndoManager();
 vi.mock("src/replicache", () => {
-  const rep = { mutate: { editTableCellText: persisted } };
+  const rep = {
+    mutate: {
+      editTableCellText: persisted,
+      deleteEditorComment: deleteComment,
+    },
+  };
   return { useReplicache: () => ({ rep, undoManager }), useEntity: () => null };
+});
+
+test("deleting the last marked character removes its thread in the same undo step", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const editorRef: { current: EditorView | null } = { current: null };
+  let linked = true;
+  deleteComment.mockImplementation(async () => {
+    linked = false;
+    undoManager.add({
+      undo: () => {
+        linked = true;
+      },
+      redo: () => {
+        linked = false;
+      },
+    });
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TableCellEditor, {
+          cell: "commented-cell",
+          table: "table",
+          generation: "pasted",
+          value: createYjsText("abc"),
+          label: "Row 1, column 1",
+          comments: "thread",
+          editorRef,
+          onNavigate: () => false,
+          onPaste: () => {},
+        }),
+      ),
+    );
+    const view = editorRef.current!;
+    await act(async () => {
+      startFocusedBlockCommentDraft(
+        { entityType: "block", entityID: "table", parent: "page" },
+        "doc",
+      );
+    });
+    expect(useEditorCommentDraftStore.getState().draft).toEqual({
+      blockID: "commented-cell",
+      pageID: "page",
+    });
+    await act(async () => cancelEditorCommentDraft());
+    await act(async () => {
+      view.dispatch(
+        view.state.tr.addMark(
+          1,
+          3,
+          schema.marks.comment.create({ commentID: "thread" }),
+        ),
+      );
+    });
+    expect(container.querySelector(".comment-anchor")?.textContent).toBe("ab");
+    await act(async () => view.dispatch(view.state.tr.delete(1, 2)));
+    expect(deleteComment).not.toHaveBeenCalled();
+    await act(async () => view.dispatch(view.state.tr.delete(1, 2)));
+    expect(linked).toBe(false);
+    expect(deleteComment).toHaveBeenCalledWith({
+      blockID: "commented-cell",
+      commentEntityID: "thread",
+    });
+    await act(async () => {
+      await undoManager.undo();
+    });
+    expect(linked).toBe(true);
+    expect(container.querySelector(".comment-anchor")?.textContent).toBe("b");
+    await act(async () => {
+      await undoManager.redo();
+    });
+    expect(linked).toBe(false);
+    expect(view.state.doc.textContent).toBe("c");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    deleteComment.mockReset();
+  }
 });
 vi.mock("src/yjsRealtime", () => ({
   useYjsRealtime: () => null,

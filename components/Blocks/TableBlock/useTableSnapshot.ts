@@ -13,6 +13,7 @@ export type CellSnapshot = {
   id: string;
   text: string | null;
   generation: string;
+  comments?: string;
 };
 
 function snapshot(table: string, get: ReturnType<typeof tableFactIndex>) {
@@ -38,6 +39,10 @@ function snapshot(table: string, get: ReturnType<typeof tableFactIndex>) {
               text: get(id, "block/text")[0]?.data.value ?? null,
               generation:
                 get(id, "table/cell/text-generation")[0]?.data.value ?? "",
+              comments: get(id, "block/comment")
+                .map((ref) => ref.data.value)
+                .sort()
+                .join(" "),
             },
           ],
         ),
