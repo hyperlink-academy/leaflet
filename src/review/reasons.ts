@@ -79,6 +79,16 @@ export const REASONS: Record<string, Finder> = {
       text: `Established Bluesky account: ${plural(e.followers ?? 0, "follower")}, ${plural(e.posts ?? 0, "post")}, ${e.ageDays} days old.`,
     };
   },
+  pro: (s) => {
+    let value = s["account.pro"]?.value;
+    if (!value) return null;
+    return {
+      text:
+        value === "paid"
+          ? "Pays for Leaflet Pro. No rule blocks it on its own."
+          : "Has Leaflet Pro, granted by an admin. No rule blocks it on its own.",
+    };
+  },
   model_legit: (s) =>
     modelReason(s, "legit", "The model read its posts as legitimate"),
   effort: (s) => {
@@ -86,6 +96,8 @@ export const REASONS: Record<string, Finder> = {
     let theme = evidence(s, "effort.custom_theme").customized?.[0];
     if (s["effort.custom_theme"]?.value === true && theme)
       parts.push(`custom theme on ${theme.name} (${theme.changed.join(", ")})`);
+    let domains: string[] = evidence(s, "effort.custom_domain").domains ?? [];
+    if (domains.length > 0) parts.push(`custom domain ${domains.join(", ")}`);
     let covers = evidence(s, "effort.cover_images");
     if ((covers.withCover ?? 0) > 0)
       parts.push(
@@ -125,5 +137,6 @@ export const REASON_LABELS: Record<string, string> = {
   empty_profile: "Empty profile",
   established_profile: "Established profile",
   model_legit: "Model says fine",
+  pro: "Leaflet Pro",
   effort: "Signs of effort",
 };

@@ -21,6 +21,18 @@ export const effortCustomTheme: Signal = {
   },
 };
 
+export const effortCustomDomain: Signal = {
+  id: "effort.custom_domain",
+  version: 1,
+  cost: "cheap",
+  async compute(account) {
+    return {
+      value: account.customDomains.length > 0,
+      evidence: { domains: account.customDomains },
+    };
+  },
+};
+
 export const effortCoverImages: Signal = {
   id: "effort.cover_images",
   version: 1,

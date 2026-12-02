@@ -3,7 +3,7 @@ import type { ProposedStatus, SignalValue } from "./types";
 
 // Bump when a rule or threshold changes, so decisions in review_events can be
 // told apart by the policy that made them.
-export const POLICY_VERSION = 7;
+export const POLICY_VERSION = 8;
 
 // Whether rules marked autoBlock block an account on their own. Set to false
 // and every decision is only a proposal: recorded, shown at /admin/review,
@@ -26,6 +26,14 @@ export type Rule = {
 
 const num = (v: Values, id: string) =>
   typeof v[id] === "number" ? (v[id] as number) : 0;
+
+// Care spent on presentation that a throwaway account rarely takes.
+const showsEffort = (v: Values) =>
+  v["effort.custom_theme"] === true || v["effort.custom_domain"] === true;
+
+// A Pro account, paid or granted, has someone standing behind it: whatever a
+// rule proposes, a person makes the call to block it.
+export const mayAutoBlock = (v: Values) => v["account.pro"] == null;
 
 // An empty profile, or none on file: the lookup found no account to describe.
 const noProfile = (v: Values) =>
@@ -100,14 +108,14 @@ export const RULES: Rule[] = [
   {
     // The model's doubtful spam verdict, made certain by the shape it
     // usually has: posts that exist to carry one site's link, from a
-    // Bluesky account with no life of its own. A custom theme is care a
-    // throwaway account rarely takes, so that account waits for a person.
+    // Bluesky account with no life of its own. An account that shows effort
+    // waits for a person instead.
     id: "llm-spam-backlink",
     when: (v) =>
       v["content.llm"] === "spam" &&
       v["account.profile"] !== "established" &&
       num(v, "links.single_target_share") >= 0.8 &&
-      v["effort.custom_theme"] !== true,
+      !showsEffort(v),
     then: "spam",
     autoBlock: true,
   },

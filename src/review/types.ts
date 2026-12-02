@@ -46,6 +46,11 @@ export type AccountBundle = {
   publications: ReviewPublication[];
   documents: ReviewDocument[];
   humanLabel: "spam" | "legit" | null;
+  // Confirmed domains its publications are served on, other than the free
+  // leaflet.pub subdomain.
+  customDomains: string[];
+  // Null when it has no current Leaflet Pro entitlement.
+  pro: { source: string | null } | null;
 };
 
 export type SignalValue = number | string | boolean | null;
