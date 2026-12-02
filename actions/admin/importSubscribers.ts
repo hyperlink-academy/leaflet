@@ -46,9 +46,20 @@ async function getAdminIdentity() {
   return identity;
 }
 
+export type AdminPublicationSearch = {
+  // Set when the query named an account (a DID, or a handle that resolved):
+  // its publications are listed apart from any name matches.
+  account: {
+    did: string;
+    handle: string | null;
+    publications: AdminPublicationSearchResult[];
+  } | null;
+  byName: AdminPublicationSearchResult[];
+};
+
 export async function searchPublications(
   query: string,
-): Promise<Result<AdminPublicationSearchResult[], AdminImportError>> {
+): Promise<Result<AdminPublicationSearch, AdminImportError>> {
   if (!(await getAdminIdentity())) return Err("unauthorized");
 
   let q = query.trim();
@@ -62,62 +73,81 @@ export async function searchPublications(
     identity_did: string;
     publication_email_subscribers: { count: number }[];
   };
-  let matches: Match[] = [];
+  let accountDid: string | null = null;
+  let accountMatches: Match[] = [];
+  let nameMatches: Match[] = [];
 
-  if (q.startsWith("at://")) {
+  let byDid = async (did: string) => {
     let { data, error } = await supabaseServerClient
       .from("publications")
       .select(select)
-      .eq("uri", q)
-      .limit(10);
-    if (error) return Err("database_error");
-    matches = data ?? [];
-  } else if (q.startsWith("did:")) {
-    let { data, error } = await supabaseServerClient
-      .from("publications")
-      .select(select)
-      .eq("identity_did", q)
-      .limit(10);
-    if (error) return Err("database_error");
-    matches = data ?? [];
-  } else {
-    let { data, error } = await supabaseServerClient
-      .from("publications")
-      .select(select)
-      .ilike("name", `%${q.replace(/[%_]/g, "\\$&")}%`)
-      .limit(10);
-    if (error) return Err("database_error");
-    matches = data ?? [];
+      .eq("identity_did", did)
+      .limit(50);
+    if (error) throw error;
+    return data ?? [];
+  };
 
-    // A bare word could also be a bsky handle — resolve it and include that
-    // account's publications too.
-    let did = await idResolver.handle
-      .resolve(q.replace(/^@/, ""))
-      .catch(() => null);
-    if (did) {
-      let { data: byDid } = await supabaseServerClient
+  try {
+    if (q.startsWith("at://")) {
+      let { data, error } = await supabaseServerClient
         .from("publications")
         .select(select)
-        .eq("identity_did", did)
+        .eq("uri", q)
         .limit(10);
-      for (let row of byDid ?? [])
-        if (!matches.find((m) => m.uri === row.uri)) matches.push(row);
+      if (error) throw error;
+      nameMatches = data ?? [];
+    } else if (q.startsWith("did:")) {
+      accountDid = q;
+      accountMatches = await byDid(q);
+    } else {
+      let { data, error } = await supabaseServerClient
+        .from("publications")
+        .select(select)
+        .ilike("name", `%${q.replace(/[%_]/g, "\\$&")}%`)
+        .limit(10);
+      if (error) throw error;
+      nameMatches = data ?? [];
+
+      accountDid =
+        (await idResolver.handle
+          .resolve(q.replace(/^@/, ""))
+          .catch(() => null)) ?? null;
+      if (accountDid) {
+        accountMatches = await byDid(accountDid);
+        nameMatches = nameMatches.filter(
+          (m) => !accountMatches.find((a) => a.uri === m.uri),
+        );
+      }
     }
+  } catch {
+    return Err("database_error");
   }
 
   let profiles = await getProfiles([
-    ...new Set(matches.map((m) => m.identity_did)),
+    ...new Set(
+      [...accountMatches, ...nameMatches]
+        .map((m) => m.identity_did)
+        .concat(accountDid ? [accountDid] : []),
+    ),
   ]);
+  let toResult = (m: Match): AdminPublicationSearchResult => ({
+    uri: m.uri,
+    name: m.name,
+    identity_did: m.identity_did,
+    handle: profiles.get(m.identity_did)?.handle ?? null,
+    subscriberCount: m.publication_email_subscribers[0]?.count ?? 0,
+  });
 
-  return Ok(
-    matches.map((m) => ({
-      uri: m.uri,
-      name: m.name,
-      identity_did: m.identity_did,
-      handle: profiles.get(m.identity_did)?.handle ?? null,
-      subscriberCount: m.publication_email_subscribers[0]?.count ?? 0,
-    })),
-  );
+  return Ok({
+    account: accountDid
+      ? {
+          did: accountDid,
+          handle: profiles.get(accountDid)?.handle ?? null,
+          publications: accountMatches.map(toResult),
+        }
+      : null,
+    byName: nameMatches.map(toResult),
+  });
 }
 
 type ImportArgs = {

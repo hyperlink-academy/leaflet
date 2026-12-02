@@ -95,6 +95,12 @@ export default async function AdminPage() {
         >
           Import email subscribers →
         </Link>
+        <Link
+          href="/admin/delete-account"
+          className="text-sm text-accent-contrast hover:underline"
+        >
+          Delete account →
+        </Link>
       </div>
       <AdminEntitlements grants={rows} keys={keys} />
     </>
