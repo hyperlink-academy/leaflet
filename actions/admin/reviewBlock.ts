@@ -91,12 +91,14 @@ export async function unblockAccount(args: { did: string }) {
 }
 
 // Blocks every account the policy flagged with a link-farm or known-spam-site
-// reason about this site: the whole of one operator's farm in one decision.
+// reason about this site, except ones an admin cleared: the whole of one
+// operator's farm in one decision.
 export async function blockSite(args: { domain: string }) {
   return asAdmin("reviewBlock", async () => {
     let { rows } = await pool.query(
       `select s.id from review_subjects s
        where s.kind = 'account' and s.proposed_status in ('spam', 'needs_review')
+         and s.human_label is distinct from 'legit'
          and exists (
            select 1 from jsonb_array_elements(s.reasons) r
            where r->>'code' in ('link_farm', 'known_spam_site')

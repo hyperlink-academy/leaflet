@@ -228,8 +228,7 @@ function AccountCard(props: {
             {a.firstSeen && ` · first posted ${a.firstSeen}`}
             {a.blockedOn &&
               ` · blocked ${a.blockedOn} by ${a.blockedByPolicy ? "the policy" : "an admin"}`}
-            {a.humanLabel &&
-              ` · marked ${a.humanLabel} in the publication queue`}
+            {a.humanLabel && ` · marked ${a.humanLabel} by an admin`}
           </div>
         </div>
         <BlockAccountButton did={a.id} name={name} blocked={a.blocked} />
