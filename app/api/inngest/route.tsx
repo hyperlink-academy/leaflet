@@ -13,6 +13,7 @@ import {
 } from "./functions/cleanup_expired_oauth_sessions";
 import { write_records_to_pds } from "./functions/write_records_to_pds";
 import { delete_records_from_pds } from "./functions/delete_records_from_pds";
+import { delete_account } from "./functions/delete_account";
 import { sync_document_metadata } from "./functions/sync_document_metadata";
 import { send_post_broadcast } from "./functions/send_post_broadcast";
 import {
@@ -41,6 +42,7 @@ export const { GET, POST, PUT } = serve({
     check_oauth_session,
     write_records_to_pds,
     delete_records_from_pds,
+    delete_account,
     sync_document_metadata,
     send_post_broadcast,
     wider_release_post,

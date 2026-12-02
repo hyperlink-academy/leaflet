@@ -3,9 +3,6 @@ import { getIdentityData } from "actions/getIdentityData";
 import { isAdminIdentity } from "src/adminAllowlist";
 import { AdminDeleteAccount } from "./AdminDeleteAccount";
 
-// Deleting a large repo's records one batch at a time can take a while.
-export const maxDuration = 300;
-
 export const metadata = {
   title: "Delete account",
 };

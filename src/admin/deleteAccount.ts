@@ -1,11 +1,21 @@
 import { AtUri } from "@atproto/syntax";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { getCache } from "@vercel/functions";
 import { pool } from "supabase/pool";
 import { supabaseServerClient } from "supabase/serverClient";
+import type { Json } from "supabase/database.types";
 import { restoreOAuthSession } from "src/atproto-oauth";
 import { AtpBaseClient } from "lexicons/api";
 import { LIVE_MEMBERSHIP_STATUSES } from "src/membership";
+import { isAdminIdentity } from "src/adminAllowlist";
+import { tombstoneRecord } from "src/comments/tombstoneComment";
+import { allPublicationPaths } from "src/utils/revalidatePublication";
+import { normalizePublicationRecord } from "src/utils/normalizeRecords";
+import { isProductionDomain } from "src/utils/isProductionDeployment";
+import { vercel, VERCEL_PROJECT, VERCEL_TEAM } from "src/vercel";
+import { getStripe } from "stripe/client";
 import { oauth_store_key_prefix } from "app/api/oauth/[route]/oauth-metadata";
 
 // NOT a server action — callers must check the requester is an admin.
@@ -39,16 +49,30 @@ export type AccountDeletionPlan = {
 
 type Leaflet = { token: string; root_entity: string; entity_set: string };
 
-type PlanRows = {
+type AccountDomain = {
+  domain: string;
+  // Added by the user (with a www. redirect beside it), as opposed to a
+  // publication's default leaflet.pub subdomain.
+  userAdded: boolean;
+};
+
+// Everything the deletion acts on, worked out before anything is deleted. The
+// appview drops publication and document rows as their PDS records go, and
+// those rows are the only link to a publication's drafts, its default
+// subdomain and its cached pages.
+export type AccountDeletionSnapshot = {
   plan: AccountDeletionPlan;
   leaflets: Leaflet[];
   leafletPublications: string[];
   leafletDocuments: string[];
+  domains: AccountDomain[];
+  paths: string[];
+  proSubscriptionId: string | null;
 };
 
 export async function planAccountDeletion(
   identityId: string,
-): Promise<PlanRows> {
+): Promise<AccountDeletionSnapshot | null> {
   const client = await pool.connect();
   try {
     const db = drizzle(client);
@@ -58,16 +82,21 @@ export async function planAccountDeletion(
       email: string | null;
     }>(sql`select id, atp_did, email from identities where id = ${identityId}`);
     let identity = idRows[0];
-    if (!identity) throw new Error("Account not found");
+    if (!identity) return null;
+    // The id as stored, so the admin check can't be dodged with another
+    // spelling of the same uuid.
+    let id = identity.id;
     let did = identity.atp_did;
+    let email = identity.email;
     let uriPrefix = did ? repoUriPattern(did) : null;
 
     let { rows: pubs } = await db.execute<{
       uri: string;
       name: string;
+      record: Json;
       leaflet: boolean;
     }>(sql`
-      select p.uri, p.name,
+      select p.uri, p.name, p.record,
         (p.draft_leaflet is not null
           or exists (select 1 from leaflets_in_publications l where l.publication = p.uri)
         ) as leaflet
@@ -78,7 +107,7 @@ export async function planAccountDeletion(
     let leafletPublications = pubs.filter((p) => p.leaflet).map((p) => p.uri);
 
     let leafletDocuments: string[] = [];
-    let documentCount = 0;
+    let documents: string[] = [];
     if (uriPrefix) {
       let { rows: docs } = await db.execute<{ document: string }>(sql`
         select document from documents_in_publications
@@ -88,64 +117,98 @@ export async function planAccountDeletion(
         union select doc from leaflets_in_publications where doc like ${uriPrefix}
       `);
       leafletDocuments = docs.map((d) => d.document);
-      let { rows: count } = await db.execute<{ n: number }>(
-        sql`select count(*)::int as n from documents where identity_did = ${did}`,
+      let { rows: all } = await db.execute<{ uri: string }>(
+        sql`select uri from documents where identity_did = ${did}`,
       );
-      documentCount = count[0]?.n ?? 0;
+      documents = all.map((d) => d.uri);
     }
 
     // Only leaflets the account can write to. One is shared — left in place,
-    // with just this account's link to it removed — when any token onto it is
-    // on another account's home page, another account is a contributor, or
-    // it's a draft in someone else's publication.
+    // with just this account's links to it removed — when anything belonging
+    // to another account points at a token on it: their home page, their
+    // contributor role, their publication (as a draft, a page's source or a
+    // post), their published post, or a route on their custom domain.
     let { rows: leaflets } = await db.execute<
       Leaflet & { shared: boolean }
     >(sql`
       with owned as (
-        select home_page as token from identities where id = ${identityId}
-        union select token from permission_token_on_homepage where identity = ${identityId}
+        select home_page as token from identities where id = ${id}
+        union select token from permission_token_on_homepage where identity = ${id}
         union select draft_leaflet from publications
           where identity_did = ${did} and draft_leaflet is not null
         union select l.leaflet from leaflets_in_publications l
           join publications p on p.uri = l.publication
           where p.identity_did = ${did}
+        union select pp.leaflet_src from publication_pages pp
+          join publications p on p.uri = pp.publication
+          where p.identity_did = ${did} and pp.leaflet_src is not null
         union select leaflet from leaflets_to_documents
           where ${uriPrefix}::text is not null and document like ${uriPrefix}
+      ),
+      sets as (
+        select distinct on (r.entity_set) o.token, t.root_entity, r.entity_set
+        from owned o
+        join permission_tokens t on t.id = o.token
+        join permission_token_rights r on r.token = o.token and r.write
+        order by r.entity_set, o.token
       )
-      select distinct on (o.token) o.token, t.root_entity, r.entity_set,
+      select s.token, s.root_entity, s.entity_set,
         exists (
-          select 1 from permission_token_rights other
-          left join permission_token_on_homepage h on h.token = other.token
-          left join identities i on i.home_page = other.token
-          where other.entity_set = r.entity_set
-            and ((h.identity is not null and h.identity <> ${identityId})
-              or (i.id is not null and i.id <> ${identityId}))
-        ) or exists (
-          select 1 from leaflet_contributors c
-          where c.leaflet = o.token and c.contributor_did is distinct from ${did}
-        ) or exists (
-          select 1 from leaflets_in_publications l
-          join publications p on p.uri = l.publication
-          where l.leaflet = o.token and p.identity_did is distinct from ${did}
+          select 1 from permission_token_rights st
+          where st.entity_set = s.entity_set and (
+            exists (select 1 from permission_token_on_homepage h
+              where h.token = st.token and h.identity <> ${id})
+            or exists (select 1 from identities i
+              where i.home_page = st.token and i.id <> ${id})
+            or exists (select 1 from leaflet_contributors c
+              where c.leaflet = st.token and c.contributor_did is distinct from ${did})
+            or exists (select 1 from leaflets_in_publications l
+              join publications p on p.uri = l.publication
+              where l.leaflet = st.token and p.identity_did is distinct from ${did})
+            or exists (select 1 from publications p
+              where p.draft_leaflet = st.token and p.identity_did is distinct from ${did})
+            or exists (select 1 from publication_pages pp
+              join publications p on p.uri = pp.publication
+              where pp.leaflet_src = st.token and p.identity_did is distinct from ${did})
+            or exists (select 1 from leaflets_to_documents ld
+              where ld.leaflet = st.token
+                and (${uriPrefix}::text is null or ld.document not like ${uriPrefix}))
+            or exists (select 1 from custom_domain_routes cr
+              join custom_domains cd on cd.domain = cr.domain
+              where st.token in (cr.edit_permission_token, cr.view_permission_token)
+                and not coalesce(cd.identity_id = ${id}::uuid or cd.identity = ${email}::text, false))
+          )
         ) as shared
-      from owned o
-      join permission_tokens t on t.id = o.token
-      join permission_token_rights r on r.token = o.token and r.write
+      from sets s
+    `);
+
+    // A publication's default subdomain is the only custom_domains row with
+    // no owner; it's tied to the account only through publication_domains.
+    let { rows: domains } = await db.execute<AccountDomain>(sql`
+      select domain, true as "userAdded" from custom_domains
+        where identity_id = ${id} or (${email}::text is not null and identity = ${email})
+      union
+      select d.domain, false from custom_domains d
+        join publication_domains pd on pd.domain = d.domain
+        join publications p on p.uri = pd.publication
+        where p.identity_did = ${did} and d.identity_id is null
+          and d.domain like '%.leaflet.pub'
     `);
 
     let blockers: string[] = [];
     let warnings: string[] = [];
+    if (isAdminIdentity(id)) blockers.push("This is an admin account.");
+    let pubUris = pubs.map((p) => p.uri);
     let { rows: memberships } = await db.execute<{
       paying: number;
       paid: number;
     }>(sql`
       select
-        count(*) filter (where identity_id = ${identityId})::int as paying,
-        count(*) filter (where publication = any(${textArray(pubs.map((p) => p.uri))}))::int as paid
+        count(*) filter (where identity_id = ${id})::int as paying,
+        count(*) filter (where publication = any(${textArray(pubUris)}))::int as paid
       from publication_memberships
       where status = any(${textArray(LIVE_MEMBERSHIP_STATUSES)})
-        and (identity_id = ${identityId}
-          or publication = any(${textArray(pubs.map((p) => p.uri))}))
+        and (identity_id = ${id} or publication = any(${textArray(pubUris)}))
     `);
     let m = memberships[0];
     if (m?.paying)
@@ -156,21 +219,52 @@ export async function planAccountDeletion(
       blockers.push(
         `Their publications have ${m.paid} live paid member${m.paid === 1 ? "" : "s"}. Cancel those subscriptions in Stripe first.`,
       );
+    let { rows: pro } = await db.execute<{
+      status: string | null;
+      stripe_subscription_id: string;
+    }>(sql`
+      select status, stripe_subscription_id from user_subscriptions
+      where identity_id = ${id}
+        and stripe_subscription_id is not null
+        and status is distinct from 'canceled'
+        and status is distinct from 'incomplete_expired'
+    `);
+    let proSubscriptionId = pro[0]?.stripe_subscription_id ?? null;
+    if (pro[0])
+      warnings.push(
+        `Their Leaflet Pro subscription (${pro[0].status ?? "unknown status"}) will be cancelled in Stripe, effective immediately and without a refund.`,
+      );
     let { rows: stripe } = await db.execute<{ stripe_account_id: string }>(
-      sql`select stripe_account_id from stripe_connected_accounts where identity_id = ${identityId}`,
+      sql`select stripe_account_id from stripe_connected_accounts where identity_id = ${id}`,
     );
     if (stripe[0])
       warnings.push(
         `Their Stripe connected account (${stripe[0].stripe_account_id}) is only unlinked here; it stays open in Stripe.`,
       );
 
+    let paths = new Set<string>();
+    for (let p of pubs)
+      for (let path of await allPublicationPaths(p.uri, [
+        p.name,
+        normalizePublicationRecord(p.record)?.name,
+      ]))
+        paths.add(path);
+    for (let uri of documents) {
+      let u = new AtUri(uri);
+      paths.add(`/p/${u.host}/${u.rkey}`);
+    }
+
     return {
       plan: {
-        identityId,
+        identityId: id,
         did,
-        email: identity.email,
-        publications: pubs,
-        documentCount,
+        email,
+        publications: pubs.map(({ uri, name, leaflet }) => ({
+          uri,
+          name,
+          leaflet,
+        })),
+        documentCount: documents.length,
         leafletsToDelete: leaflets.filter((l) => !l.shared).length,
         leafletsShared: leaflets.filter((l) => l.shared).length,
         blockers,
@@ -185,18 +279,28 @@ export async function planAccountDeletion(
         })),
       leafletPublications,
       leafletDocuments,
+      domains,
+      paths: [...paths],
+      proSubscriptionId,
     };
   } finally {
     client.release();
   }
 }
 
+export type PdsTarget = { collection: string; rkey: string; uri: string };
+
 export type PdsDeletionResult = {
   deleted: Record<string, number>;
   failed: { uri: string; error: string }[];
 };
 
-const APPLY_WRITES_LIMIT = 200;
+async function agentFor(did: string) {
+  let session = await restoreOAuthSession(did);
+  if (!session.ok)
+    throw new Error(`Can't act on their PDS: ${session.error.message}`);
+  return new AtpBaseClient(session.value.fetchHandler.bind(session.value));
+}
 
 // Which of these publication and document uris belong to publications made in
 // Leaflet (or are standalone posts published from Leaflet).
@@ -245,28 +349,20 @@ const field = (value: unknown, key: string) => {
   return typeof v === "string" ? v : undefined;
 };
 
-// Deletes every pub.leaflet.* record in the repo. Of the site.standard
-// records, only those tied to Leaflet are deleted — checked against our
-// database, since the account may also have publications from other apps:
-// its publication and document records for publications made in Leaflet, and
-// its subscriptions and recommends of Leaflet publications and posts. Any
-// other site.standard collection is left alone.
-export async function deletePdsRecords(
-  identityId: string,
-): Promise<PdsDeletionResult> {
-  let { plan, leafletPublications, leafletDocuments } =
-    await planAccountDeletion(identityId);
-  if (!plan.did) throw new Error("This account has no atproto repo");
-  if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
-  let did = plan.did;
-
-  let session = await restoreOAuthSession(did);
-  if (!session.ok)
-    throw new Error(
-      `Can't act on their PDS: ${session.error.message}. Send them a deletion link, or delete from the database only.`,
-    );
-  let agent = new AtpBaseClient(session.value.fetchHandler.bind(session.value));
-
+// Every pub.leaflet.* record in the repo. Of the site.standard records, only
+// those tied to Leaflet — checked against our database, since the account may
+// also have publications from other apps: its publication and document
+// records for publications made in Leaflet, and its subscriptions and
+// recommends of Leaflet publications and posts. Any other site.standard
+// collection is left alone.
+export async function listPdsTargets(
+  snapshot: Pick<
+    AccountDeletionSnapshot,
+    "leafletPublications" | "leafletDocuments"
+  > & { did: string },
+): Promise<PdsTarget[]> {
+  let { did } = snapshot;
+  let agent = await agentFor(did);
   let { data: repo } = await agent.com.atproto.repo.describeRepo({ repo: did });
   let records: RepoRecord[] = [];
   for (let collection of repo.collections) {
@@ -299,8 +395,8 @@ export async function deletePdsRecords(
       .map((r) => field(r.value, "document"))
       .filter((u): u is string => !!u),
   );
-  let ownPubs = new Set(leafletPublications);
-  let ownDocs = new Set(leafletDocuments);
+  let ownPubs = new Set(snapshot.leafletPublications);
+  let ownDocs = new Set(snapshot.leafletDocuments);
   let isLeafletRecord = (r: RepoRecord) => {
     switch (r.collection) {
       case "site.standard.publication":
@@ -321,54 +417,133 @@ export async function deletePdsRecords(
         return r.collection.startsWith("pub.leaflet.");
     }
   };
-  let targets = records
-    .filter(isLeafletRecord)
-    .map((r) => ({ ...r, rkey: new AtUri(r.uri).rkey }));
+  return records.filter(isLeafletRecord).map((r) => ({
+    collection: r.collection,
+    rkey: new AtUri(r.uri).rkey,
+    uri: r.uri,
+  }));
+}
 
+export const APPLY_WRITES_LIMIT = 200;
+
+// At most APPLY_WRITES_LIMIT targets. Safe to retry: applyWrites rejects a
+// batch with a record that's already gone, and deleteRecord, which the batch
+// falls back to, doesn't.
+export async function deletePdsTargets(
+  did: string,
+  targets: PdsTarget[],
+): Promise<PdsDeletionResult> {
+  let agent = await agentFor(did);
   let result: PdsDeletionResult = { deleted: {}, failed: [] };
   let count = (collection: string) =>
     (result.deleted[collection] = (result.deleted[collection] ?? 0) + 1);
-  for (let i = 0; i < targets.length; i += APPLY_WRITES_LIMIT) {
-    let batch = targets.slice(i, i + APPLY_WRITES_LIMIT);
-    try {
-      await agent.com.atproto.repo.applyWrites({
-        repo: did,
-        writes: batch.map((t) => ({
-          $type: "com.atproto.repo.applyWrites#delete",
+  try {
+    await agent.com.atproto.repo.applyWrites({
+      repo: did,
+      writes: targets.map((t) => ({
+        $type: "com.atproto.repo.applyWrites#delete",
+        collection: t.collection,
+        rkey: t.rkey,
+      })),
+    });
+    for (let t of targets) count(t.collection);
+  } catch {
+    // One bad record fails the whole batch; go one at a time so the rest
+    // still go and the failures are named.
+    for (let t of targets) {
+      try {
+        await agent.com.atproto.repo.deleteRecord({
+          repo: did,
           collection: t.collection,
           rkey: t.rkey,
-        })),
-      });
-      for (let t of batch) count(t.collection);
-    } catch {
-      // One record outside the session's scope fails the whole batch; retry
-      // one at a time so the rest still go and the failures are named.
-      for (let t of batch) {
-        try {
-          await agent.com.atproto.repo.deleteRecord({
-            repo: did,
-            collection: t.collection,
-            rkey: t.rkey,
-          });
-          count(t.collection);
-        } catch (e) {
-          result.failed.push({
-            uri: t.uri,
-            error: e instanceof Error ? e.message : String(e),
-          });
-        }
+        });
+        count(t.collection);
+      } catch (e) {
+        result.failed.push({
+          uri: t.uri,
+          error: e instanceof Error ? e.message : String(e),
+        });
       }
     }
   }
   return result;
 }
 
+export function mergePdsResults(
+  a: PdsDeletionResult,
+  b: PdsDeletionResult,
+): PdsDeletionResult {
+  let deleted = { ...a.deleted };
+  for (let [collection, n] of Object.entries(b.deleted))
+    deleted[collection] = (deleted[collection] ?? 0) + n;
+  return { deleted, failed: [...a.failed, ...b.failed] };
+}
+
+// Its user_subscriptions row cascades away with the identity, so a
+// subscription left running would keep billing an account that's gone.
+export async function cancelProSubscription(subscriptionId: string) {
+  let stripe = getStripe();
+  try {
+    await stripe.subscriptions.cancel(subscriptionId);
+  } catch (e) {
+    // Cancelling one that has already ended throws, but that's the state we
+    // want; fail only if it's still live or we can't tell.
+    let sub = await stripe.subscriptions
+      .retrieve(subscriptionId)
+      .catch((err) =>
+        (err as { code?: string })?.code === "resource_missing"
+          ? null
+          : undefined,
+      );
+    if (
+      sub !== null &&
+      sub?.status !== "canceled" &&
+      sub?.status !== "incomplete_expired"
+    )
+      throw e;
+  }
+}
+
+async function removeProjectDomain(domain: string) {
+  try {
+    await vercel.projects.removeProjectDomain({
+      idOrName: VERCEL_PROJECT,
+      teamId: VERCEL_TEAM,
+      domain,
+    });
+  } catch (e) {
+    if ((e as { statusCode?: number }).statusCode !== 404) throw e;
+  }
+}
+
+// Takes the account's domains off the Vercel project so they can be used
+// elsewhere (and default subdomains claimed again). Outside production the
+// project is left alone: a local account's domain may be a real one.
+export async function releaseDomains(
+  domains: AccountDomain[],
+): Promise<{ released: string[]; failed: string[] }> {
+  let released: string[] = [];
+  let failed: string[] = [];
+  for (let { domain, userAdded } of domains) {
+    if (!isProductionDomain()) {
+      released.push(domain);
+      continue;
+    }
+    try {
+      await removeProjectDomain(domain);
+      if (userAdded) await removeProjectDomain(`www.${domain}`).catch(() => {});
+      released.push(domain);
+    } catch (e) {
+      console.error("[delete-account] removing domain from Vercel", domain, e);
+      failed.push(domain);
+    }
+  }
+  return { released, failed };
+}
+
 // Tables keyed by a record uri in the account's repo that don't cascade from
-// identities or documents.
+// identities or documents. Comments aren't here: they're tombstoned.
 const REPO_URI_TABLES = [
-  "comments_on_documents",
-  "comment_tombstones",
-  "hidden_comments",
   "atp_poll_votes",
   "atp_poll_records",
   "bsky_posts",
@@ -383,43 +558,91 @@ const REPO_URI_TABLES = [
   "mention_service_configs",
 ] as const;
 
-export async function deleteAccountData(
-  identityId: string,
-): Promise<{ storageErrors: string[] }> {
-  let { plan, leaflets } = await planAccountDeletion(identityId);
-  if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
-  let { did, email } = plan;
-
+// One transaction, so a failure leaves the account as it was.
+// `releasedDomains` are the default subdomains to drop; one still on the
+// Vercel project keeps its row so it can be found and removed by hand.
+export async function deleteAccountRows(
+  snapshot: AccountDeletionSnapshot,
+  releasedDomains: string[],
+): Promise<{ emailRenderKeys: string[] }> {
+  let { identityId, did, email } = snapshot.plan;
+  let released = new Set(releasedDomains);
   let emailRenderKeys: string[] = [];
   const client = await pool.connect();
   try {
     const db = drizzle(client);
     await db.transaction(async (tx) => {
+      // custom_domain_routes.domain doesn't cascade, and the account's own
+      // domains go with the identity.
+      await tx.execute(sql`
+        delete from custom_domain_routes
+        where domain = any(${textArray(snapshot.domains.map((d) => d.domain))})
+      `);
+      await tx.execute(sql`
+        delete from custom_domains
+        where domain = any(${textArray(
+          snapshot.domains
+            .filter((d) => !d.userAdded && released.has(d.domain))
+            .map((d) => d.domain),
+        )})
+      `);
+
       if (did) {
+        let uriPrefix = repoUriPattern(did);
+        // Replies to their comments thread under a tombstone's placeholder,
+        // so their comments are tombstoned rather than dropped.
+        let { rows: comments } = await tx.execute<{
+          uri: string;
+          document: string | null;
+          record: Json;
+        }>(sql`
+          select uri, document, record from comments_on_documents where uri like ${uriPrefix}
+          union all
+          select uri, document, record from hidden_comments where uri like ${uriPrefix}
+        `);
+        if (comments.length)
+          await tx.execute(sql`
+            insert into comment_tombstones (uri, document, record)
+            select uri, document, record
+            from jsonb_to_recordset(${JSON.stringify(
+              comments.map((c) => ({
+                uri: c.uri,
+                document: c.document,
+                record: tombstoneRecord(c.record),
+              })),
+            )}::jsonb) as t(uri text, document text, record jsonb)
+            on conflict (uri) do nothing
+          `);
+        await tx.execute(
+          sql`delete from comments_on_documents where uri like ${uriPrefix}`,
+        );
+        await tx.execute(
+          sql`delete from hidden_comments where uri like ${uriPrefix}`,
+        );
+
         let { rows: renders } = await tx.execute<{ key: string }>(sql`
           delete from email_render_images
           where spec->>'themeDid' = ${did}
           returning key
         `);
         emailRenderKeys = renders.map((r) => r.key);
-        let uriPrefix = repoUriPattern(did);
         for (let table of REPO_URI_TABLES)
           await tx.execute(
             sql`delete from ${sql.identifier(table)} where uri like ${uriPrefix}`,
           );
         await tx.execute(
+          sql`delete from oauth_session_store where key = ${oauth_store_key_prefix + did}`,
+        );
+        // Before documents (publication_pages.document doesn't cascade) and
+        // before the leaflets (nor does publications.draft_leaflet).
+        await tx.execute(
+          sql`delete from publications where identity_did = ${did}`,
+        );
+        await tx.execute(
           sql`delete from documents where identity_did = ${did}`,
         );
         await tx.execute(
           sql`delete from document_links where author_did = ${did}`,
-        );
-        await tx.execute(
-          sql`delete from oauth_session_store where key = ${oauth_store_key_prefix + did}`,
-        );
-        // Publications go before the leaflets: publications.draft_leaflet
-        // doesn't cascade.
-        await tx.execute(
-          sql`delete from publications where identity_did = ${did}`,
         );
       }
 
@@ -433,7 +656,7 @@ export async function deleteAccountData(
           sql`delete from publication_email_subscribers where lower(email) = lower(${email})`,
         );
 
-      for (let leaflet of leaflets) {
+      for (let leaflet of snapshot.leaflets) {
         await tx.execute(sql`
           insert into blob_cleanup_queue (path)
           select distinct split_part(split_part(data->>'src', '?', 1), '/', -1)
@@ -453,20 +676,16 @@ export async function deleteAccountData(
   } finally {
     client.release();
   }
-  // Storage isn't transactional, so it's removed once the rows are gone.
-  // Leaflet images go through blob_cleanup_queue instead, which keeps any
-  // that another leaflet still uses.
-  return {
-    storageErrors: did ? await removeAccountStorage(did, emailRenderKeys) : [],
-  };
+  return { emailRenderKeys };
 }
 
 const ASSET_BUCKET = "minilink-user-assets";
 
 // Objects keyed to the account rather than to a leaflet: members-only images
 // copied out for its published posts (see makeGatedImageStore), and email
-// renders themed with its publications.
-async function removeAccountStorage(
+// renders themed with its publications. Leaflet images go through
+// blob_cleanup_queue instead, which keeps any that another leaflet still uses.
+export async function removeAccountStorage(
   did: string,
   emailRenderKeys: string[],
 ): Promise<string[]> {
@@ -497,81 +716,29 @@ async function removeAccountStorage(
   return errors;
 }
 
-export type DeletionRequest = {
-  createdAt: string;
-  expiresAt: string;
-  completedAt: string | null;
-  result: PdsDeletionResult | null;
-};
-
-const REQUEST_LIFETIME = "7 days";
-
-export async function getDeletionRequest(
-  identityId: string,
-): Promise<DeletionRequest | null> {
-  const client = await pool.connect();
-  try {
-    let { rows } = await drizzle(client).execute<{
-      created_at: string;
-      expires_at: string;
-      completed_at: string | null;
-      result: PdsDeletionResult | null;
-    }>(sql`
-      select created_at, expires_at, completed_at, result
-      from account_deletion_requests where identity_id = ${identityId}
-    `);
-    let r = rows[0];
-    return r
-      ? {
-          createdAt: r.created_at,
-          expiresAt: r.expires_at,
-          completedAt: r.completed_at,
-          result: r.result,
-        }
-      : null;
-  } finally {
-    client.release();
-  }
+export async function expireAccountCaches(
+  snapshot: Pick<AccountDeletionSnapshot, "paths" | "domains">,
+) {
+  for (let path of snapshot.paths) revalidatePath(path);
+  await Promise.all(
+    snapshot.domains.map(async (d) => {
+      try {
+        await getCache().expireTag(`domain:${d.domain}`);
+      } catch {}
+    }),
+  );
 }
 
-// Lets the account delete its own PDS records at /delete-records for the next
-// week. Re-requesting restarts the clock.
-export async function createDeletionRequest(identityId: string) {
-  const client = await pool.connect();
-  try {
-    await drizzle(client).execute(sql`
-      insert into account_deletion_requests (identity_id, expires_at)
-      values (${identityId}, now() + ${REQUEST_LIFETIME}::interval)
-      on conflict (identity_id) do update set
-        created_at = now(),
-        expires_at = excluded.expires_at,
-        completed_at = null,
-        result = null
-    `);
-  } finally {
-    client.release();
-  }
-}
-
-// Run by the account itself, with the session it just logged in with.
-export async function runRequestedPdsDeletion(
-  identityId: string,
-): Promise<PdsDeletionResult> {
-  let request = await getDeletionRequest(identityId);
-  if (!request || new Date(request.expiresAt) < new Date())
-    throw new Error("There's no open deletion request for this account.");
-  let result = await deletePdsRecords(identityId);
-  const client = await pool.connect();
-  try {
-    // Left open when some records failed, so they can try again.
-    await drizzle(client).execute(sql`
-      update account_deletion_requests set
-        result = ${JSON.stringify(result)}::jsonb,
-        completed_at = ${result.failed.length === 0 ? sql`now()` : sql`null`}
-      where identity_id = ${identityId}
-    `);
-  } finally {
-    client.release();
-  }
-  return result;
-}
+export type AccountDeletionOutcome =
+  | { status: "not-found" }
+  | { status: "blocked"; blockers: string[] }
+  // Nothing has been removed from the database; the publication records are
+  // still on the PDS too.
+  | { status: "pds-failed"; pds: PdsDeletionResult }
+  | {
+      status: "deleted";
+      pds: PdsDeletionResult | null;
+      // Still on the Vercel project; remove them there by hand.
+      unreleasedDomains: string[];
+      storageErrors: string[];
+    };

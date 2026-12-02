@@ -1,25 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ButtonPrimary, ButtonSecondary } from "components/Buttons";
 import { Checkbox } from "components/Checkbox";
 import { Input } from "components/Input";
 import { DotLoader } from "components/utils/DotLoader";
 import {
-  createAccountDeletionLink,
-  deleteAccountDatabase,
-  deleteAccountPdsRecords,
   findAccountToDelete,
+  getAccountDeletionRun,
+  startAccountDeletion,
+  type AccountDeletionRun,
   type AccountToDelete,
 } from "actions/admin/deleteAccount";
 import type { PdsDeletionResult } from "src/admin/deleteAccount";
 
-type Progress =
-  | { state: "pds" }
-  | { state: "pds-failed"; result?: PdsDeletionResult; error?: string }
-  | { state: "database"; pds?: PdsDeletionResult }
-  | { state: "database-failed"; pds?: PdsDeletionResult; error: string }
-  | { state: "done"; pds?: PdsDeletionResult; storageErrors: string[] };
+type Run = { identityId: string; eventId: string };
+type RunStatus = AccountDeletionRun | { state: "unknown"; error: string };
 
 export function AdminDeleteAccount() {
   let [query, setQuery] = useState("");
@@ -28,17 +24,50 @@ export function AdminDeleteAccount() {
   let [account, setAccount] = useState<AccountToDelete | null>(null);
   let [databaseOnly, setDatabaseOnly] = useState(false);
   let [confirmText, setConfirmText] = useState("");
-  let [progress, setProgress] = useState<Progress | null>(null);
+  let [starting, setStarting] = useState(false);
+  let [startError, setStartError] = useState<string | null>(null);
+  let [run, setRun] = useState<Run | null>(null);
+  let [status, setStatus] = useState<RunStatus | null>(null);
+
+  useEffect(() => {
+    if (!run) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let poll = async () => {
+      let res = await getAccountDeletionRun(run.eventId).catch((e) => ({
+        ok: false as const,
+        error: String(e),
+      }));
+      if (cancelled) return;
+      if (!res.ok) {
+        setStatus({ state: "unknown", error: res.error });
+        timer = setTimeout(poll, 10_000);
+        return;
+      }
+      setStatus(res.value);
+      if (res.value.state === "running") timer = setTimeout(poll, 3_000);
+    };
+    poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [run]);
+
+  let running =
+    starting || status?.state === "running" || status?.state === "unknown";
 
   let search = async () => {
     let q = query.trim();
-    if (!q || searching) return;
+    if (!q || searching || running) return;
     setSearching(true);
     setSearchError(null);
     setAccount(null);
     setDatabaseOnly(false);
     setConfirmText("");
-    setProgress(null);
+    setStartError(null);
+    setRun(null);
+    setStatus(null);
     let res = await findAccountToDelete(q).catch((e) => ({
       ok: false as const,
       error: String(e),
@@ -48,49 +77,31 @@ export function AdminDeleteAccount() {
     setAccount(res.value);
   };
 
+  let start = async (identityId: string, deletePdsRecords: boolean) => {
+    setStarting(true);
+    setStartError(null);
+    let res = await startAccountDeletion(identityId, {
+      deletePdsRecords,
+    }).catch((e) => ({ ok: false as const, error: String(e) }));
+    setStarting(false);
+    if (!res.ok) return setStartError(res.error);
+    setStatus({ state: "running" });
+    setRun({ identityId, eventId: res.value.eventId });
+  };
+
   let confirmWord = account
     ? account.handle ?? account.did ?? account.email ?? ""
     : "";
-  let pdsDoneByThem = !!account?.deletionRequest?.completedAt;
-  let skipPds = !account?.did || databaseOnly || pdsDoneByThem;
-  let running = progress?.state === "pds" || progress?.state === "database";
+  let skipPds = !account?.did || databaseOnly;
+  let deleted =
+    status?.state === "finished" && status.outcome.status === "deleted";
   let canDelete =
     !!account &&
     account.blockers.length === 0 &&
     (skipPds || account.canDeletePdsRecords) &&
     confirmText.trim() === confirmWord &&
     !running &&
-    progress?.state !== "done";
-
-  let runDatabase = async (pds?: PdsDeletionResult) => {
-    if (!account) return;
-    setProgress({ state: "database", pds });
-    let res = await deleteAccountDatabase(account.identityId).catch((e) => ({
-      ok: false as const,
-      error: String(e),
-    }));
-    setProgress(
-      res.ok
-        ? { state: "done", pds, storageErrors: res.value.storageErrors }
-        : { state: "database-failed", pds, error: res.error },
-    );
-  };
-
-  let run = async () => {
-    if (!account || !canDelete) return;
-    if (skipPds) return runDatabase();
-    setProgress({ state: "pds" });
-    let res = await deleteAccountPdsRecords(account.identityId).catch((e) => ({
-      ok: false as const,
-      error: String(e),
-    }));
-    if (!res.ok) return setProgress({ state: "pds-failed", error: res.error });
-    // The database step drops their OAuth session, so stop while a retry can
-    // still reach their PDS.
-    if (res.value.failed.length > 0)
-      return setProgress({ state: "pds-failed", result: res.value });
-    await runDatabase(res.value);
-  };
+    !deleted;
 
   return (
     <div className="w-full max-w-3xl mx-auto flex flex-col gap-8 px-4 py-8">
@@ -125,7 +136,7 @@ export function AdminDeleteAccount() {
           <ButtonSecondary
             compact
             type="button"
-            disabled={!query.trim() || searching}
+            disabled={!query.trim() || searching || running}
             onClick={search}
           >
             {searching ? <DotLoader /> : "Find"}
@@ -156,29 +167,17 @@ export function AdminDeleteAccount() {
             </div>
           )}
 
-          {pdsDoneByThem && (
-            <div className="text-sm text-secondary">
-              They deleted their own PDS records through the link on{" "}
-              {new Date(account.deletionRequest!.completedAt!).toLocaleString()}
-              , so this only deletes from the database and storage.
-            </div>
-          )}
           {account.did &&
             !account.canDeletePdsRecords &&
-            !pdsDoneByThem &&
             account.blockers.length === 0 && (
               <div className="flex flex-col gap-2 text-sm">
                 <div className="text-accent-1">
                   Their login session has expired, so their PDS records
-                  can&apos;t be deleted as them. Send them a link to delete them
-                  themselves, or delete from the database only.
+                  can&apos;t be deleted as them. Send them this link to log in
+                  again, then find the account here again. Or delete from the
+                  database only.
                 </div>
-                <DeletionLink
-                  account={account}
-                  onCreated={(deletionRequest) =>
-                    setAccount({ ...account, deletionRequest })
-                  }
-                />
+                {account.loginUrl && <CopyLink url={account.loginUrl} />}
                 <Checkbox
                   small
                   checked={databaseOnly}
@@ -207,18 +206,23 @@ export function AdminDeleteAccount() {
               <ButtonPrimary
                 className="self-start"
                 disabled={!canDelete}
-                onClick={run}
+                onClick={() => canDelete && start(account.identityId, !skipPds)}
               >
                 {running ? <DotLoader /> : "Delete account"}
               </ButtonPrimary>
+              {startError && (
+                <div className="text-accent-1 text-sm">{startError}</div>
+              )}
             </div>
           )}
 
-          {progress && (
-            <ProgressReport
-              progress={progress}
-              onContinue={() =>
-                progress.state === "pds-failed" && runDatabase(progress.result)
+          {run && status && run.identityId === account.identityId && (
+            <RunReport
+              run={run}
+              status={status}
+              busy={running}
+              onRetry={(deletePdsRecords) =>
+                start(run.identityId, deletePdsRecords)
               }
             />
           )}
@@ -228,78 +232,21 @@ export function AdminDeleteAccount() {
   );
 }
 
-function DeletionLink(props: {
-  account: AccountToDelete;
-  onCreated: (r: NonNullable<AccountToDelete["deletionRequest"]>) => void;
-}) {
-  let [creating, setCreating] = useState(false);
-  let [error, setError] = useState<string | null>(null);
-  let request = props.account.deletionRequest;
-  let open = request && new Date(request.expiresAt) > new Date();
-  let url =
-    typeof window === "undefined"
-      ? "/delete-records"
-      : `${window.location.origin}/delete-records`;
-
-  let create = async () => {
-    setCreating(true);
-    setError(null);
-    let res = await createAccountDeletionLink(props.account.identityId).catch(
-      (e) => ({ ok: false as const, error: String(e) }),
-    );
-    setCreating(false);
-    if (!res.ok) return setError(res.error);
-    props.onCreated(res.value);
-  };
-
+function CopyLink(props: { url: string }) {
   return (
-    <div className="flex flex-col gap-2 border border-border-light rounded-md px-3 py-2">
-      {open ? (
-        <>
-          <div className="text-secondary">
-            Send them this link. It works only when they log in as{" "}
-            {props.account.handle ? `@${props.account.handle}` : "this account"}
-            , until {new Date(request!.expiresAt).toLocaleString()}. Once
-            they&apos;ve used it, find the account here again to finish.
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              className="input-with-border grow font-mono text-xs"
-              readOnly
-              value={url}
-              onFocus={(e) => e.target.select()}
-            />
-            <ButtonSecondary
-              compact
-              onClick={() => navigator.clipboard.writeText(url)}
-            >
-              Copy
-            </ButtonSecondary>
-          </div>
-          {request?.result && request.result.failed.length > 0 && (
-            <div className="text-accent-1">
-              They tried, but {request.result.failed.length} record
-              {request.result.failed.length === 1 ? "" : "s"} failed to delete.
-            </div>
-          )}
-        </>
-      ) : (
-        <ButtonSecondary
-          compact
-          className="self-start"
-          disabled={creating}
-          onClick={create}
-        >
-          {creating ? (
-            <DotLoader />
-          ) : request ? (
-            "Link expired — make a new one"
-          ) : (
-            "Make a deletion link for them"
-          )}
-        </ButtonSecondary>
-      )}
-      {error && <div className="text-accent-1">{error}</div>}
+    <div className="flex items-center gap-2">
+      <Input
+        className="input-with-border grow font-mono text-xs"
+        readOnly
+        value={props.url}
+        onFocus={(e) => e.target.select()}
+      />
+      <ButtonSecondary
+        compact
+        onClick={() => navigator.clipboard.writeText(props.url)}
+      >
+        Copy
+      </ButtonSecondary>
     </div>
   );
 }
@@ -356,46 +303,107 @@ function AccountSummary(props: { account: AccountToDelete }) {
   );
 }
 
-function ProgressReport(props: { progress: Progress; onContinue: () => void }) {
-  let p = props.progress;
-  let pds = "result" in p ? p.result : "pds" in p ? p.pds : undefined;
+function RunReport(props: {
+  run: Run;
+  status: RunStatus;
+  busy: boolean;
+  onRetry: (deletePdsRecords: boolean) => void;
+}) {
+  let s = props.status;
+  let eventNote = (
+    <div className="text-tertiary text-xs">
+      Inngest event <span className="font-mono">{props.run.eventId}</span>
+    </div>
+  );
+  if (s.state === "running")
+    return (
+      <div className="flex flex-col gap-1 text-sm">
+        <div className="text-tertiary">
+          Deleting… This runs in the background, so it carries on if you leave
+          this page.
+        </div>
+        {eventNote}
+      </div>
+    );
+  if (s.state === "unknown")
+    return (
+      <div className="flex flex-col gap-1 text-sm">
+        <div className="text-accent-1">
+          Couldn&apos;t read how the deletion is going: {s.error}. It carries on
+          in the background; follow it in Inngest.
+        </div>
+        {eventNote}
+      </div>
+    );
+  if (s.state === "failed")
+    return (
+      <div className="flex flex-col gap-1 text-sm">
+        <div className="text-accent-1">
+          The deletion stopped with an error: {s.error}. Find the account again
+          to see what&apos;s left.
+        </div>
+        {eventNote}
+      </div>
+    );
+
+  let o = s.outcome;
   return (
     <div className="flex flex-col gap-2 text-sm">
-      {p.state === "pds" && (
-        <div className="text-tertiary">Deleting PDS records…</div>
+      {o.status === "not-found" && (
+        <div className="text-accent-1">
+          The account was already gone when the deletion started.
+        </div>
       )}
-      {pds && <PdsSummary result={pds} />}
-      {p.state === "pds-failed" && (
+      {o.status === "blocked" && (
+        <div className="flex flex-col gap-1 text-accent-1">
+          <div className="font-bold">Nothing was deleted</div>
+          {o.blockers.map((b) => (
+            <div key={b}>{b}</div>
+          ))}
+        </div>
+      )}
+      {o.status === "pds-failed" && (
         <div className="flex flex-col gap-2">
+          <PdsSummary result={o.pds} />
           <div className="text-accent-1">
-            {p.error ??
-              "Some PDS records couldn't be deleted. Nothing has been removed from the database yet, so you can retry."}
+            Some PDS records couldn&apos;t be deleted. Their publication records
+            and everything in the database are still there, so you can try
+            again.
           </div>
-          {p.result && (
-            <ButtonSecondary className="self-start" onClick={props.onContinue}>
+          <div className="flex gap-2">
+            <ButtonSecondary
+              disabled={props.busy}
+              onClick={() => props.onRetry(true)}
+            >
+              Try again
+            </ButtonSecondary>
+            <ButtonSecondary
+              disabled={props.busy}
+              onClick={() => props.onRetry(false)}
+            >
               Delete from the database anyway
             </ButtonSecondary>
-          )}
+          </div>
         </div>
       )}
-      {p.state === "database" && (
-        <div className="text-tertiary">Deleting from the database…</div>
-      )}
-      {p.state === "database-failed" && (
-        <div className="text-accent-1">
-          Database deletion failed and was rolled back: {p.error}
-        </div>
-      )}
-      {p.state === "done" && (
+      {o.status === "deleted" && (
         <div className="flex flex-col gap-1">
+          {o.pds && <PdsSummary result={o.pds} />}
           <div className="font-bold text-primary">Account deleted.</div>
-          {p.storageErrors.map((e) => (
+          {o.unreleasedDomains.map((d) => (
+            <div key={d} className="text-accent-1 text-xs">
+              <span className="font-mono">{d}</span> couldn&apos;t be removed
+              from the Vercel project; remove it there by hand.
+            </div>
+          ))}
+          {o.storageErrors.map((e) => (
             <div key={e} className="text-accent-1 text-xs">
               Storage cleanup: {e}
             </div>
           ))}
         </div>
       )}
+      {eventNote}
     </div>
   );
 }
@@ -404,11 +412,15 @@ function PdsSummary(props: { result: PdsDeletionResult }) {
   let entries = Object.entries(props.result.deleted);
   return (
     <div className="flex flex-col gap-1">
-      <div className="text-secondary">
-        {entries.length === 0
-          ? "No PDS records to delete."
-          : "Deleted from their PDS:"}
-      </div>
+      {entries.length > 0 ? (
+        <div className="text-secondary">Deleted from their PDS:</div>
+      ) : (
+        props.result.failed.length === 0 && (
+          <div className="text-secondary">
+            There were no PDS records to delete.
+          </div>
+        )
+      )}
       {entries.map(([collection, n]) => (
         <div key={collection} className="text-tertiary text-xs">
           <span className="font-mono">{collection}</span> × {n}

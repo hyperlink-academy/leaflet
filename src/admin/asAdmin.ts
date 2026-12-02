@@ -7,13 +7,13 @@ import { isAdminIdentity } from "src/adminAllowlist";
 // and the admin needs the real reason.
 export async function asAdmin<T>(
   scope: string,
-  fn: () => Promise<T>,
+  fn: (admin: { id: string }) => Promise<T>,
 ): Promise<Result<T, string>> {
   let identity = await getAuthIdentity();
   if (!identity || !isAdminIdentity(identity.id))
     return Err("You're not allowed to do that.");
   try {
-    return Ok(await fn());
+    return Ok(await fn(identity));
   } catch (e) {
     console.error(`[admin/${scope}]`, e);
     return Err(e instanceof Error ? e.message : String(e));
