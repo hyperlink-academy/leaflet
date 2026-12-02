@@ -17,6 +17,7 @@ export type ReviewDocument = {
   chars: number;
   links: ReviewLink[];
   publishedAt: string | null;
+  coverImage: boolean;
 };
 
 export type ReviewPublication = {
@@ -24,6 +25,8 @@ export type ReviewPublication = {
   name: string;
   description: string | null;
   url: string | null;
+  // What differs from the default theme; empty when nothing does.
+  customTheme: string[];
 };
 
 export type ReviewProfile = {

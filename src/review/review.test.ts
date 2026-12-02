@@ -7,6 +7,9 @@ import { SIGNALS } from "./signals";
 import { describeAccount, MEASURES } from "./signals/contentLlm";
 import { linksSingleTarget } from "./signals/linksSingleTarget";
 import { publishBurst } from "./signals/publishBurst";
+import { effortCoverImages, effortCustomTheme } from "./signals/effort";
+import { themeCustomizations } from "./theme";
+import { PubThemeDefaultsRGB } from "components/ThemeManager/themeDefaults";
 import type { AccountBundle } from "./types";
 
 // Three documents from one account of the backlink ring found 2026-11-24:
@@ -72,6 +75,88 @@ describe("signals", () => {
       {},
     );
     expect(result.value).toBe(3);
+  });
+});
+
+describe("effort", () => {
+  const rgb = (c: { r: number; g: number; b: number }) => ({
+    $type: "site.standard.theme.color#rgb",
+    ...c,
+  });
+  const d = PubThemeDefaultsRGB;
+  const basicTheme = (
+    accent: { r: number; g: number; b: number } = d.accent,
+  ) => ({
+    $type: "site.standard.theme.basic",
+    background: rgb(d.background),
+    foreground: rgb(d.foreground),
+    accent: rgb(accent),
+    accentForeground: rgb(d.accentForeground),
+  });
+
+  it("sees no change in the theme a new publication is created with", () => {
+    expect(themeCustomizations({ basicTheme: basicTheme() })).toEqual([]);
+    expect(themeCustomizations({})).toEqual([]);
+  });
+
+  it("names what the owner changed", () => {
+    expect(
+      themeCustomizations({ basicTheme: basicTheme({ r: 200, g: 40, b: 40 }) }),
+    ).toEqual(["accent color"]);
+    expect(
+      themeCustomizations({
+        theme: {
+          $type: "pub.leaflet.publication#theme",
+          backgroundColor: {
+            $type: "pub.leaflet.theme.color#rgb",
+            ...d.background,
+          },
+          headingFont: "Lora",
+        },
+      }),
+    ).toEqual(["fonts"]);
+  });
+
+  it("measures cover images and custom themes across the account", async () => {
+    let withEffort: AccountBundle = {
+      ...account,
+      publications: [
+        {
+          uri: "at://p",
+          name: "Maps",
+          description: null,
+          url: null,
+          customTheme: ["fonts"],
+        },
+      ],
+      documents: account.documents.map((doc, i) => ({
+        ...doc,
+        coverImage: i === 0,
+      })),
+    };
+    expect((await effortCustomTheme.compute(withEffort, ctx, {})).value).toBe(
+      true,
+    );
+    expect((await effortCustomTheme.compute(account, ctx, {})).value).toBe(
+      false,
+    );
+    let covers = await effortCoverImages.compute(withEffort, ctx, {});
+    expect(covers.evidence).toEqual({ documents: 3, withCover: 1 });
+    expect(
+      explain({
+        "effort.custom_theme": await effortCustomTheme.compute(
+          withEffort,
+          ctx,
+          {},
+        ),
+        "effort.cover_images": covers,
+      }),
+    ).toEqual([
+      {
+        code: "effort",
+        text: "Signs of effort: custom theme on Maps (fonts); cover images on 1 of 3 posts.",
+      },
+    ]);
   });
 });
 
@@ -212,6 +297,15 @@ describe("policy", () => {
         "content.llm": "unsure",
       }),
     ).toMatchObject({ status: "needs_review", block: false });
+    // A custom theme sends it to a person instead.
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 1,
+        "effort.custom_theme": true,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
   });
 });
 

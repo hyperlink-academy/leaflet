@@ -1,4 +1,5 @@
 import { toReviewDocument } from "./content";
+import { themeCustomizations } from "./theme";
 import type {
   AccountBundle,
   Queryable,
@@ -45,6 +46,7 @@ function describePublication(row: {
     description:
       typeof record.description === "string" ? record.description : null,
     url,
+    customTheme: themeCustomizations(record),
   };
 }
 

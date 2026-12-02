@@ -6,6 +6,7 @@ import { linksSharedDomains } from "./linksSharedDomains";
 import { linksFarmAccounts } from "./linksFarmAccounts";
 import { linksSpamDomains } from "./linksSpamDomains";
 import { contentLlm } from "./contentLlm";
+import { effortCoverImages, effortCustomTheme } from "./effort";
 
 // Adding a signal: write its file, add it here, then reference its id from a
 // rule in policy.ts. Cheap signals run for every subject, in this order.
@@ -16,6 +17,8 @@ export const SIGNALS: Signal[] = [
   linksSharedDomains,
   linksFarmAccounts,
   linksSpamDomains,
+  effortCustomTheme,
+  effortCoverImages,
   contentLlm,
 ];
 
