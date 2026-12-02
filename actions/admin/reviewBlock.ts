@@ -112,3 +112,65 @@ export async function blockSite(args: { domain: string }) {
     );
   });
 }
+
+// An admin's "not spam" on an unblocked account: the label drops it from the
+// queues and keeps the policy from blocking it later. Undo puts back the
+// label it had before, which the event log keeps.
+async function setCleared(did: string, cleared: boolean) {
+  let identity = await getAuthIdentity();
+  let by = identity?.id ?? null;
+  let client = await pool.connect();
+  try {
+    await client.query("begin");
+    let { rows } = cleared
+      ? await client.query(
+          `with before as (
+             select human_label from review_subjects
+             where kind = 'account' and id = $1)
+           update review_subjects s set human_label = 'legit'
+           where kind = 'account' and id = $1 and enforced_status is null
+             and human_label is distinct from 'legit'
+           returning (select human_label from before) as previous`,
+          [did],
+        )
+      : await client.query(
+          `with last as (
+             select evidence->>'previous' as previous from review_events
+             where kind = 'account' and subject_id = $1 and type = 'human'
+               and name = 'clear'
+             order by at desc limit 1)
+           update review_subjects s set human_label = (select previous from last)
+           where kind = 'account' and id = $1 and human_label = 'legit'
+           returning human_label as previous`,
+          [did],
+        );
+    if (rows.length > 0)
+      await client.query(
+        `insert into review_events (run, mode, kind, subject_id, type, name, version, value, evidence)
+         values ($1, 'live', 'account', $2, 'human', $3, $4, $5::jsonb, $6::jsonb)`,
+        [
+          `admin-${new Date().toISOString()}`,
+          did,
+          cleared ? "clear" : "unclear",
+          POLICY_VERSION,
+          JSON.stringify(cleared ? "legit" : null),
+          JSON.stringify({ by, previous: rows[0].previous ?? null }),
+        ],
+      );
+    await client.query("commit");
+    return rows.length;
+  } catch (e) {
+    await client.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+export async function clearAccount(args: { did: string }) {
+  return asAdmin("reviewBlock", () => setCleared(args.did, true));
+}
+
+export async function unclearAccount(args: { did: string }) {
+  return asAdmin("reviewBlock", () => setCleared(args.did, false));
+}
