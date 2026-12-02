@@ -181,6 +181,38 @@ describe("policy", () => {
       }),
     ).toEqual({ status: "spam", rule: "llm-spam", block: false });
   });
+
+  it("blocks the model's doubtful spam when the posts carry one site's link", () => {
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 1,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam-backlink", block: true });
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 0.5,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+    expect(
+      decide({
+        "account.profile": "established",
+        "links.single_target_share": 0.3,
+        "links.farm_accounts": 1,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+    expect(
+      decide({
+        "account.profile": "empty",
+        "links.single_target_share": 1,
+        "content.llm": "unsure",
+      }),
+    ).toMatchObject({ status: "needs_review", block: false });
+  });
 });
 
 describe("auto-block", () => {
