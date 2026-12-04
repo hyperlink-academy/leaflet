@@ -12,7 +12,7 @@ import {
   type AccountDeletionRun,
   type AccountToDelete,
 } from "actions/admin/deleteAccount";
-import type { PdsDeletionResult } from "src/admin/deleteAccount";
+import type { PdsDeletionResult } from "app/api/inngest/functions/deleteAccount/accountDeletionTypes";
 
 type Run = { identityId: string; eventId: string };
 type RunStatus = AccountDeletionRun | { state: "unknown"; error: string };

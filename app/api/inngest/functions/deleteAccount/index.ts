@@ -1,38 +1,37 @@
-import { inngest, events } from "../client";
+import { inngest, events } from "../../client";
 import { isPublicationCollection } from "src/utils/collectionHelpers";
+import { planAccountDeletion } from "./planAccountDeletion";
+import type {
+  AccountDeletionOutcome,
+  PdsDeletionResult,
+} from "./accountDeletionTypes";
+import { cancelProSubscription } from "./cancelProSubscription";
 import {
   APPLY_WRITES_LIMIT,
-  cancelProSubscription,
-  deleteAccountRows,
   deletePdsTargets,
-  expireAccountCaches,
   listPdsTargets,
   mergePdsResults,
-  planAccountDeletion,
-  releaseDomains,
+} from "./deletePDSRecords";
+import { releaseDomains } from "./releaseDomains";
+import {
+  deleteAccountRows,
+  expireAccountCaches,
   removeAccountStorage,
-  type AccountDeletionOutcome,
-  type PdsDeletionResult,
-} from "src/admin/deleteAccount";
+} from "./deleteDatabaseRecords";
 
-// Started from the admin delete-account page, which reads the outcome back
-// from this run's output.
 export const delete_account = inngest.createFunction(
   {
     id: "delete-account",
     triggers: [events.adminAccountDeleteRequested],
     concurrency: [
       { key: "event.data.identityId", limit: 1 },
-      // Shared with migrate_user_to_standard, which writes Leaflet records to
-      // the same repo.
       { scope: "env", key: '"repo-" + event.data.did', limit: 1 },
     ],
   },
   async ({ event, step }): Promise<AccountDeletionOutcome> => {
     const { identityId, deletePdsRecords } = event.data;
 
-    // Memoized, so retried steps work from what the account held before any
-    // of its records were deleted.
+    // get everything to delete
     const snapshot = await step.run("plan", () =>
       planAccountDeletion(identityId),
     );
@@ -41,14 +40,17 @@ export const delete_account = inngest.createFunction(
       return { status: "blocked", blockers: snapshot.plan.blockers };
     const did = snapshot.plan.did;
 
-    // First, so a Stripe failure stops the run before anything is deleted.
+    // Cancel thier leaflet pro subscription
     const proSubscriptionId = snapshot.proSubscriptionId;
     if (proSubscriptionId)
       await step.run("cancel-pro-subscription", () =>
         cancelProSubscription(proSubscriptionId),
       );
 
+    // Delete leafet and relavent standard site files from the users PDS
     let pds: PdsDeletionResult | null = null;
+
+    // list everything in the PDS we need to delete
     if (deletePdsRecords && did) {
       const targets = await step.run("list-pds-records", () =>
         listPdsTargets({
@@ -57,25 +59,27 @@ export const delete_account = inngest.createFunction(
           leafletDocuments: snapshot.leafletDocuments,
         }),
       );
-      // Publication records go last, and only once the rest are gone: the
-      // appview deletes a publication's row when its record goes, and a run
-      // started again after a failure needs that row to find the posts and
-      // drafts that belong to it.
-      const rest = targets.filter(
-        (t) => !isPublicationCollection(t.collection),
-      );
+      pds = { deleted: {}, failed: [] };
+
+      // split the list into pubs and everything else
       const publications = targets.filter((t) =>
         isPublicationCollection(t.collection),
       );
-      pds = { deleted: {}, failed: [] };
-      for (let i = 0; i < rest.length; i += APPLY_WRITES_LIMIT) {
-        const batch = rest.slice(i, i + APPLY_WRITES_LIMIT);
+      const everythingElse = targets.filter(
+        (t) => !isPublicationCollection(t.collection),
+      );
+
+      // delete everything thats not a publication
+      for (let i = 0; i < everythingElse.length; i += APPLY_WRITES_LIMIT) {
+        const batch = everythingElse.slice(i, i + APPLY_WRITES_LIMIT);
         const result = await step.run(
           `delete-records-${i / APPLY_WRITES_LIMIT}`,
           () => deletePdsTargets(did, batch),
         );
         pds = mergePdsResults(pds, result);
       }
+
+      // delete publications off the PDS
       if (pds.failed.length === 0 && publications.length > 0) {
         const result = await step.run("delete-publication-records", () =>
           deletePdsTargets(did, publications),
@@ -87,9 +91,12 @@ export const delete_account = inngest.createFunction(
       if (pds.failed.length > 0) return { status: "pds-failed", pds };
     }
 
+    // Release any domains they're using for publications or leaflets
     const domains = await step.run("release-domains", () =>
       releaseDomains(snapshot.domains),
     );
+
+    // Delete in the database
     const { emailRenderKeys } = await step.run("delete-database-rows", () =>
       deleteAccountRows(snapshot, domains.released),
     );
@@ -100,6 +107,7 @@ export const delete_account = inngest.createFunction(
     );
     await step.run("expire-caches", () => expireAccountCaches(snapshot));
 
+    // Update the status of this deletion to complete!
     return {
       status: "deleted",
       pds,

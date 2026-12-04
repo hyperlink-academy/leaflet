@@ -5,53 +5,47 @@ import { sql } from "drizzle-orm";
 import type { Result } from "src/result";
 import { asAdmin } from "src/admin/asAdmin";
 import { isAdminIdentity } from "src/adminAllowlist";
-import { getProfiles, idResolver } from "src/identity";
+import { getProfiles, resolveDidOrHandle } from "src/identity";
 import { restoreOAuthSession } from "src/atproto-oauth";
 import { buildOauthLoginUrl, MAIN_SITE_URL } from "src/utils/customDomain";
 import { pool } from "supabase/pool";
 import { inngest, events } from "app/api/inngest/client";
-import {
-  planAccountDeletion,
-  type AccountDeletionOutcome,
-  type AccountDeletionPlan,
-} from "src/admin/deleteAccount";
+import { planAccountDeletion } from "app/api/inngest/functions/deleteAccount/planAccountDeletion";
+import type {
+  AccountDeletionOutcome,
+  AccountDeletionPlan,
+} from "app/api/inngest/functions/deleteAccount/accountDeletionTypes";
 
 export type AccountToDelete = AccountDeletionPlan & {
   handle: string | null;
-  // Whether the stored OAuth session still works, so their PDS records can be
-  // deleted as them.
   canDeletePdsRecords: boolean;
-  // Logging in through this stores a fresh session. It's a separate login,
-  // so an email account they're signed in with isn't linked or merged into
-  // this one.
   loginUrl: string | null;
 };
 
-async function resolveIdentityId(query: string): Promise<string> {
-  let q = query.trim().replace(/^@/, "");
-  let did = q;
-  if (!q.includes("@") && !q.startsWith("did:")) {
-    let resolved = await idResolver.handle.resolve(q).catch(() => undefined);
-    if (!resolved) throw new Error(`Couldn't resolve the handle ${q}`);
-    did = resolved;
-  }
-  let { rows } = await drizzle(pool).execute<{ id: string }>(
-    q.includes("@")
-      ? sql`select id from identities where lower(email) = lower(${q})`
-      : sql`select id from identities where atp_did = ${did}`,
-  );
-  if (rows.length === 0) throw new Error(`No Leaflet account for ${q}`);
-  if (rows.length > 1)
-    throw new Error(`${rows.length} Leaflet accounts match ${q}`);
-  return rows[0].id;
-}
-
+// gets the account and returns a AccountDeletionPlan type object
 export async function findAccountToDelete(
   query: string,
 ): Promise<Result<AccountToDelete, string>> {
   return asAdmin("delete-account", async () => {
-    let snapshot = await planAccountDeletion(await resolveIdentityId(query));
-    if (!snapshot) throw new Error(`No Leaflet account for ${query.trim()}`);
+    //get the identity via email, did, or handle
+    let q = query.trim().replace(/^@/, "");
+    let did = q.includes("@") ? null : await resolveDidOrHandle(q);
+    if (!q.includes("@") && !did)
+      throw new Error(`Couldn't resolve the handle ${q}`);
+    let { rows } = await drizzle(pool).execute<{ id: string }>(
+      q.includes("@")
+        ? sql`select id from identities where lower(email) = lower(${q})`
+        : sql`select id from identities where atp_did = ${did}`,
+    );
+
+    // throw some errors
+    if (rows.length === 0) throw new Error(`No Leaflet account for ${q}`);
+    if (rows.length > 1)
+      throw new Error(`${rows.length} Leaflet accounts match ${q}`);
+
+    // build the AccountDeletionRun object
+    let snapshot = await planAccountDeletion(rows[0].id);
+    if (!snapshot) throw new Error(`No Leaflet account for ${q}`);
     let { plan } = snapshot;
     let handle = plan.did
       ? (await getProfiles([plan.did])).get(plan.did)?.handle ?? null
@@ -66,7 +60,7 @@ export async function findAccountToDelete(
   });
 }
 
-// Starts the delete_account workflow; its blockers are checked again there.
+// Do the actual deleting, mostly in inngest. throwing some errors around.
 export async function startAccountDeletion(
   identityId: string,
   opts: { deletePdsRecords: boolean },
@@ -77,6 +71,8 @@ export async function startAccountDeletion(
       atp_did: string | null;
     }>(sql`select id, atp_did from identities where id = ${identityId}`);
     let identity = rows[0];
+
+    // possible errors
     if (!identity) throw new Error("Account not found");
     if (isAdminIdentity(identity.id))
       throw new Error("Admin accounts can't be deleted here.");
@@ -85,6 +81,8 @@ export async function startAccountDeletion(
       throw new Error(
         "Their login session has expired, so their PDS records can't be deleted as them.",
       );
+
+    // the actual work
     let { ids } = await inngest.send(
       events.adminAccountDeleteRequested.create({
         identityId: identity.id,
@@ -104,8 +102,7 @@ export type AccountDeletionRun =
 
 type InngestRun = { status: string; output?: unknown };
 
-// From Inngest's REST API: the run the event started, and its output once it
-// finishes.
+// check how the deleting is going.
 export async function getAccountDeletionRun(
   eventId: string,
 ): Promise<Result<AccountDeletionRun, string>> {

@@ -24,7 +24,7 @@ import {
   parseActionFromSearchParam,
 } from "./afterSignInActions";
 import { inngest } from "app/api/inngest/client";
-import { idResolver } from "src/identity";
+import { resolveDidOrHandle } from "src/identity";
 import { mergeEmailIdentityIntoAtpIdentity } from "src/mergeIdentity";
 import { postAuthRedirect } from "src/postAuthRedirect";
 import { buildOauthLoginUrl } from "src/utils/customDomain";
@@ -97,7 +97,7 @@ export async function GET(
         if (
           existing &&
           sessionDid &&
-          (!handle || (await resolveToDid(handle)) === sessionDid) &&
+          (!handle || (await resolveDidOrHandle(handle)) === sessionDid) &&
           (await restoreOAuthSession(sessionDid)).ok
         )
           return handleAction(
@@ -374,21 +374,6 @@ const stagePendingMerge = async (identityId: string, redirectPath: string) => {
   if (!targetToken) return;
   await setPendingMergeToken(targetToken.id);
   redirect(`/merge-accounts?redirect=${encodeURIComponent(redirectPath)}`);
-};
-
-// Resolves a requested handle (or passthrough did) to a did so it can be
-// compared against the current session's identity. Returns null when the handle
-// can't be resolved, so the caller falls through to a fresh PDS login rather
-// than reusing a session that may not match.
-const resolveToDid = async (handle: string): Promise<string | null> => {
-  let trimmed = handle.trim().replace(/^@/, "");
-  if (!trimmed) return null;
-  if (trimmed.startsWith("did:")) return trimmed;
-  try {
-    return (await idResolver.handle.resolve(trimmed)) ?? null;
-  } catch {
-    return null;
-  }
 };
 
 const handleAction = async (

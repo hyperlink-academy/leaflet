@@ -13,7 +13,7 @@ import {
 } from "./functions/cleanup_expired_oauth_sessions";
 import { write_records_to_pds } from "./functions/write_records_to_pds";
 import { delete_records_from_pds } from "./functions/delete_records_from_pds";
-import { delete_account } from "./functions/delete_account";
+import { delete_account } from "./functions/deleteAccount";
 import { sync_document_metadata } from "./functions/sync_document_metadata";
 import { send_post_broadcast } from "./functions/send_post_broadcast";
 import {

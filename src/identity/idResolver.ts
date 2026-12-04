@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { IdResolver } from "@atproto/identity";
 import type { DidCache, CacheResult, DidDocument } from "@atproto/identity";
 import Client from "ioredis";
@@ -71,6 +72,22 @@ class RedisDidCache implements DidCache {
   }
 }
 
+//ATProto vanilla id resolver
 export const idResolver = new IdResolver({
   didCache: redisClient ? new RedisDidCache(redisClient) : undefined,
+});
+
+// Helper we wrote on top of id resolver
+// cleans up the input and returns the identity did
+export const resolveDidOrHandle = cache(async function resolveDidOrHandle(
+  didOrHandle: string,
+): Promise<string | null> {
+  let trimmed = didOrHandle.trim().replace(/^@/, "");
+  if (!trimmed) return null;
+  if (trimmed.startsWith("did:")) return trimmed;
+  try {
+    return (await idResolver.handle.resolve(trimmed)) ?? null;
+  } catch {
+    return null;
+  }
 });
