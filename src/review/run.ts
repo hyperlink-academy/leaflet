@@ -1,4 +1,10 @@
-import { RULES, POLICY_VERSION, AUTO_BLOCK, REVIEW_MODE } from "./policy";
+import {
+  RULES,
+  POLICY_VERSION,
+  AUTO_BLOCK,
+  REVIEW_MODE,
+  mayAutoBlock,
+} from "./policy";
 import { explain } from "./reasons";
 import { SIGNALS, SIGNALS_BY_ID } from "./signals";
 import type {
@@ -32,7 +38,7 @@ export function decide(
   return {
     status,
     rule: rule.id,
-    block: status === "spam" && !!rule.autoBlock,
+    block: status === "spam" && !!rule.autoBlock && mayAutoBlock(values),
   };
 }
 

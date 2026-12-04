@@ -36,10 +36,16 @@ export function QueueKeys() {
         return;
       }
       if (!current) return;
-      // "b" only moves focus to the button: Enter is the deliberate step.
+      // "b" and "n" only move focus to a button: Enter is the deliberate step.
       if (e.key === "b") {
         current
           .querySelector<HTMLButtonElement>("[data-review-action]")
+          ?.focus();
+        e.preventDefault();
+      }
+      if (e.key === "n") {
+        current
+          .querySelector<HTMLButtonElement>("[data-review-clear]")
           ?.focus();
         e.preventDefault();
       }
@@ -57,7 +63,7 @@ export function QueueKeys() {
   return (
     <div className="text-xs text-tertiary hidden sm:block">
       <Key>j</Key> <Key>k</Key> next / previous · <Key>o</Key> open profile ·{" "}
-      <Key>b</Key> then <Key>Enter</Key> block or unblock
+      <Key>b</Key> or <Key>n</Key> then <Key>Enter</Key> block or not spam
     </div>
   );
 }

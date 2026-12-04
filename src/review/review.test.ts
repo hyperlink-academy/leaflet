@@ -7,6 +7,14 @@ import { SIGNALS } from "./signals";
 import { describeAccount, MEASURES } from "./signals/contentLlm";
 import { linksSingleTarget } from "./signals/linksSingleTarget";
 import { publishBurst } from "./signals/publishBurst";
+import {
+  effortCoverImages,
+  effortCustomDomain,
+  effortCustomTheme,
+} from "./signals/effort";
+import { accountPro } from "./signals/accountPro";
+import { themeCustomizations } from "./theme";
+import { PubThemeDefaultsRGB } from "components/ThemeManager/themeDefaults";
 import type { AccountBundle } from "./types";
 
 // Three documents from one account of the backlink ring found 2026-11-24:
@@ -16,6 +24,8 @@ const account: AccountBundle = {
   profile: null,
   publications: [],
   humanLabel: null,
+  customDomains: [],
+  pro: null,
   documents: ring.map((r) =>
     toReviewDocument({
       uri: r.uri,
@@ -72,6 +82,110 @@ describe("signals", () => {
       {},
     );
     expect(result.value).toBe(3);
+  });
+});
+
+describe("effort", () => {
+  const rgb = (c: { r: number; g: number; b: number }) => ({
+    $type: "site.standard.theme.color#rgb",
+    ...c,
+  });
+  const d = PubThemeDefaultsRGB;
+  const basicTheme = (
+    accent: { r: number; g: number; b: number } = d.accent,
+  ) => ({
+    $type: "site.standard.theme.basic",
+    background: rgb(d.background),
+    foreground: rgb(d.foreground),
+    accent: rgb(accent),
+    accentForeground: rgb(d.accentForeground),
+  });
+
+  it("sees no change in the theme a new publication is created with", () => {
+    expect(themeCustomizations({ basicTheme: basicTheme() })).toEqual([]);
+    expect(themeCustomizations({})).toEqual([]);
+  });
+
+  it("names what the owner changed", () => {
+    expect(
+      themeCustomizations({ basicTheme: basicTheme({ r: 200, g: 40, b: 40 }) }),
+    ).toEqual(["accent color"]);
+    expect(
+      themeCustomizations({
+        theme: {
+          $type: "pub.leaflet.publication#theme",
+          backgroundColor: {
+            $type: "pub.leaflet.theme.color#rgb",
+            ...d.background,
+          },
+          headingFont: "Lora",
+        },
+      }),
+    ).toEqual(["fonts"]);
+  });
+
+  it("measures cover images and custom themes across the account", async () => {
+    let withEffort: AccountBundle = {
+      ...account,
+      publications: [
+        {
+          uri: "at://p",
+          name: "Maps",
+          description: null,
+          url: null,
+          customTheme: ["fonts"],
+        },
+      ],
+      documents: account.documents.map((doc, i) => ({
+        ...doc,
+        coverImage: i === 0,
+      })),
+    };
+    expect((await effortCustomTheme.compute(withEffort, ctx, {})).value).toBe(
+      true,
+    );
+    expect((await effortCustomTheme.compute(account, ctx, {})).value).toBe(
+      false,
+    );
+    let covers = await effortCoverImages.compute(withEffort, ctx, {});
+    expect(covers.evidence).toEqual({ documents: 3, withCover: 1 });
+    expect(
+      explain({
+        "effort.custom_theme": await effortCustomTheme.compute(
+          withEffort,
+          ctx,
+          {},
+        ),
+        "effort.cover_images": covers,
+      }),
+    ).toEqual([
+      {
+        code: "effort",
+        text: "Signs of effort: custom theme on Maps (fonts); cover images on 1 of 3 posts.",
+      },
+    ]);
+  });
+});
+
+describe("account standing", () => {
+  it("tells paid Pro from granted Pro", async () => {
+    let paid = { ...account, pro: { source: "stripe:sub_123" } };
+    let granted = { ...account, pro: { source: "admin" } };
+    expect((await accountPro.compute(paid, ctx, {})).value).toBe("paid");
+    expect((await accountPro.compute(granted, ctx, {})).value).toBe("granted");
+    expect((await accountPro.compute(account, ctx, {})).value).toBe(null);
+  });
+
+  it("names a custom domain as a sign of effort", async () => {
+    let withDomain = { ...account, customDomains: ["maps.example.com"] };
+    let domain = await effortCustomDomain.compute(withDomain, ctx, {});
+    expect(domain.value).toBe(true);
+    expect(explain({ "effort.custom_domain": domain })).toEqual([
+      {
+        code: "effort",
+        text: "Signs of effort: custom domain maps.example.com.",
+      },
+    ]);
   });
 });
 
@@ -180,6 +294,69 @@ describe("policy", () => {
         "content.llm": "spam_obvious",
       }),
     ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+  });
+
+  it("blocks the model's doubtful spam when the posts carry one site's link", () => {
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 1,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam-backlink", block: true });
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 0.5,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+    expect(
+      decide({
+        "account.profile": "established",
+        "links.single_target_share": 0.3,
+        "links.farm_accounts": 1,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+    expect(
+      decide({
+        "account.profile": "empty",
+        "links.single_target_share": 1,
+        "content.llm": "unsure",
+      }),
+    ).toMatchObject({ status: "needs_review", block: false });
+    // So does a custom domain.
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 1,
+        "effort.custom_domain": true,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+    // A custom theme sends it to a person instead.
+    expect(
+      decide({
+        "account.profile": "thin",
+        "links.single_target_share": 1,
+        "effort.custom_theme": true,
+        "content.llm": "spam",
+      }),
+    ).toEqual({ status: "spam", rule: "llm-spam", block: false });
+  });
+});
+
+describe("Pro accounts", () => {
+  it("are never blocked by a rule on its own, paid or granted", () => {
+    for (let pro of ["paid", "granted"])
+      expect(
+        decide({
+          "account.profile": "empty",
+          "links.farm_accounts": 99,
+          "account.pro": pro,
+        }),
+      ).toEqual({ status: "spam", rule: "link-farm", block: false });
   });
 });
 
