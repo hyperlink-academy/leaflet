@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from "vitest";
+import { buildBlocksFromPasteHTML } from "./htmlToBlocks";
+import type { ClipboardBlockType } from "./clipboardBlocks";
+import * as Y from "yjs";
+import * as base64 from "base64-js";
 import {
   blockFootnotes,
   blockStartingWith,
@@ -376,6 +380,357 @@ describe("Leaflet copy → paste round trip", () => {
     expect(
       embedded.facts.find((f) => f.attribute === "image/alt")?.data,
     ).toEqual({ type: "string", value: "A sketch of a cat" });
+  });
+});
+
+function clipboardBlock(type: ClipboardBlockType, config: object, html = "") {
+  const el = document.createElement("div");
+  el.setAttribute("data-leaflet-block", type);
+  el.setAttribute("data-leaflet-config", JSON.stringify(config));
+  el.innerHTML = html;
+  return el.outerHTML;
+}
+
+const clipboardFact = (attribute: string, type: string, value: unknown) => ({
+  attribute,
+  data: { type, value },
+});
+
+describe("native Leaflet clipboard blocks", () => {
+  test.each(["reply", "questions"] as const)(
+    "%s keeps only valid same-publication tiers and future deadlines",
+    (type) => {
+      const future = new Date(Date.now() + 86400000).toISOString();
+      const past = new Date(Date.now() - 86400000).toISOString();
+      const pasteTo = (publication: string, closesAt: string) =>
+        buildBlocksFromPasteHTML(
+          clipboardBlock(type, {
+            publication: "source",
+            facts: [
+              clipboardFact(`${type}/audience`, "string", "tiers"),
+              clipboardFact(`${type}/audience-tier`, "string", "active"),
+              clipboardFact(`${type}/audience-tier`, "string", "removed"),
+              clipboardFact(`${type}/closes-at`, "string", closesAt),
+            ],
+          }),
+          {
+            parent: "post",
+            permission_set: "set",
+            destination: { publication, tierIds: ["active"] },
+          },
+        ).blocks[0].facts;
+      expect(pasteTo("source", future)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(
+            clipboardFact(`${type}/audience-tier`, "string", "active"),
+          ),
+          expect.objectContaining(
+            clipboardFact(`${type}/closes-at`, "string", future),
+          ),
+        ]),
+      );
+      expect(
+        pasteTo("source", future).filter(
+          (f) => f.attribute === `${type}/audience-tier`,
+        ),
+      ).toHaveLength(1);
+      const elsewhere = pasteTo("elsewhere", past);
+      expect(elsewhere).toContainEqual(
+        expect.objectContaining(
+          clipboardFact(`${type}/audience`, "string", "paid"),
+        ),
+      );
+      expect(
+        elsewhere.some(
+          (f) =>
+            f.attribute === `${type}/audience-tier` ||
+            f.attribute === `${type}/closes-at`,
+        ),
+      ).toBe(false);
+    },
+  );
+  test("preserves standalone image settings, justified text, and ordered list numbering", () => {
+    const { blocks } = build(
+      '<img src="https://example.test/image.png" alt="A cat" data-image-max-width="320" data-image-full-bleed="true" data-image-name="cat.png">' +
+        '<ol start="5"><li><p data-alignment="justify">Five</p><ol start="3"><li>Nested three</li></ol></li><li value="9">Nine</li></ol>' +
+        '<ol start="2"><li>Two</li></ol>',
+    );
+    const [image, five, nested, nine, two] = blocks;
+    for (const fact of [
+      clipboardFact("image/alt", "string", "A cat"),
+      clipboardFact("image/name", "string", "cat.png"),
+      clipboardFact("image/max-width", "number", 320),
+      clipboardFact("image/full-bleed", "boolean", true),
+    ])
+      expect(image.facts).toContainEqual(expect.objectContaining(fact));
+    expect(five.facts).toContainEqual(
+      expect.objectContaining(
+        clipboardFact(
+          "block/text-alignment",
+          "text-alignment-type-union",
+          "justify",
+        ),
+      ),
+    );
+    for (const [block, number] of [
+      [five, 5],
+      [nested, 3],
+      [nine, 9],
+      [two, 2],
+    ] as const) {
+      expect(block.facts).toContainEqual(
+        expect.objectContaining(
+          clipboardFact("block/list-number", "number", number),
+        ),
+      );
+    }
+  });
+  test.each(["card", "embedded-canvas"])(
+    "rekeys inline footnote nodes in a copied %s",
+    (type) => {
+      const source = build(
+        '<p>Note<span data-footnote-def="A definition"></span></p>',
+      ).blocks[0];
+      const originalNote = source.facts.find(
+        (f) => f.attribute === "block/footnote",
+      )!.data.value;
+      const wrapper = document.createElement("div");
+      wrapper.setAttribute("data-type", type);
+      wrapper.setAttribute("data-entityid", "original-page");
+      wrapper.setAttribute(
+        "data-facts",
+        JSON.stringify([
+          ...source.facts,
+          {
+            entity: "original-page",
+            attribute: "page/type",
+            data: {
+              type: "page-type-union",
+              value: type === "card" ? "doc" : "canvas",
+            },
+          },
+        ]),
+      );
+      const pasted = build(wrapper.outerHTML).blocks[0];
+      const newNote = pasted.facts.find(
+        (f) => f.attribute === "block/footnote",
+      )!;
+      const copiedText = pasted.facts.find(
+        (f) => f.attribute === "block/text" && f.entity === newNote.entity,
+      )?.data;
+      if (copiedText?.type !== "text") throw new Error("Missing copied text");
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, base64.toByteArray(copiedText.value));
+      const node = doc.getXmlFragment("prosemirror").querySelector("footnote");
+      expect(newNote.data.value).not.toBe(originalNote);
+      expect(
+        node instanceof Y.XmlElement && node.getAttribute("footnoteEntityID"),
+      ).toBe(newNote.data.value);
+      expect(
+        pasted.facts.some(
+          (f) =>
+            f.attribute === "block/text" && f.entity === newNote.data.value,
+        ),
+      ).toBe(true);
+      doc.destroy();
+    },
+  );
+  test("reports incompatible blocks without dropping compatible neighbors", () => {
+    const result = build(
+      `<p>Before</p>${clipboardBlock("signup", { facts: [] })}<p>After</p>`,
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["text", "text"]);
+    expect(result.skipped).toEqual(["signup"]);
+  });
+  test("only copied link cards become blocks within prose", () => {
+    const url = "https://example.test/";
+    const card = clipboardBlock(
+      "link",
+      {
+        facts: [
+          clipboardFact("link/url", "string", url),
+          clipboardFact("link/title", "string", "Example"),
+        ],
+      },
+      '<a href="https://example.test/">Example</a>',
+    );
+    const result = build(
+      `Before <a href="${url}">inline</a> after.${card}<p>End</p>`,
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["text", "link", "text"]);
+    expect(result.blocks[0].parsedContent?.textContent).toBe(
+      "Before inline after.",
+    );
+    expect(result.blocks[1].facts).toContainEqual(
+      expect.objectContaining(clipboardFact("link/title", "string", "Example")),
+    );
+  });
+
+  test.each(["standard-site-post", "standard-site-publication"] as const)(
+    "restores a copied %s both alone and in a mixed selection",
+    (type) => {
+      const uri = `at://did:plc:author/site.standard.${type === "standard-site-post" ? "document" : "publication"}/example`;
+      const reference = clipboardFact(`block/${type}`, "string", uri);
+      const html = clipboardBlock(
+        type,
+        { facts: [reference] },
+        '<a href="https://example.test/">Example</a>',
+      );
+      expect(build(html).blocks.map((b) => b.type)).toEqual([type]);
+      const mixed = build(`<p>Before</p>${html}<p>After</p>`).blocks;
+      expect(mixed.map((b) => b.type)).toEqual(["text", type, "text"]);
+      expect(mixed[1].facts).toContainEqual(expect.objectContaining(reference));
+    },
+  );
+
+  test("restores gallery order and settings without treating the fallback images as separate blocks", () => {
+    const image = (src: string) => ({
+      attribute: "block/image",
+      data: { type: "image", src },
+    });
+    const format = clipboardFact(
+      "gallery/format",
+      "gallery-format-union",
+      "grid",
+    );
+    const result = build(
+      clipboardBlock(
+        "image-gallery",
+        {
+          facts: [format],
+          children: [
+            [image("https://a.test/image.png")],
+            [image("https://b.test/image.png")],
+          ],
+        },
+        '<img src="https://a.test/image.png"><img src="https://b.test/image.png">',
+      ),
+    );
+    expect(result.blocks.map((b) => b.type)).toEqual(["image-gallery"]);
+    expect(result.blocks[0].facts).toContainEqual(
+      expect.objectContaining(format),
+    );
+    expect(result.imageTasks.map((task) => task.url)).toEqual([
+      "https://a.test/image.png",
+      "https://b.test/image.png",
+    ]);
+  });
+
+  test("makes a new canvas group with newly keyed children, or flattens it into a document", () => {
+    const html = clipboardBlock(
+      "group",
+      { facts: [] },
+      "<div><p>One</p><p>Two</p></div>",
+    );
+    const result = buildBlocksFromPasteHTML(html, {
+      parent: "canvas",
+      permission_set: "set",
+      destination: { canvas: true },
+    });
+    const [group, one, two] = result.blocks;
+    expect(group.type).toBe("group");
+    expect([one.parent, two.parent]).toEqual([group.entityID, group.entityID]);
+    expect(
+      group.facts
+        .filter((f) => f.attribute === "card/block")
+        .map((f) => f.data.value),
+    ).toEqual([one.entityID, two.entityID]);
+    expect(build(html).blocks.map((b) => b.type)).toEqual(["text", "text"]);
+  });
+
+  test("copies question settings without a reference to the original answers", () => {
+    const button = clipboardFact("questions/button-text", "string", "Ask me");
+    const result = build(
+      clipboardBlock("questions", {
+        facts: [
+          button,
+          clipboardFact("questions/answer", "reference", "original-answer"),
+        ],
+      }),
+    );
+    expect(result.blocks[0].facts).toContainEqual(
+      expect.objectContaining(button),
+    );
+    expect(
+      result.blocks[0].facts.some((f) => f.attribute === "questions/answer"),
+    ).toBe(false);
+  });
+
+  test("keeps the paywall settings within a publication and uses defaults across publications", () => {
+    const html = clipboardBlock("members-only-delimiter", {
+      publication: "original",
+      facts: [
+        clipboardFact("block/members-only-audience", "string", "tiers"),
+        clipboardFact("block/members-only-tier", "string", "active-tier"),
+      ],
+    });
+    const pasteTo = (publication: string) =>
+      buildBlocksFromPasteHTML(html + html, {
+        parent: "post",
+        permission_set: "set",
+        destination: {
+          publication,
+          membersOnly: { defaultAudience: "paid", tierIds: ["active-tier"] },
+        },
+      }).blocks;
+    expect(pasteTo("original")).toHaveLength(1);
+    expect(pasteTo("original")[0].facts).toContainEqual(
+      expect.objectContaining(
+        clipboardFact("block/members-only-tier", "string", "active-tier"),
+      ),
+    );
+    expect(
+      pasteTo("different")[0].facts.map((f) =>
+        "value" in f.data ? f.data.value : undefined,
+      ),
+    ).toEqual(["members-only-delimiter", "paid"]);
+    expect(build(html).blocks).toEqual([]);
+  });
+
+  test("preserves wider release and remaps its audience on cross-publication paste", () => {
+    const timeline = clipboardFact(
+      "block/members-only-wider-release-timeline",
+      "string",
+      "week",
+    );
+    const audience = (value: unknown) =>
+      clipboardFact(
+        "block/members-only-wider-release-audience",
+        "audience-union",
+        value,
+      );
+    const html = clipboardBlock("members-only-delimiter", {
+      publication: "source",
+      facts: [
+        clipboardFact("block/members-only-audience", "string", "tiers"),
+        clipboardFact("block/members-only-tier", "string", "active"),
+        timeline,
+        audience({ audience: "tiers", tierIds: ["active", "removed"] }),
+      ],
+    });
+    const pasteTo = (publication: string) =>
+      buildBlocksFromPasteHTML(html, {
+        parent: "post",
+        permission_set: "set",
+        destination: {
+          publication,
+          membersOnly: { defaultAudience: "paid", tierIds: ["active"] },
+        },
+      }).blocks[0].facts;
+    expect(pasteTo("source")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining(timeline),
+        expect.objectContaining(
+          audience({ audience: "tiers", tierIds: ["active"] }),
+        ),
+      ]),
+    );
+    expect(pasteTo("other")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining(timeline),
+        expect.objectContaining(audience({ audience: "paid" })),
+      ]),
+    );
   });
 });
 

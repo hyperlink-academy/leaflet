@@ -7,22 +7,28 @@ import { Props } from "components/Icons/Props";
 import { TextAlignmentButton } from "./TextAlignmentToolbar";
 import { TextBlockTypeButton } from "./TextBlockTypeToolbar";
 import { ListButton } from "./ListToolbar";
-import { getSortedSelection } from "components/SelectionManager/selectionState";
+import {
+  getBlocksToCopy,
+  getSortedSelection,
+} from "components/SelectionManager/selectionState";
 import { deleteBlock } from "src/utils/deleteBlock";
 import { Separator, ShortcutKey } from "components/Layout";
 import { ToolbarTypes } from ".";
+import { useClipboardSource } from "components/Blocks/useClipboardSource";
 
 export const MultiselectToolbar = (props: {
   setToolbarState: (state: ToolbarTypes) => void;
 }) => {
   const { rep, undoManager } = useReplicache();
+  const clipboardSource = useClipboardSource();
   const smoker = useSmoker();
   const toaster = useToaster();
 
   const handleCopy = async (event: React.MouseEvent) => {
     if (!rep) return;
-    let [sortedSelection] = await getSortedSelection(rep);
-    await copySelection(rep, sortedSelection);
+    const sortedSelection = await getBlocksToCopy(rep);
+    if (!sortedSelection.length) return;
+    await copySelection(rep, sortedSelection, clipboardSource);
     smoker({
       position: { x: event.clientX, y: event.clientY },
       text: "Copied to clipboard",

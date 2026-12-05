@@ -609,6 +609,43 @@ const DrawingBlockAttributes = {
   },
 } as const;
 
+export const BLOCK_TYPES = [
+  "datetime",
+  "rsvp",
+  "text",
+  "image",
+  "card",
+  "heading",
+  "link",
+  "mailbox",
+  "embed",
+  "html",
+  "button",
+  "poll",
+  "bluesky-post",
+  "standard-site-post",
+  "standard-site-publication",
+  "math",
+  "code",
+  "blockquote",
+  "horizontal-rule",
+  "members-only-delimiter",
+  "posts-list",
+  "recommended-pubs",
+  "reply",
+  "questions",
+  "signup",
+  "image-gallery",
+  "post-header",
+  // An inline, fixed-size canvas: block/card points at its canvas page.
+  "embedded-canvas",
+  // A canvas-only container whose card/block children form a linear
+  // document, positioned on the canvas as a single block.
+  "group",
+  // Canvas-only freehand ink.
+  "drawing",
+] as const;
+
 export const Attributes = {
   ...RootAttributes,
   ...PageAttributes,
@@ -698,41 +735,7 @@ export type Data<A extends keyof typeof Attributes> = {
   "page-type-union": { type: "page-type-union"; value: "doc" | "canvas" };
   "block-type-union": {
     type: "block-type-union";
-    value:
-      | "datetime"
-      | "rsvp"
-      | "text"
-      | "image"
-      | "card"
-      | "heading"
-      | "link"
-      | "mailbox"
-      | "embed"
-      | "html"
-      | "button"
-      | "poll"
-      | "bluesky-post"
-      | "standard-site-post"
-      | "standard-site-publication"
-      | "math"
-      | "code"
-      | "blockquote"
-      | "horizontal-rule"
-      | "members-only-delimiter"
-      | "posts-list"
-      | "recommended-pubs"
-      | "reply"
-      | "questions"
-      | "signup"
-      | "image-gallery"
-      | "post-header"
-      // An inline, fixed-size canvas: block/card points at its canvas page.
-      | "embedded-canvas"
-      // A canvas-only container whose card/block children form a linear
-      // document, positioned on the canvas as a single block.
-      | "group"
-      // Canvas-only freehand ink.
-      | "drawing";
+    value: (typeof BLOCK_TYPES)[number];
   };
   "canvas-pattern-union": {
     type: "canvas-pattern-union";

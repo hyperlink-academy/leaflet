@@ -26,12 +26,21 @@ import {
   parsePasteHTMLToElements,
   type BlockType,
   type BuiltBlock,
+  type ClipboardDestination,
 } from "src/utils/paste/htmlToBlocks";
 import { resolveCopiedFootnoteRefs } from "src/utils/paste/resolveCopiedFootnoteRefs";
 import { renderFootnoteDefHTML } from "src/utils/renderFootnoteDefHTML";
 import { scanIndex } from "src/replicache/utils";
 import { groupCanvasBlock } from "src/utils/groupCanvasBlock";
 import { addGalleryImages } from "../ImageGalleryBlock/addGalleryImages";
+import { useClipboardDestination } from "../useClipboardDestination";
+import { usePasteNotice } from "../usePasteNotice";
+import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
+import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
+import {
+  hydrateBlueskyPosts,
+  stageBlueskyPostLinks,
+} from "src/utils/paste/hydrateBlueskyPosts";
 
 export const useHandlePaste = (
   entityID: string,
@@ -39,15 +48,18 @@ export const useHandlePaste = (
 ) => {
   let { rep, undoManager } = useReplicache();
   let entity_set = useEntitySetContext();
+  const getDestination = useClipboardDestination();
+  const onSkipped = usePasteNotice();
   return useCallback(
     (view: EditorView, e: ClipboardEvent) => {
       if (!rep) return;
       if (!e.clipboardData) return;
       let textHTML = e.clipboardData.getData("text/html");
       let text = e.clipboardData.getData("text");
+      const isLeafletCopy = hasLeafletClipboardMarkup(textHTML);
       let editorState = useEditorStates.getState().editorStates[entityID];
       if (!editorState) return;
-      if (text && betterIsUrl(text)) {
+      if (text && betterIsUrl(text) && !isLeafletCopy) {
         let selection = view.state.selection as TextSelection;
         let tr = view.state.tr;
         let { from, to } = selection;
@@ -83,6 +95,40 @@ export const useHandlePaste = (
         return true;
       }
       const { listData, parent, position, nextPosition } = propsRef.current;
+      const nativeCanvasBlocks =
+        isLeafletCopy &&
+        (propsRef.current.pageType === "canvas" || isBlockGroup(parent))
+          ? parsePasteHTMLToElements(textHTML)
+          : [];
+      if (nativeCanvasBlocks.length > 0) {
+        e.preventDefault();
+        const canvas = pageOfParent(parent);
+        const anchor = canvas === parent ? entityID : parent;
+        void rep
+          .query(
+            async (tx) =>
+              (await scanIndex(tx).eav(canvas, "canvas/block")).find(
+                (layer) => layer.data.value === anchor,
+              )?.data.position,
+          )
+          .then((point) =>
+            bulkPaste({
+              children: nativeCanvasBlocks,
+              rep,
+              undoManager,
+              entity_set,
+              pasteParent: canvas,
+              position: null,
+              nextPosition: null,
+              destination: getDestination(canvas, true),
+              onSkipped,
+              canvasPosition: point
+                ? { x: point.x + 32, y: point.y + 32 }
+                : { x: 16, y: 16 },
+            }),
+          );
+        return true;
+      }
       // A lone canvas block has no "after it"; if the paste brings blocks, it
       // becomes the first block of a group that takes them.
       const groupEntity = propsRef.current.pageType === "canvas" ? v7() : null;
@@ -108,7 +154,7 @@ export const useHandlePaste = (
       let htmlIsOnlyImages =
         !textHTML ||
         parsePasteHTMLToElements(textHTML).every((el) => el.tagName === "IMG");
-      if (imageFiles.length > 1 && htmlIsOnlyImages) {
+      if (!isLeafletCopy && imageFiles.length > 1 && htmlIsOnlyImages) {
         const intoEmptyBlock = editorState.editor.doc.textContent.length === 0;
         const entity = intoEmptyBlock ? propsRef.current.entityID : v7();
         (async () => {
@@ -181,6 +227,7 @@ export const useHandlePaste = (
           if (item.type.includes("image")) hasImage = true;
         }
         if (
+          isLeafletCopy ||
           !(children.length === 1 && children[0].tagName === "IMG" && hasImage)
         ) {
           resolveCopiedFootnoteRefs(children, (footnoteEntityID) =>
@@ -202,9 +249,19 @@ export const useHandlePaste = (
               position: pastePosition,
               nextPosition: pasteNextPosition,
               prepareParent,
+              destination: getDestination(
+                groupEntity ?? (listData ? listData.parent : parent),
+              ),
+              onSkipped,
             }),
           );
         }
+      }
+
+      if (isLeafletCopy && textHTML) {
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
       }
 
       for (let item of e.clipboardData.items) {
@@ -302,11 +359,19 @@ export const useHandlePaste = (
       e.stopPropagation();
       return true;
     },
-    [rep, entity_set, entityID, propsRef, undoManager],
+    [
+      rep,
+      entity_set,
+      entityID,
+      propsRef,
+      undoManager,
+      getDestination,
+      onSkipped,
+    ],
   );
 };
 
-async function bulkPaste({
+export async function bulkPaste({
   children,
   rep,
   undoManager,
@@ -316,28 +381,37 @@ async function bulkPaste({
   position,
   nextPosition,
   prepareParent,
+  destination,
+  canvasPosition,
+  onSkipped,
 }: {
   children: HTMLElement[];
   rep: Replicache<ReplicacheMutators>;
   undoManager: UndoManager;
   entity_set: { set: string };
-  propsRef: MutableRefObject<BlockProps>;
+  propsRef?: MutableRefObject<BlockProps>;
   pasteParent: string;
   position: string | null;
   nextPosition: string | null;
   // Runs before the first block is committed under pasteParent; a paste the
   // active block absorbs whole never needs it.
   prepareParent?: () => Promise<void>;
+  destination?: ClipboardDestination;
+  canvasPosition?: { x: number; y: number };
+  onSkipped?: (types: BlockType[]) => void;
 }) {
   let result = buildBlocksFromElements(children, {
     parent: pasteParent,
     permission_set: entity_set.set,
+    destination,
   });
+  if (result.skipped.length) onSkipped?.(result.skipped);
   if (result.blocks.length === 0) return;
 
   // Determine if the first built block should reuse the active block.
   const firstBuilt = result.blocks[0];
-  const activeType = propsRef.current.type;
+  const active = propsRef?.current;
+  const activeType = active?.type;
   let activeReuse: { content: ProsemirrorNode; type: BlockType } | null = null;
   if (
     firstBuilt &&
@@ -362,9 +436,9 @@ async function bulkPaste({
   // pointed at firstBuilt as their parent get re-pointed at the active block.
   let bulkBlocks: BuiltBlock[];
   const reuseFacts: FactInput[] = [];
-  if (activeReuse) {
+  if (activeReuse && active) {
     const droppedID = firstBuilt.entityID;
-    const activeID = propsRef.current.entityID;
+    const activeID = active.entityID;
     bulkBlocks = result.blocks
       .slice(1)
       .map((b) => (b.parent === droppedID ? { ...b, parent: activeID } : b));
@@ -394,6 +468,25 @@ async function bulkPaste({
       : [];
   const positionByEntity = new Map<string, string>();
   topLevel.forEach((b, i) => positionByEntity.set(b.entityID, positions[i]));
+  const canvasStackKeys = canvasPosition
+    ? await rep.query(async (tx) => {
+        const scan = scanIndex(tx);
+        const existing = await scan.eav(pasteParent, "canvas/block");
+        const orders = await Promise.all(
+          existing.map(
+            async (block) =>
+              (await scan.eav(block.data.value, "canvas/block/stack-order"))[0]
+                ?.data.value,
+          ),
+        );
+        const last =
+          orders
+            .flatMap((order) => (order ? [order] : []))
+            .sort()
+            .at(-1) ?? null;
+        return generateNKeysBetween(last, null, topLevel.length);
+      })
+    : [];
 
   const entities: Array<{ entityID: string; permission_set: string }> & {
     ignoreUndo?: true;
@@ -409,7 +502,30 @@ async function bulkPaste({
   for (const b of bulkBlocks) {
     allFacts.push(...b.facts);
     const position = positionByEntity.get(b.entityID);
-    if (position !== undefined) {
+    if (position !== undefined && canvasPosition) {
+      const index = topLevel.indexOf(b);
+      const offset = index * 32;
+      allFacts.push(
+        {
+          id: v7(),
+          entity: pasteParent,
+          attribute: "canvas/block",
+          data: {
+            type: "spatial-reference",
+            value: b.entityID,
+            position: {
+              x: canvasPosition.x + offset,
+              y: canvasPosition.y + offset,
+            },
+          },
+        },
+        {
+          entity: b.entityID,
+          attribute: "canvas/block/stack-order",
+          data: { type: "string", value: canvasStackKeys[index] },
+        },
+      );
+    } else if (position !== undefined) {
       allFacts.push({
         id: v7(),
         entity: b.parent,
@@ -423,6 +539,13 @@ async function bulkPaste({
     }
   }
   allFacts.push(...reuseFacts);
+  const pendingPosts = stageBlueskyPostLinks(allFacts, result.blueskyPosts);
+  const pendingPostIDs = new Set(pendingPosts.map((post) => post.entityID));
+  for (const block of bulkBlocks)
+    if (pendingPostIDs.has(block.entityID)) block.type = "link";
+  const enrichPosts = () => {
+    if (pendingPosts.length) void hydrateBlueskyPosts(rep, pendingPosts);
+  };
 
   // Apply active-block reuse via the live editor BEFORE committing the bulk
   // payload so the user sees the absorbed content immediately. The Replicache
@@ -431,8 +554,8 @@ async function bulkPaste({
     oldEditorState: EditorState;
     newEditorState: EditorState;
   } | null = null;
-  if (activeReuse) {
-    const activeID = propsRef.current.entityID;
+  const activeID = active?.entityID;
+  if (activeReuse && activeID) {
     const liveState = useEditorStates.getState().editorStates[activeID];
     if (liveState) {
       const oldEditorState = liveState.editor;
@@ -448,8 +571,23 @@ async function bulkPaste({
     }
   }
 
-  const activeID = propsRef.current.entityID;
   const newEntityIDs = entities.map((e) => e.entityID);
+  const uploadImages = () => {
+    for (const task of result.imageTasks) {
+      fetch(task.url)
+        .then((res) => res.blob())
+        .then((blob) =>
+          addImage(new File([blob], "image.png", { type: blob.type }), rep, {
+            attribute: task.attribute,
+            entityID: task.entityID,
+            ignoreUndo: true,
+          }),
+        )
+        .catch(() => {
+          // Keep the placeholder if the source image can no longer be fetched.
+        });
+    }
+  };
 
   // One undo group spans preparing the parent, the live-editor undo and the
   // bulk undo so a single Cmd-Z reverses the whole paste.
@@ -462,7 +600,7 @@ async function bulkPaste({
     if (entities.length > 0) await rep.mutate.createEntity(entities);
     if (allFacts.length > 0) await rep.mutate.assertFact(allFacts);
 
-    if (activeReuseUndo) {
+    if (activeReuseUndo && activeID) {
       const { oldEditorState, newEditorState } = activeReuseUndo;
       undoManager.add({
         undo: () => {
@@ -495,35 +633,19 @@ async function bulkPaste({
           f.ignoreUndo = true;
           await rep.mutate.createEntity(e);
           await rep.mutate.assertFact(f);
+          uploadImages();
+          enrichPosts();
         },
       });
     }
   });
 
-  // Refetch images after the bulk commit so the new blocks are already present
-  // locally when the uploads land.
-  for (const task of result.imageTasks) {
-    fetch(task.url)
-      .then((res) => res.blob())
-      .then((blob) => {
-        const file = new File([blob], "image.png", { type: blob.type });
-        return addImage(file, rep, {
-          attribute: task.attribute,
-          entityID: task.entityID,
-          // The bulk undo group already reverts these entities; skip recording
-          // the image facts so they don't add a stray undo step on top.
-          ignoreUndo: true,
-        });
-      })
-      .catch(() => {
-        // Image refetch failed; leave the placeholder block. The renderer
-        // already handles missing image data.
-      });
-  }
+  uploadImages();
+  enrichPosts();
 
   // Cursor placement: focus the end of the last bulk-added block, or the
   // active block if reuse absorbed everything.
-  const lastBulk = bulkBlocks[bulkBlocks.length - 1];
+  const lastBulk = (canvasPosition ? topLevel : bulkBlocks).at(-1);
   if (lastBulk) {
     focusBlock(
       {
@@ -533,12 +655,12 @@ async function bulkPaste({
       },
       { type: "end" },
     );
-  } else if (activeReuse) {
+  } else if (activeReuse && active) {
     focusBlock(
       {
-        entityID: propsRef.current.entityID,
+        entityID: active.entityID,
         type: activeReuse.type,
-        parent: propsRef.current.parent,
+        parent: active.parent,
       },
       { type: "end" },
     );

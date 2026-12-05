@@ -24,10 +24,16 @@ import { MarkType } from "prosemirror-model";
 import {
   useSelectingMouse,
   getSelectedOrFocusedBlocks,
+  getBlocksToCopy,
   getSortedSelection,
 } from "./selectionState";
 import { moveBlockUp, moveBlockDown } from "src/utils/moveBlock";
 import { zoomIntoBlock } from "src/utils/zoomIntoBlock";
+import { useClipboardSource } from "components/Blocks/useClipboardSource";
+import { useToaster } from "components/Toast";
+import { cutBlockSelection } from "src/utils/checkBlockCut";
+import { pageOfParent } from "src/utils/blockGroups";
+import { getPageBlocks } from "src/replicache/getBlocks";
 
 //How should I model selection? As ranges w/ a start and end? Store *blocks* so that I can just construct ranges?
 // How does this relate to *when dragging* ?
@@ -36,6 +42,8 @@ export function SelectionManager() {
   let moreThanOneSelected = useUIState((s) => s.selectedBlocks.length > 1);
   let entity_set = useEntitySetContext();
   let { rep, undoManager } = useReplicache();
+  const clipboardSource = useClipboardSource();
+  const toast = useToaster();
   let isMobile = useIsMobile();
   useEffect(() => {
     if (!entity_set.permissions.write || !rep) return;
@@ -255,7 +263,6 @@ export function SelectionManager() {
     );
     let listener = async (e: KeyboardEvent) =>
       undoManager.withUndoGroup(async () => {
-        //used here and in cut
         const deleteBlocks = async () => {
           if (!entity_set.permissions.write) return;
           if (moreThanOneSelected) {
@@ -498,9 +505,8 @@ export function SelectionManager() {
         if ((e.key === "c" || e.key === "x") && (e.metaKey || e.ctrlKey)) {
           if (!rep) return;
           if (e.shiftKey || (e.metaKey && e.ctrlKey)) return;
-          let [, , selectionWithFoldedChildren] =
-            await getSortedSelectionBound();
-          if (!selectionWithFoldedChildren) return;
+          const selectionWithFoldedChildren = await getBlocksToCopy(rep);
+          if (!selectionWithFoldedChildren?.length) return;
           let el = document.activeElement as HTMLElement;
           if (
             el?.tagName === "LABEL" ||
@@ -516,8 +522,51 @@ export function SelectionManager() {
           )
             return;
           e.preventDefault();
-          await copySelection(rep, selectionWithFoldedChildren);
-          if (e.key === "x") await deleteBlocks();
+          const write = () =>
+            copySelection(rep, selectionWithFoldedChildren, clipboardSource);
+          if (e.key === "c") {
+            await write();
+            return;
+          }
+          const first = selectionWithFoldedChildren[0];
+          const page = pageOfParent(first.parent);
+          const siblings = getPageBlocks(rep, first.parent);
+          const index = siblings.findIndex(
+            (block) => block.entityID === first.entityID,
+          );
+          const removed = new Set(
+            selectionWithFoldedChildren.map((block) => block.entityID),
+          );
+          const neighbor =
+            index < 0
+              ? undefined
+              : siblings
+                  .slice(0, index)
+                  .findLast((block) => !removed.has(block.entityID)) ??
+                siblings
+                  .slice(index + 1)
+                  .find((block) => !removed.has(block.entityID));
+          let cut: boolean;
+          try {
+            cut = await cutBlockSelection(rep, selectionWithFoldedChildren, write);
+          } catch {
+            toast({
+              type: "error",
+              content: "Couldn’t cut the selected blocks.",
+            });
+            return;
+          }
+          if (!cut) {
+            toast({
+              type: "info",
+              content: "This selection includes a block that can’t be cut. Use Copy to paste a new instance of supported blocks.",
+            });
+            return;
+          }
+          const ui = useUIState.getState();
+          ui.setSelectedBlocks([]);
+          if (neighbor) focusBlock(neighbor, { type: "end" });
+          else ui.setFocusedBlock({ entityType: "page", entityID: page });
         }
       });
     window.addEventListener("keydown", listener);
@@ -525,7 +574,7 @@ export function SelectionManager() {
       removeListener();
       window.removeEventListener("keydown", listener);
     };
-  }, [moreThanOneSelected, rep, entity_set.permissions.write]);
+  }, [moreThanOneSelected, rep, entity_set.permissions.write, clipboardSource, toast]);
 
   // Show a pointer cursor on links while cmd/ctrl is held, since cmd+click
   // opens the link instead of editing it.

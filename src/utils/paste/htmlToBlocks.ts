@@ -7,10 +7,26 @@ import * as Y from "yjs";
 import * as base64 from "base64-js";
 import { isPageLinkDisplay } from "src/utils/pageLinkDisplay";
 import { isBskyPostView } from "src/utils/bskyPostView";
+import {
+  isAudienceBlock,
+  normalizeClipboardAudiences,
+} from "./clipboardAudiences";
+import {
+  blueskyPostURI,
+  blueskyPostURIFromThread,
+} from "src/utils/blueskyPostReference";
 import { multiBlockSchema, schema } from "components/Blocks/TextBlock/schema";
 import type { Fact } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
 import type { FilterAttributes } from "src/replicache/attributes";
+import {
+  clipboardBlockAttributes,
+  clipboardBlockSelector,
+  clipboardChildren,
+  isClipboardBlockType,
+  readClipboardFacts,
+  type ClipboardConfig,
+} from "./clipboardBlocks";
 import {
   mergeAndNestFlattenedLists,
   normalizePastedHTML,
@@ -38,18 +54,50 @@ export type BuildResult = {
   blocks: BuiltBlock[];
   extraEntities: Array<{ entityID: string; permission_set: string }>;
   imageTasks: ImageRefetchTask[];
+  skipped: BlockType[];
+  blueskyPosts: { entityID: string; uri: string }[];
 };
 
 const emptyBuildResult = (): BuildResult => ({
   blocks: [],
   extraEntities: [],
   imageTasks: [],
+  skipped: [],
+  blueskyPosts: [],
 });
+
+export type ClipboardDestination = {
+  canvas?: boolean;
+  publication?: string;
+  publicationPage?: boolean;
+  tierIds?: readonly string[];
+  membersOnly?: {
+    defaultAudience: "paid" | "subscribers";
+    tierIds: string[];
+  };
+};
+
+type BuildOptions = {
+  parent: string;
+  permission_set: string;
+  destination?: ClipboardDestination;
+  listStyle?: "ordered" | "unordered";
+  listStart?: number;
+};
+
+function integerAttribute(el: Element, name: string): number | undefined {
+  const value = el.getAttribute(name)?.trim();
+  if (!value || !/^[+-]?\d+$/.test(value)) return;
+  const number = Number(value);
+  if (Number.isSafeInteger(number)) return number;
+}
 
 function mergeInto(target: BuildResult, source: BuildResult) {
   target.blocks.push(...source.blocks);
   target.extraEntities.push(...source.extraEntities);
   target.imageTasks.push(...source.imageTasks);
+  target.skipped.push(...source.skipped);
+  target.blueskyPosts.push(...source.blueskyPosts);
 }
 
 // Parse a clipboard text/html payload into the block-level elements the block
@@ -69,11 +117,18 @@ export function parsePasteHTMLToElements(html: string): HTMLElement[] {
 
 export function buildBlocksFromElements(
   children: Element[],
-  opts: { parent: string; permission_set: string },
+  opts: BuildOptions,
 ): BuildResult {
   const result = emptyBuildResult();
-  for (const child of children)
-    mergeInto(result, buildBlockFromHTML(child, opts));
+  for (const child of children) {
+    const next = buildBlockFromHTML(child, opts);
+    mergeInto(result, next);
+    if (next.blocks.some((b) => b.type === "members-only-delimiter"))
+      opts = {
+        ...opts,
+        destination: { ...opts.destination, membersOnly: undefined },
+      };
+  }
   return result;
 }
 
@@ -81,31 +136,52 @@ export function buildBlocksFromElements(
 // builds in two steps (it inspects the elements first); tests drive this.
 export function buildBlocksFromPasteHTML(
   html: string,
-  opts: { parent: string; permission_set: string },
+  opts: BuildOptions,
 ): BuildResult {
   return buildBlocksFromElements(parsePasteHTMLToElements(html), opts);
 }
 
-function buildBlockFromHTML(
-  child: Element,
-  opts: {
-    parent: string;
-    permission_set: string;
-    listStyle?: "ordered" | "unordered";
-  },
-): BuildResult {
+function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
   const { parent, permission_set, listStyle } = opts;
   const result = emptyBuildResult();
+  const copiedType = child.getAttribute("data-leaflet-block");
+  if (child.tagName === "DIV" && isClipboardBlockType(copiedType))
+    return buildClipboardBlock(child as HTMLElement, copiedType, opts);
+  const legacyType = child.getAttribute("data-type");
+  const legacyURI = child.getAttribute("data-uri");
+  if (
+    child.tagName === "DIV" &&
+    legacyURI &&
+    (legacyType === "standard-site-post" ||
+      legacyType === "standard-site-publication")
+  ) {
+    const element = child.cloneNode(false) as HTMLElement;
+    element.setAttribute(
+      "data-leaflet-config",
+      JSON.stringify({
+        facts: [
+          {
+            attribute: `block/${legacyType}`,
+            data: { type: "string", value: legacyURI },
+          },
+        ],
+      }),
+    );
+    return buildClipboardBlock(element, legacyType, opts);
+  }
 
   if (child.tagName === "UL" || child.tagName === "OL") {
     const childListStyle = child.tagName === "OL" ? "ordered" : "unordered";
-    for (const c of Array.from(child.children)) {
+    for (const [index, c] of Array.from(child.children).entries()) {
       mergeInto(
         result,
         buildBlockFromHTML(c, {
-          parent,
-          permission_set,
+          ...opts,
           listStyle: childListStyle,
+          listStart:
+            childListStyle === "ordered" && index === 0
+              ? integerAttribute(child, "start")
+              : undefined,
         }),
       );
     }
@@ -203,19 +279,29 @@ function buildBlockFromHTML(
     });
   }
 
-  const alignment = child.getAttribute("data-alignment");
-  if (alignment && ["right", "left", "center"].includes(alignment)) {
+  const textWrapper = child.tagName === "LI" ? child.firstElementChild : null;
+  const alignment =
+    child.getAttribute("data-alignment") ??
+    textWrapper?.getAttribute("data-alignment");
+  if (
+    alignment === "right" ||
+    alignment === "left" ||
+    alignment === "center" ||
+    alignment === "justify"
+  ) {
     facts.push({
       entity: entityID,
       attribute: "block/text-alignment",
       data: {
         type: "text-alignment-type-union",
-        value: alignment as "right" | "left" | "center",
+        value: alignment,
       },
     });
   }
 
-  const textSize = child.getAttribute("data-text-size");
+  const textSize =
+    child.getAttribute("data-text-size") ??
+    textWrapper?.getAttribute("data-text-size");
   if (textSize && ["default", "small", "large"].includes(textSize)) {
     facts.push({
       entity: entityID,
@@ -344,6 +430,32 @@ function buildBlockFromHTML(
         attribute: "block/image",
       });
     }
+    for (const [htmlAttribute, attribute] of [
+      ["alt", "image/alt"],
+      ["data-image-name", "image/name"],
+    ] as const) {
+      const value = child.getAttribute(htmlAttribute);
+      if (value !== null)
+        facts.push({
+          entity: entityID,
+          attribute,
+          data: { type: "string", value },
+        });
+    }
+    const width = Number(child.getAttribute("data-image-max-width"));
+    if (Number.isFinite(width) && width > 0)
+      facts.push({
+        entity: entityID,
+        attribute: "image/max-width",
+        data: { type: "number", value: width },
+      });
+    const fullBleed = child.getAttribute("data-image-full-bleed");
+    if (fullBleed === "true" || fullBleed === "false")
+      facts.push({
+        entity: entityID,
+        attribute: "image/full-bleed",
+        data: { type: "boolean", value: fullBleed === "true" },
+      });
   }
 
   // DIV with data-tex → math (markdown "$$…$$" wraps the tex in newlines)
@@ -361,11 +473,8 @@ function buildBlockFromHTML(
     const postData = child.getAttribute("data-bluesky-post");
     if (postData) {
       try {
-        facts.push({
-          entity: entityID,
-          attribute: "block/bluesky-post",
-          data: { type: "bluesky-post", value: JSON.parse(postData) },
-        });
+        const uri = blueskyPostURIFromThread(JSON.parse(postData));
+        if (uri) result.blueskyPosts.push({ entityID, uri });
       } catch {
         // Malformed bluesky-post payload — leave as a bare bluesky-post block.
       }
@@ -391,26 +500,85 @@ function buildBlockFromHTML(
       } catch {
         cardFacts = [];
       }
-      const oldToNew: { [k: string]: string } = {};
-      const seen = new Set<string>();
+      const oldToNew = new Map<string, string>();
+      const footnotesByBlock = new Map<string, Map<string, string>>();
+      const audienceTypes = new Map<
+        string,
+        Parameters<typeof normalizeClipboardAudiences>[0]
+      >();
+      const audienceFacts = new Map<string, Fact<any>[]>();
       for (const f of cardFacts) {
-        if (!seen.has(f.entity)) {
-          seen.add(f.entity);
+        if (!oldToNew.has(f.entity)) {
           const newID = v7();
-          oldToNew[f.entity] = newID;
+          oldToNew.set(f.entity, newID);
           result.extraEntities.push({ entityID: newID, permission_set });
         }
+        if (
+          f.attribute === "block/type" &&
+          f.data.type === "block-type-union" &&
+          isAudienceBlock(f.data.value)
+        )
+          audienceTypes.set(f.entity, f.data.value);
+      }
+      for (const f of cardFacts) {
+        if (
+          f.attribute !== "block/footnote" ||
+          f.data.type !== "ordered-reference"
+        )
+          continue;
+        const newID = oldToNew.get(f.data.value);
+        if (!newID) continue;
+        const refs =
+          footnotesByBlock.get(f.entity) ?? new Map<string, string>();
+        refs.set(f.data.value, newID);
+        footnotesByBlock.set(f.entity, refs);
       }
       for (const fact of cardFacts) {
-        const newEntity = oldToNew[fact.entity];
+        const newEntity = oldToNew.get(fact.entity);
         if (!newEntity) continue;
+        const audienceType = audienceTypes.get(fact.entity);
+        const allowed: readonly string[] = audienceType
+          ? clipboardBlockAttributes[audienceType]
+          : [];
+        if (allowed.includes(fact.attribute)) {
+          const settings = audienceFacts.get(fact.entity) ?? [];
+          settings.push(fact);
+          audienceFacts.set(fact.entity, settings);
+          continue;
+        }
+        if (
+          fact.attribute === "questions/answer" ||
+          fact.attribute.startsWith("answer/")
+        )
+          continue;
         const data = { ...fact.data };
+        if (
+          fact.attribute === "block/bluesky-post" ||
+          fact.attribute === "bluesky-post/url"
+        ) {
+          const uri =
+            data.type === "bluesky-post"
+              ? blueskyPostURIFromThread(data.value)
+              : data.type === "string"
+                ? blueskyPostURI(data.value)
+                : undefined;
+          if (uri) result.blueskyPosts.push({ entityID: newEntity, uri });
+          continue;
+        }
         if (
           data.type === "ordered-reference" ||
           data.type === "spatial-reference" ||
           data.type === "reference"
         ) {
-          data.value = oldToNew[data.value] ?? data.value;
+          data.value = oldToNew.get(data.value) ?? data.value;
+        }
+        const footnotes = footnotesByBlock.get(fact.entity);
+        if (
+          fact.attribute === "block/text" &&
+          data.type === "text" &&
+          footnotes
+        ) {
+          data.value = rekeyFootnoteNodes(data.value, footnotes);
         }
         if (data.type === "image") {
           result.imageTasks.push({
@@ -423,10 +591,30 @@ function buildBlockFromHTML(
             entity: newEntity,
             attribute: fact.attribute,
             data,
+            ...(fact.attribute === "block/footnote" ? { id: v7() } : {}),
           } as FactInput);
         }
       }
-      const newRootID = oldToNew[oldRootID];
+      const sourcePublication =
+        child.getAttribute("data-leaflet-publication") ?? undefined;
+      for (const [oldEntity, type] of audienceTypes) {
+        const settings = readClipboardFacts(
+          audienceFacts.get(oldEntity),
+          clipboardBlockAttributes[type],
+        );
+        for (const fact of normalizeClipboardAudiences(
+          type,
+          settings,
+          sourcePublication,
+          opts.destination,
+        ))
+          facts.push({
+            ...fact,
+            entity: oldToNew.get(oldEntity)!,
+            id: v7(),
+          } as FactInput);
+      }
+      const newRootID = oldToNew.get(oldRootID);
       if (newRootID) {
         facts.push({
           entity: entityID,
@@ -477,10 +665,19 @@ function buildBlockFromHTML(
         data: { type: "list-style-union", value: listStyle },
       });
     }
+    if (listStyle === "ordered") {
+      const value = integerAttribute(child, "value") ?? opts.listStart;
+      if (value !== undefined)
+        facts.push({
+          entity: entityID,
+          attribute: "block/list-number",
+          data: { type: "number", value },
+        });
+    }
     if (nestedList) {
       const nested = buildBlockFromHTML(nestedList, {
+        ...opts,
         parent: entityID,
-        permission_set,
       });
       const nestedTopLevel = nested.blocks.filter((b) => b.parent === entityID);
       if (nestedTopLevel.length > 0) {
@@ -513,6 +710,178 @@ function buildBlockFromHTML(
     facts,
     parsedContent,
   });
+  return result;
+}
+
+// A packed page copies Yjs text directly. Its inline footnote nodes carry
+// entity IDs inside the update, apart from the block's ordered references.
+function rekeyFootnoteNodes(value: string, ids: Map<string, string>) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, base64.toByteArray(value));
+    let changed = false;
+    for (const node of doc
+      .getXmlFragment("prosemirror")
+      .querySelectorAll("footnote")) {
+      if (!(node instanceof Y.XmlElement)) continue;
+      const oldID = node.getAttribute("footnoteEntityID");
+      const newID = oldID && ids.get(oldID);
+      if (!newID) continue;
+      node.setAttribute("footnoteEntityID", newID);
+      changed = true;
+    }
+    return changed ? base64.fromByteArray(Y.encodeStateAsUpdate(doc)) : value;
+  } catch {
+    return value;
+  } finally {
+    doc.destroy();
+  }
+}
+
+function buildClipboardBlock(
+  element: HTMLElement,
+  type: keyof typeof clipboardBlockAttributes,
+  opts: BuildOptions,
+): BuildResult {
+  const result = emptyBuildResult();
+  const { destination, parent, permission_set } = opts;
+  const skip = () => {
+    result.skipped.push(type);
+    return result;
+  };
+  const groupContent = () => flattenHTMLToTextBlocks(element, true);
+  if (type === "group" && !destination?.canvas)
+    return buildBlocksFromElements(groupContent(), opts);
+  if (
+    (type === "signup" || type === "recommended-pubs") &&
+    !destination?.publication
+  )
+    return skip();
+  if (type === "posts-list" && !destination?.publicationPage) return skip();
+  if (
+    type === "post-header" &&
+    (!destination?.canvas ||
+      !destination.publication ||
+      destination.publicationPage)
+  )
+    return skip();
+  if (type === "members-only-delimiter" && !destination?.membersOnly)
+    return skip();
+  if (
+    (type === "reply" || type === "questions") &&
+    destination?.publicationPage
+  )
+    return skip();
+
+  let config: Partial<ClipboardConfig>;
+  try {
+    config = JSON.parse(element.getAttribute("data-leaflet-config") ?? "null");
+    if (!config || !Array.isArray(config.facts)) return skip();
+  } catch {
+    return skip();
+  }
+  let values = readClipboardFacts(config.facts, clipboardBlockAttributes[type]);
+  if (isAudienceBlock(type))
+    values = normalizeClipboardAudiences(
+      type,
+      values,
+      config.publication,
+      destination,
+    );
+  const entityID = v7();
+  if (type === "bluesky-post") {
+    const oldThread = config.facts.find(
+      (f) => f?.attribute === "block/bluesky-post",
+    )?.data;
+    const uri =
+      blueskyPostURI(config.blueskyURI) ??
+      (oldThread?.type === "bluesky-post"
+        ? blueskyPostURIFromThread(oldThread.value)
+        : undefined);
+    if (!uri) return skip();
+    result.blueskyPosts.push({ entityID, uri });
+  }
+  const facts: FactInput[] = [
+    {
+      entity: entityID,
+      attribute: "block/type",
+      data: { type: "block-type-union", value: type },
+    },
+  ];
+  if (
+    destination?.canvas &&
+    typeof config.canvasWidth === "number" &&
+    Number.isFinite(config.canvasWidth) &&
+    config.canvasWidth > 0
+  ) {
+    facts.push({
+      entity: entityID,
+      attribute: "canvas/block/width",
+      data: { type: "number", value: config.canvasWidth },
+    });
+  }
+  const addFacts = (
+    entity: string,
+    values: ReturnType<typeof readClipboardFacts>,
+  ) => {
+    for (const { attribute, data } of values) {
+      if (data.type === "image" && attribute === "block/image") {
+        result.imageTasks.push({ entityID: entity, attribute, url: data.src });
+      } else {
+        // Link previews use shared URL-preview storage. Drop any local image URL.
+        const copiedData = { ...data };
+        if (copiedData.type === "image") delete copiedData.local;
+        facts.push({
+          entity,
+          id: v7(),
+          attribute,
+          data: copiedData,
+        } as FactInput);
+      }
+    }
+  };
+  addFacts(entityID, values);
+  if (type === "image-gallery" || type === "poll") {
+    const { reference, attributes } = clipboardChildren[type];
+    const children = Array.isArray(config.children) ? config.children : [];
+    const positions = generateNKeysBetween(null, null, children.length);
+    children.forEach((raw, i) => {
+      const childFacts = readClipboardFacts(raw, attributes);
+      if (!childFacts.length) return;
+      const id = v7();
+      result.extraEntities.push({ entityID: id, permission_set });
+      facts.push({
+        entity: entityID,
+        id: v7(),
+        attribute: reference,
+        data: { type: "ordered-reference", value: id, position: positions[i] },
+      });
+      addFacts(id, childFacts);
+    });
+  } else if (type === "group") {
+    const nested = buildBlocksFromElements(groupContent(), {
+      ...opts,
+      parent: entityID,
+      destination: { ...destination, canvas: false, membersOnly: undefined },
+    });
+    const children = nested.blocks.filter((b) => b.parent === entityID);
+    if (children.length === 0) return nested.skipped.length ? nested : skip();
+    const positions = generateNKeysBetween(null, null, children.length);
+    children.forEach((b, i) =>
+      facts.push({
+        entity: entityID,
+        id: v7(),
+        attribute: "card/block",
+        data: {
+          type: "ordered-reference",
+          value: b.entityID,
+          position: positions[i],
+        },
+      }),
+    );
+    mergeInto(result, nested);
+  }
+  result.blocks.unshift({ entityID, parent, type, facts });
   return result;
 }
 
@@ -600,10 +969,19 @@ const INLINE_FLATTEN_TAGS = new Set([
   "WBR",
 ]);
 
-export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
+export function flattenHTMLToTextBlocks(
+  element: HTMLElement,
+  unwrapRoot = false,
+): HTMLElement[] {
   const htmlBlocks: HTMLElement[] = [];
 
   const isSpecialBlock = (el: HTMLElement) =>
+    el.matches(clipboardBlockSelector) ||
+    (el.tagName === "DIV" &&
+      ["standard-site-post", "standard-site-publication"].includes(
+        el.getAttribute("data-type") ?? "",
+      ) &&
+      !!el.getAttribute("data-uri")) ||
     !!el.getAttribute("data-entityid") ||
     !!el.getAttribute("data-tex") ||
     !!el.getAttribute("data-bluesky-post");
@@ -614,7 +992,9 @@ export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
   const wrapsOnlySpecialBlock = (el: HTMLElement) =>
     el.tagName === "P" &&
     !isSpecialBlock(el) &&
-    !!el.querySelector("[data-tex], [data-entityid], [data-bluesky-post]") &&
+    !!el.querySelector(
+      `[data-tex], [data-entityid], [data-bluesky-post], ${clipboardBlockSelector}`,
+    ) &&
     !Array.from(el.childNodes).some(
       (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim() !== "",
     );
@@ -685,6 +1065,7 @@ export function flattenHTMLToTextBlocks(element: HTMLElement): HTMLElement[] {
   // A block/special element passed directly (e.g. the nested-list lookup in the
   // LI handler hands us a <ul>/<ol>) is returned as-is.
   if (
+    !unwrapRoot &&
     element.nodeType === Node.ELEMENT_NODE &&
     (BLOCK_FLATTEN_TAGS.has(element.tagName) || isSpecialBlock(element))
   ) {
@@ -701,6 +1082,7 @@ const BLOCK_CONTENT_SELECTOR = [
   "[data-entityid]",
   "[data-tex]",
   "[data-bluesky-post]",
+  clipboardBlockSelector,
 ].join(",");
 
 function containsBlockContent(el: Element): boolean {

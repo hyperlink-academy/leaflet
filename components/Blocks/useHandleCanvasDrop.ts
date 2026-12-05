@@ -7,6 +7,12 @@ import { clientToCanvas } from "src/canvasZoom/session";
 import { useUIState } from "src/useUIState";
 import { elementId } from "src/utils/elementId";
 import { type CanvasBounds, clampToCanvas } from "src/utils/embeddedCanvasSize";
+import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
+import { parsePasteHTMLToElements } from "src/utils/paste/htmlToBlocks";
+import { bulkPaste } from "./TextBlock/useHandlePaste";
+import { useClipboardDestination } from "./useClipboardDestination";
+import { usePasteNotice } from "./usePasteNotice";
+import { pageOfParent } from "src/utils/blockGroups";
 
 const IMAGE_WIDTH = 360;
 
@@ -108,13 +114,22 @@ export const useHandleCanvasPaste = (
   enabled: boolean,
 ) => {
   let addImages = useAddCanvasImages(entityID);
+  const { rep, undoManager } = useReplicache();
+  const { set } = useEntitySetContext();
+  const getDestination = useClipboardDestination();
+  const onSkipped = usePasteNotice();
 
   useEffect(() => {
     if (!enabled) return;
     let onPaste = (e: ClipboardEvent) => {
       let focused = useUIState.getState().focusedEntity;
-      if (focused?.entityType !== "page" || focused.entityID !== entityID)
-        return;
+      const focusedCanvas =
+        focused?.entityType === "page"
+          ? focused.entityID
+          : focused?.entityType === "block"
+            ? pageOfParent(focused.parent)
+            : undefined;
+      if (focusedCanvas !== entityID) return;
       let active = document.activeElement;
       if (
         e.defaultPrevented ||
@@ -127,7 +142,17 @@ export const useHandleCanvasPaste = (
       let scrollArea = document.getElementById(
         elementId.page(entityID).canvasScrollArea,
       );
-      if (imageFiles.length === 0 || !content.current || !scrollArea) return;
+      if (!content.current || !scrollArea) return;
+      const html = e.clipboardData?.getData("text/html") ?? "";
+      const blocks = hasLeafletClipboardMarkup(html)
+        ? parsePasteHTMLToElements(html)
+        : [];
+      const hasLeafletBlocks = rep && blocks.length > 0;
+      if (
+        !hasLeafletBlocks &&
+        (focused?.entityType !== "page" || imageFiles.length === 0)
+      )
+        return;
       e.preventDefault();
 
       let visible = scrollArea.getBoundingClientRect();
@@ -141,6 +166,25 @@ export const useHandleCanvasPaste = (
             Math.min(visible.bottom, window.innerHeight)) /
           2,
       });
+      if (rep && hasLeafletBlocks) {
+        void bulkPaste({
+          children: blocks,
+          rep,
+          undoManager,
+          entity_set: { set },
+          pasteParent: entityID,
+          position: null,
+          nextPosition: null,
+          destination: getDestination(entityID, true),
+          onSkipped,
+          canvasPosition: clampToCanvas(
+            { x: center.x - IMAGE_WIDTH / 2, y: center.y },
+            { width: IMAGE_WIDTH, height: 100 },
+            canvas,
+          ),
+        });
+        return;
+      }
       addImages(imageFiles, (grid) => {
         let position = clampToCanvas(
           {
@@ -155,5 +199,16 @@ export const useHandleCanvasPaste = (
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [addImages, entityID, content, canvas, enabled]);
+  }, [
+    addImages,
+    entityID,
+    content,
+    canvas,
+    enabled,
+    rep,
+    undoManager,
+    set,
+    getDestination,
+    onSkipped,
+  ]);
 };
