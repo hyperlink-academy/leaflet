@@ -15,6 +15,7 @@ import { getDocumentURL, getPublicationURL } from "src/utils/getPublicationURL";
 import { findPublishedPage } from "src/utils/publishedPageMetadata";
 import { publicationAlternates } from "../publicationAlternates";
 import { fetchPublicationForPage } from "../getPublicationForPage";
+import { publicationFavicon } from "../publicationFavicon";
 import { blocksToPlainText } from "../feedHtml";
 
 const absolutize = (url: string) =>
@@ -131,14 +132,7 @@ export async function postPageMetadata(props: {
     alternates:
       canonical || feedTypes ? { canonical, types: feedTypes } : undefined,
     icons: {
-      icon: {
-        url:
-          process.env.NODE_ENV === "development"
-            ? `/lish/${did}/${props.publication}/icon`
-            : "/icon",
-        sizes: "32x32",
-        type: "image/png",
-      },
+      icon: pub ? publicationFavicon(pub) : undefined,
       other: [
         {
           rel: "alternate",
