@@ -123,7 +123,7 @@ type PostEmailProps = {
    */
   membersUpsell?: {
     joinUrl: string;
-    cheapestMonthlyCents?: number | null;
+    startingPrice?: string | null;
   };
   /**
    * Set for recipients reached by an early-access post's wider release:
@@ -1034,9 +1034,7 @@ export const PostEmail = (props: Partial<PostEmailProps> = {}) => {
                           <MembersUpsell
                             publicationName={p.publicationName}
                             joinUrl={p.membersUpsell.joinUrl}
-                            cheapestMonthlyCents={
-                              p.membersUpsell.cheapestMonthlyCents
-                            }
+                            startingPrice={p.membersUpsell.startingPrice}
                             theme={theme}
                             colors={c}
                           />
@@ -3071,25 +3069,17 @@ const WiderReleaseNote = ({
 const MembersUpsell = ({
   publicationName,
   joinUrl,
-  cheapestMonthlyCents,
+  startingPrice,
   theme = defaultEmailTheme,
   colors,
 }: {
   publicationName: string;
   joinUrl: string;
-  cheapestMonthlyCents?: number | null;
+  startingPrice?: string | null;
   theme?: EmailTheme;
   colors?: ResolvedColors;
 }) => {
   const c = colors ?? resolveColors(theme);
-  const priceLabel =
-    cheapestMonthlyCents != null
-      ? (cheapestMonthlyCents / 100).toLocaleString("en-US", {
-          style: "currency",
-          currency: "USD",
-          minimumFractionDigits: cheapestMonthlyCents % 100 === 0 ? 0 : 2,
-        })
-      : null;
   return (
     <Section
       style={{
@@ -3123,7 +3113,7 @@ const MembersUpsell = ({
         }}
       >
         Subscribe to see the full content — become a member of {publicationName}
-        {priceLabel ? ` starting at ${priceLabel}/month` : ""}.
+        {startingPrice ? ` starting at ${startingPrice}` : ""}.
       </Paragraph>
       {/* Bulletproof centered button — same table pattern as ButtonBlock. */}
       <table

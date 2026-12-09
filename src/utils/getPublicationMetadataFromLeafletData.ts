@@ -45,7 +45,8 @@ export type PublicationMetadata = {
     publication_membership_tiers?: {
       id: string;
       name: string;
-      monthly_price_cents: number;
+      billing: string;
+      price_cents: number;
       active: boolean;
     }[];
   } | null;

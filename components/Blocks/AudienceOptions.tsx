@@ -3,7 +3,7 @@ import { useLeafletPublicationData } from "components/PageSWRDataProvider";
 import { Radio } from "components/Checkbox";
 import { AudienceChecklist } from "components/Memberships/AudienceChecklist";
 import { useSetGatePolicy } from "components/Memberships/useSetGatePolicy";
-import type { GatePolicy } from "src/membership";
+import { compareTiersByBillingAndPrice, type GatePolicy } from "src/membership";
 import {
   QUESTIONS_AUDIENCE_LABELS,
   isMembershipAudience,
@@ -29,8 +29,8 @@ export function AudienceOptions(props: {
   );
 
   let tiers = (pub?.publications?.publication_membership_tiers ?? [])
-    .filter((t) => t.active && t.monthly_price_cents > 0)
-    .sort((a, b) => a.monthly_price_cents - b.monthly_price_cents);
+    .filter((t) => t.active && t.price_cents > 0)
+    .sort(compareTiersByBillingAndPrice);
   let selected: (typeof OPTIONS)[number] = isMembershipAudience(props.value)
     ? "subscribers"
     : (props.value as (typeof OPTIONS)[number]);

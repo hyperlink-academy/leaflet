@@ -31,6 +31,8 @@ import {
   pageHasMembersDelimiter,
   truncateBlocksAtMembersDelimiter,
   type GatePolicy,
+  fromPriceLabel,
+  toTierBilling,
 } from "src/membership";
 
 // Postmark's /email/batch caps a call at 500 messages AND 50 MB of payload;
@@ -90,7 +92,7 @@ export type Subscriber = {
 };
 
 export const BROADCAST_PUBLICATION_COLUMNS =
-  "record, publication_domains(domain), publication_newsletter_settings(enabled, reply_to_email, reply_to_verified_at), publication_membership_settings(enabled), publication_membership_tiers(id, monthly_price_cents, active)";
+  "record, publication_domains(domain), publication_newsletter_settings(enabled, reply_to_email, reply_to_verified_at), publication_membership_settings(enabled), publication_membership_tiers(id, billing, price_cents, active)";
 
 export type PublicationForBroadcast = {
   record: Json;
@@ -102,7 +104,7 @@ export type PublicationForBroadcast = {
   } | null;
   publication_membership_settings: { enabled: boolean } | null;
   publication_membership_tiers:
-    | { id: string; monthly_price_cents: number; active: boolean }[]
+    | { id: string; billing: string; price_cents: number; active: boolean }[]
     | null;
 };
 
@@ -327,21 +329,16 @@ export async function broadcastPostEmail(
     ? truncateBlocksAtMembersDelimiter(blocks)
     : blocks;
 
-  const activeTierPrices = pubTiers
-    .filter(
-      (tier) =>
-        tier.active &&
-        membershipUnlocksGatedPost(
-          { kind: "paid", tierId: tier.id },
-          gatePolicy,
-        ),
-    )
-    .map((t) => t.monthly_price_cents);
+  const unlockingTiers = pubTiers.filter(
+    (tier) =>
+      tier.active &&
+      membershipUnlocksGatedPost({ kind: "paid", tierId: tier.id }, gatePolicy),
+  );
   const membersUpsell = {
     joinUrl: `${pubProps.publicationUrl.replace(/\/$/, "")}/join`,
-    cheapestMonthlyCents: activeTierPrices.length
-      ? Math.min(...activeTierPrices)
-      : null,
+    startingPrice: fromPriceLabel(
+      unlockingTiers.map((t) => ({ ...t, billing: toTierBilling(t.billing) })),
+    ),
   };
 
   // Best-effort: hydrateBskyPostBlocks returns {} on failure, so bskyPost

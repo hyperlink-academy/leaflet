@@ -55,7 +55,7 @@ export const getPostPageData = cache(async function getPostPageData(
           documents_in_publications(members_only, documents(uri, sort_date, title:data->>title, publishedAt:data->>publishedAt)),
           publication_newsletter_settings(enabled),
           publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
-          publication_membership_tiers(id, name, description, monthly_price_cents, annual_price_cents, active, sort_order))
+          publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order))
         ),
         document_mentions_in_bsky(uri, link),
         recommends_on_documents(count),

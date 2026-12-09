@@ -153,16 +153,17 @@ export async function mergeEmailIdentityIntoAtpIdentity(args: {
             where t.identity_id = ${targetId}
               and t.publication = s.publication
           )
-        returning s.publication, s.stripe_subscription_id, s.status
+        returning s.publication, s.stripe_subscription_id, s.stripe_invoice_id, s.status
       `);
       for (const row of droppedMemberships.rows as {
         publication: string;
         stripe_subscription_id: string | null;
+        stripe_invoice_id: string | null;
         status: string | null;
       }[]) {
         if (row.status === "active" || row.status === "trialing")
           console.error(
-            `[mergeIdentity] dropped live membership ${row.stripe_subscription_id} (${row.publication}) on merge collision; needs manual cancellation`,
+            `[mergeIdentity] dropped live membership ${row.stripe_subscription_id ?? `one-time ${row.stripe_invoice_id}`} (${row.publication}) on merge collision; needs manual cancellation or refund`,
           );
       }
       await tx.execute(sql`

@@ -1815,48 +1815,51 @@ export type Database = {
         Row: {
           active: boolean
           annual_price_cents: number | null
+          billing: string
           created_at: string
           currency: string
           description: string | null
           id: string
-          monthly_price_cents: number
+          price_cents: number
           name: string
           publication: string
           sort_order: number
           stripe_price_annual_id: string | null
-          stripe_price_monthly_id: string | null
+          stripe_price_id: string | null
           stripe_product_id: string | null
           updated_at: string
         }
         Insert: {
           active?: boolean
           annual_price_cents?: number | null
+          billing?: string
           created_at?: string
           currency?: string
           description?: string | null
           id?: string
-          monthly_price_cents: number
+          price_cents: number
           name: string
           publication: string
           sort_order?: number
           stripe_price_annual_id?: string | null
-          stripe_price_monthly_id?: string | null
+          stripe_price_id?: string | null
           stripe_product_id?: string | null
           updated_at?: string
         }
         Update: {
           active?: boolean
           annual_price_cents?: number | null
+          billing?: string
           created_at?: string
           currency?: string
           description?: string | null
           id?: string
-          monthly_price_cents?: number
+          price_cents?: number
           name?: string
           publication?: string
           sort_order?: number
           stripe_price_annual_id?: string | null
-          stripe_price_monthly_id?: string | null
+          stripe_price_id?: string | null
           stripe_product_id?: string | null
           updated_at?: string
         }
@@ -1884,6 +1887,7 @@ export type Database = {
           status: string | null
           stripe_account_id: string | null
           stripe_customer_id: string | null
+          stripe_invoice_id: string | null
           stripe_price_id: string | null
           stripe_subscription_id: string | null
           tier: string
@@ -1902,6 +1906,7 @@ export type Database = {
           status?: string | null
           stripe_account_id?: string | null
           stripe_customer_id?: string | null
+          stripe_invoice_id?: string | null
           stripe_price_id?: string | null
           stripe_subscription_id?: string | null
           tier: string
@@ -1920,6 +1925,7 @@ export type Database = {
           status?: string | null
           stripe_account_id?: string | null
           stripe_customer_id?: string | null
+          stripe_invoice_id?: string | null
           stripe_price_id?: string | null
           stripe_subscription_id?: string | null
           tier?: string

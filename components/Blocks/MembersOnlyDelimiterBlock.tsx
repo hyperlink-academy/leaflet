@@ -9,6 +9,7 @@ import { Popover } from "components/Popover";
 import { AudienceChecklist } from "components/Memberships/AudienceChecklist";
 import {
   WIDER_RELEASE_DELAYS,
+  compareTiersByBillingAndPrice,
   getDocumentWiderRelease,
   isWiderReleaseDelay,
   isWiderReleasePassed,
@@ -41,7 +42,7 @@ export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
   let tiers = membershipsEnabled
     ? (pub?.publications?.publication_membership_tiers ?? [])
         .filter((t) => t.active)
-        .sort((a, b) => a.monthly_price_cents - b.monthly_price_cents)
+        .sort(compareTiersByBillingAndPrice)
     : [];
 
   let checkedIds = [
@@ -91,7 +92,8 @@ export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
 type Tier = {
   id: string;
   name: string;
-  monthly_price_cents: number;
+  billing: string;
+  price_cents: number;
 };
 
 // With a single tier, "paid members" and "members of that tier" are the same

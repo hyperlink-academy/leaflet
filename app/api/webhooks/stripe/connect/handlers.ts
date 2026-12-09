@@ -6,6 +6,7 @@ import { notifyNewMember } from "src/membership.server";
 import { ensureSubscriberRecordsForMembership } from "src/subscriptions/membership";
 import MembershipPaymentFailed from "emails/membershipPaymentFailed";
 import { trackUserEvent } from "src/activeUserAnalytics";
+import { applyPaidOneTimeInvoice } from "stripe/oneTime";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://leaflet.pub";
 
@@ -122,9 +123,7 @@ async function planForPrice(publication: string, price: Stripe.Price) {
     .from("publication_membership_tiers")
     .select("id")
     .eq("publication", publication)
-    .or(
-      `stripe_price_monthly_id.eq.${price.id},stripe_price_annual_id.eq.${price.id}`,
-    )
+    .or(`stripe_price_id.eq.${price.id},stripe_price_annual_id.eq.${price.id}`)
     .maybeSingle();
   if (error) throw error;
   if (!tier) return null;
@@ -183,7 +182,7 @@ async function reconcileUntrackedSubscription(
   const [{ data: tracked, error: trackedError }, tierRes] = await Promise.all([
     supabaseServerClient
       .from("publication_memberships")
-      .select("id, status, stripe_subscription_id")
+      .select("id, status, stripe_subscription_id, stripe_invoice_id")
       .eq("publication", publication)
       .eq("identity_id", identity_id)
       .maybeSingle(),
@@ -200,6 +199,23 @@ async function reconcileUntrackedSubscription(
     console.error(
       `[stripe-connect] membership subscription ${sub.id} references missing tier ${tier_id} for ${publication}; cannot reconcile`,
     );
+    return;
+  }
+
+  // A one-time member switching to a subscription whose first charge needed
+  // the hosted invoice page: the row still tracks the one-time purchase until
+  // this subscription goes live, then hands over to it.
+  const switchFromOneTime =
+    !!tracked &&
+    !!sub.metadata.replaces &&
+    tracked.stripe_invoice_id === sub.metadata.replaces &&
+    isActiveStatus(sub.status);
+  if (tracked && switchFromOneTime) {
+    const { error } = await supabaseServerClient
+      .from("publication_memberships")
+      .update({ ...fields, tier: tierRes.data.id, stripe_invoice_id: null })
+      .eq("id", tracked.id);
+    if (error) throw error;
     return;
   }
 
@@ -276,6 +292,25 @@ async function reconcileUntrackedSubscription(
     await notifyNewMember(publication, inserted.id);
     await mirrorSubscriberRecords(identity_id, publication, sub);
   }
+}
+
+// A one-time tier paid on Stripe's hosted invoice page (the saved card needed
+// authentication or was declined inline). Re-fetched so a delayed delivery acts
+// on the invoice's current state.
+export async function handleOneTimeInvoicePaid(
+  invoiceId: string,
+  stripeAccount: string,
+) {
+  const invoice = await getStripe().invoices.retrieve(invoiceId, {
+    stripeAccount,
+  });
+  const applied = await applyPaidOneTimeInvoice(invoice, stripeAccount);
+  if (applied?.activated)
+    trackUserEvent({ id: invoice.metadata!.identity_id }, "join_membership", {
+      publication: invoice.metadata!.publication,
+      tier: invoice.metadata!.tier_id,
+      cadence: "once",
+    });
 }
 
 export async function handleMembershipInvoiceSucceeded(
