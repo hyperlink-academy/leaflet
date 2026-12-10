@@ -24,7 +24,9 @@ import {
   getBylineDids,
   toBylineProfiles,
   formatBylineProfiles,
+  namedBylineProfiles,
 } from "src/utils/byline";
+import { PostByline } from "components/PostByline";
 import {
   buildPublicationPosts,
   type PublicationPostsListPost,
@@ -100,7 +102,7 @@ export function PublicationPostsList({
   const { data: profilesRecord } = useContributorProfiles(unresolvedDids);
   const authorByUri = useMemo(() => {
     const profiles = new Map(Object.entries(profilesRecord ?? {}));
-    const map = new Map<string, string | undefined>();
+    const map = new Map<string, React.ReactNode>();
     for (const post of posts ?? []) {
       let byline = post.bylineProfiles;
       if (!byline) {
@@ -109,10 +111,17 @@ export function PublicationPostsList({
           ? toBylineProfiles(getBylineDids(post.record, owner), profiles)
           : [];
       }
-      map.set(post.uri, formatBylineProfiles(byline));
+      map.set(
+        post.uri,
+        disableLinks || namedBylineProfiles(byline).length === 0 ? (
+          formatBylineProfiles(byline)
+        ) : (
+          <PostByline contributors={byline} />
+        ),
+      );
     }
     return map;
-  }, [posts, profilesRecord]);
+  }, [posts, profilesRecord, disableLinks]);
 
   return (
     <div
