@@ -8,6 +8,7 @@ import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import { documentUriFilter } from "src/utils/uriHelpers";
 import { getDocumentURL } from "src/utils/getPublicationURL";
 import { documentDescription } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/postPageMetadata";
+import { publicationFavicon } from "app/(app)/(published)/lish/[did]/[publication]/publicationFavicon";
 
 // On-demand ISR: rendered on first request, then served from the CDN and
 // re-rendered in the background. The empty generateStaticParams is what opts a
@@ -57,6 +58,7 @@ export async function generateMetadata(props: {
   return {
     alternates: { canonical },
     icons: {
+      icon: publication ? publicationFavicon(publication) : undefined,
       other: [
         {
           rel: "alternate",

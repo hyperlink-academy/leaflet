@@ -5,7 +5,8 @@ import { getBasePublicationURL } from "src/utils/getPublicationURL";
 // (/lish pages, the dashboard) a bare /icon hits an unrelated route and the
 // browser falls back to the Leaflet favicon. /lish paths pass through
 // middleware on every host, and the path depends only on the publication, so
-// one ISR entry still serves every domain.
+// one ISR entry still serves every domain. No `type`: the route serves the
+// publication's logo as PNG, or the themed Leaflet leaf as SVG when it has none.
 export function publicationFavicon(publication: {
   uri: string;
   record: unknown;
@@ -13,6 +14,5 @@ export function publicationFavicon(publication: {
   return {
     url: `${getBasePublicationURL(publication)}/icon`,
     sizes: "32x32",
-    type: "image/png",
   };
 }
