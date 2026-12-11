@@ -206,6 +206,7 @@ const DomainOptions = (props: {
                 key={domain.domain}
                 domain={domain}
                 permission_token_id={permission_token.id}
+                setDomainMenuState={props.setDomainMenuState}
                 onUnlink={async (routeId: string) => {
                   mutateIdentityData(mutateIdentity, (draft) => {
                     let d = draft.custom_domains.find(
@@ -268,8 +269,10 @@ const DomainOptions = (props: {
 const LinkedDomainOption = (props: {
   domain: CustomDomain;
   permission_token_id: string;
+  setDomainMenuState: (state: DomainMenuState) => void;
   onUnlink: (routeId: string) => void;
 }) => {
+  let { pending } = useDomainStatus(props.domain.domain);
   let route = props.domain.custom_domain_routes.find(
     (r) => r.edit_permission_token === props.permission_token_id,
   );
@@ -278,9 +281,25 @@ const LinkedDomainOption = (props: {
   return (
     <div className="text-sm flex justify-between px-1 py-0.5 bg-accent-1 text-accent-2 rounded-md">
       <div className="font-bold w-full truncate">
-        {props.domain.domain}
+        <span className={pending ? "animate-pulse" : ""}>
+          {props.domain.domain}
+        </span>
         <span className="font-normal">{route.route}</span>
       </div>
+      {pending && (
+        <button
+          type="button"
+          className="shrink-0 font-bold text-xs pr-1"
+          onMouseDown={() =>
+            props.setDomainMenuState({
+              state: "domain-settings",
+              domain: props.domain.domain,
+            })
+          }
+        >
+          Verify
+        </button>
+      )}
       <button onClick={() => props.onUnlink(route.id)}>
         <UnlinkTiny />
       </button>
