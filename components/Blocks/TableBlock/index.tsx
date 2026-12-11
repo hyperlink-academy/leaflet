@@ -1,7 +1,14 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal, flushSync } from "react-dom";
 import type { EditorView } from "prosemirror-view";
 import { v7 } from "uuid";
 import {
@@ -96,7 +103,6 @@ function TableCell(props: {
   header: boolean;
   active: boolean;
   alignment?: string;
-  rowHandle?: React.ReactNode;
   dropEdge?: DropEdge;
   remoteHue?: number;
   openComment: (id: string) => void;
@@ -190,11 +196,6 @@ function TableCell(props: {
           {props.columnHandle}
         </div>
       )}
-      {props.rowHandle && (
-        <div className="pointer-events-none absolute top-1/2 left-[var(--table-scroll-x,0px)] z-10 -translate-y-1/2">
-          {props.rowHandle}
-        </div>
-      )}
       {props.active && (
         <div
           aria-hidden
@@ -254,6 +255,9 @@ export function TableBlock(
   const editorRef = useRef<EditorView | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const tableElement = useRef<HTMLTableElement>(null);
+  const [rowGripLayer, setRowGripLayer] = useState<HTMLDivElement | null>(null);
+  const [rowGripPositions, setRowGripPositions] = useState<number[]>([]);
+  const rowOrder = rows.join(" ");
   const [widthLock, setWidthLock] = useState<{
     columns: string;
     width: number;
@@ -268,6 +272,28 @@ export function TableBlock(
       s.selectedBlocks.length === 1 && s.selectedBlocks[0]?.entityID === table,
   );
   const editable = permissions.write && !props.preview && !stale;
+  useLayoutEffect(() => {
+    const element = tableElement.current;
+    if (!element || !editable || !selected) return;
+    // Only row geometry moves the grips. Horizontal scrolling stays native.
+    const measure = () => {
+      const centers = Array.from(
+        element.rows,
+        (row) => row.offsetTop + row.offsetHeight / 2,
+      );
+      setRowGripPositions((previous) =>
+        previous.length === centers.length &&
+        centers.every((center, index) => center === previous[index])
+          ? previous
+          : centers,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    for (const row of element.rows) observer.observe(row);
+    return () => observer.disconnect();
+  }, [editable, selected, rowOrder, header]);
   const activeRow = active ? rows.indexOf(active.row) : -1;
   const activeColumn = active ? columns.indexOf(active.column) : -1;
   const contextRow =
@@ -665,9 +691,6 @@ export function TableBlock(
       editable={editable}
       currentColumn={active?.row === row ? active.column : undefined}
       caret={active?.row === row ? active.caret : undefined}
-      rowHandle={
-        editable && selected ? axisHandle("row", row, rowIndex) : undefined
-      }
       dropEdge={
         destination?.axis === "row" && destination.entity === row
           ? dropEdge
@@ -755,7 +778,7 @@ export function TableBlock(
       }
     >
       <div
-        className="flow-root w-full min-w-0"
+        className="relative flow-root w-full min-w-0"
         ref={frame}
         tabIndex={editable ? 0 : undefined}
         data-table-block
@@ -796,7 +819,7 @@ export function TableBlock(
         }}
       >
         <TableScrollArea
-          gripInset={editable}
+          columnGripInset={editable}
           selected={selected && !props.preview}
         >
           <DndContext
@@ -809,7 +832,11 @@ export function TableBlock(
               if (
                 pointer &&
                 bounds &&
-                (pointer.x < bounds.left ||
+                (pointer.x <
+                  Math.min(
+                    bounds.left,
+                    args.active.rect.current.initial?.left ?? bounds.left,
+                  ) ||
                   pointer.x > bounds.right ||
                   pointer.y < bounds.top ||
                   pointer.y > bounds.bottom)
@@ -841,7 +868,7 @@ export function TableBlock(
           >
             <table
               ref={tableElement}
-              className={`leaflet-table ${locked ? "table-fixed" : "w-full table-auto"}`}
+              className={`leaflet-table relative ${locked ? "table-fixed" : "w-full table-auto"}`}
               style={locked ? { width: locked.width } : undefined}
               data-bordered={borders}
               data-striped={striped}
@@ -862,8 +889,30 @@ export function TableBlock(
                 </tbody>
               )}
             </table>
+            {editable &&
+              selected &&
+              rowGripLayer &&
+              createPortal(
+                rows.map((row, index) => (
+                  <div
+                    key={row}
+                    className="absolute left-0 -translate-x-1/2 -translate-y-1/2"
+                    style={{ top: rowGripPositions[index] }}
+                  >
+                    {axisHandle("row", row, index)}
+                  </div>
+                )),
+                rowGripLayer,
+              )}
           </DndContext>
         </TableScrollArea>
+        {editable && (
+          <div
+            ref={setRowGripLayer}
+            data-table-row-grips=""
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-0"
+          />
+        )}
       </div>
     </BlockLayout>
   );
@@ -879,7 +928,6 @@ function TableRow(props: {
   columns: readonly string[];
   alignments: readonly string[];
   header: boolean;
-  rowHandle?: React.ReactNode;
   dropEdge?: DropEdge;
   dropColumn?: string;
   columnDropEdge?: DropEdge;
@@ -926,7 +974,6 @@ function TableRow(props: {
           columnHandle={props.columnHandle?.(column, i)}
           label={`Row ${props.rowIndex + 1}, column ${i + 1}`}
           alignment={props.alignments[i]}
-          rowHandle={i === 0 ? props.rowHandle : undefined}
           dropEdge={
             props.dropEdge ??
             (column === props.dropColumn ? props.columnDropEdge : undefined)

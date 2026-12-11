@@ -158,17 +158,15 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     expect(scrollport.className).not.toContain("clip-path");
     await scrollTo(4);
     expect(edges()).toEqual(["left", "right"]);
-    expect(scrollport.className).toContain("clip-path");
+    expect(scrollport.className).not.toContain("clip-path");
     expect(
       node.querySelector('[data-scroll-edge="left"]')?.classList,
     ).toContain("left-0");
     await scrollTo(125);
     expect(edges()).toEqual(["left", "right"]);
-    expect(scrollport.style.getPropertyValue("--table-scroll-x")).toBe("125px");
     await scrollTo(250);
     expect(edges()).toEqual(["left"]);
     await scrollTo(0);
-    expect(scrollport.style.getPropertyValue("--table-scroll-x")).toBe("0px");
     const table = node.querySelector("table")!;
     const [firstRowFirstCell, firstRowSecondCell] = node.querySelectorAll("th");
     Object.defineProperty(table, "offsetWidth", { value: 250 });
@@ -184,6 +182,9 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       );
     });
     expect(activeLabel()).toBe("Row 1, column 2");
+    const rowGrip = node.querySelector('[aria-label="Row 1 options"]');
+    expect(rowGrip?.closest("[data-table-row-grips]")).toBeTruthy();
+    expect(scrollport.contains(rowGrip)).toBe(false);
     expect(
       Array.from(table.querySelectorAll("col"), (col) => col.style.width),
     ).toEqual(["100px", "150px"]);
