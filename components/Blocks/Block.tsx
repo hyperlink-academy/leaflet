@@ -124,14 +124,11 @@ export const Block = memo(function Block(
   let isMobile = useIsMobile();
   let { rep, undoManager } = useReplicache();
 
-  let { isLongPress, longPressHandlers } = useLongPress(() => {
-    if (isTextBlock[props.type]) return;
-    if (isLongPress.current) {
-      focusBlock(
-        { type: props.type, entityID: props.entityID, parent: props.parent },
-        { type: "start" },
-      );
-    }
+  let { longPressHandlers } = useLongPress(() => {
+    focusBlock(
+      { type: props.type, entityID: props.entityID, parent: props.parent },
+      { type: "start" },
+    );
   });
 
   // The dragged block and its whole subtree stay in place, dimmed, while the
@@ -215,7 +212,11 @@ export const Block = memo(function Block(
   return (
     <div
       {...(!props.preview
-        ? { ...mouseHandlers, ...longPressHandlers, ...bindSwipe() }
+        ? {
+            ...mouseHandlers,
+            ...(!isTextBlock[props.type] && longPressHandlers),
+            ...bindSwipe(),
+          }
         : {})}
       id={
         !props.preview ? elementId.block(props.entityID).container : undefined

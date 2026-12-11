@@ -1,9 +1,9 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
-import { EditorView } from "prosemirror-view";
+import { EditorView, type MarkViewConstructor } from "prosemirror-view";
 import { baseKeymap, toggleMark } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror";
@@ -32,7 +32,7 @@ import {
 } from "../TextBlock/schemaVersion";
 import { useCollabText } from "../TextBlock/useCollabText";
 import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
-import { revealCaretAfterKeyboard } from "./revealCaretAfterKeyboard";
+import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 import type { Node } from "prosemirror-model";
 
@@ -61,7 +61,8 @@ export type Navigation =
 export type CellCaret =
   | "start"
   | "end"
-  | { type: "top" | "bottom"; left: number };
+  | { type: "top" | "bottom"; left: number }
+  | { type: "point"; left: number; top: number };
 
 export function TableCellEditor(props: {
   cell: string;
@@ -83,6 +84,24 @@ export function TableCellEditor(props: {
     generation: props.generation,
     value: props.value,
   });
+  const markViews = useMemo<Record<string, MarkViewConstructor>>(() => {
+    const enabled = new Set(props.comments?.split(" ") ?? []);
+    return {
+      comment(mark) {
+        const dom = document.createElement("span");
+        const ids = (mark.attrs.commentID as string)
+          .split(" ")
+          .filter((id) => enabled.has(id));
+        if (ids.length) {
+          dom.className = "comment-anchor";
+          dom.dataset.commentId = ids.join(" ");
+        }
+        return { dom };
+      },
+    };
+  }, [props.comments]);
+  const latestMarkViews = useRef(markViews);
+  latestMarkViews.current = markViews;
   useLayoutEffect(() => {
     if (!mount.current) return;
     const history = new YUndoManager(yText, {
@@ -129,6 +148,7 @@ export function TableCellEditor(props: {
       plugins: [
         ySyncPlugin(yText),
         cursorPlugin,
+        revealCaretAfterKeyboard,
         commentDraftPlugin,
         keymap({
           Tab: () => latest.current.onNavigate("Tab"),
@@ -167,6 +187,7 @@ export function TableCellEditor(props: {
       { mount: mount.current },
       {
         state,
+        markViews: latestMarkViews.current,
         transformCopied: (slice) => stripFootnoteRefs(stripCommentMarks(slice)),
         attributes: {
           "aria-label": latest.current.label,
@@ -271,12 +292,17 @@ export function TableCellEditor(props: {
     }
     updateEditorState(view);
     props.editorRef.current = view;
-    view.dom.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     const caret = latest.current.caret;
+    if (typeof caret !== "object" || caret.type !== "point")
+      view.dom.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     const doc = view.state.doc;
     if (caret === "end" || typeof caret === "object") {
       const pos =
-        typeof caret === "object" ? positionAtEditorEdge(view, caret) : null;
+        typeof caret === "object"
+          ? caret.type === "point"
+            ? view.posAtCoords(caret)
+            : positionAtEditorEdge(view, caret)
+          : null;
       view.dispatch(
         view.state.tr.setSelection(
           pos
@@ -288,9 +314,7 @@ export function TableCellEditor(props: {
       );
     }
     view.focus();
-    const stopRevealingCaret = revealCaretAfterKeyboard(view);
     return () => {
-      stopRevealingCaret?.();
       history.off("stack-item-added", record);
       // Global undo callbacks still own the history after the view unmounts.
       if (props.editorRef.current === view) props.editorRef.current = null;
@@ -330,41 +354,18 @@ export function TableCellEditor(props: {
       });
   }, [props.editorRef, props.label, props.cell, props.generation]);
 
-  // Reinstall these mark views whenever the editor is recreated, even if its threads are unchanged.
   useLayoutEffect(() => {
-    const enabled = new Set(props.comments?.split(" ") ?? []);
-    props.editorRef.current?.setProps({
-      markViews: {
-        comment(mark) {
-          const dom = document.createElement("span");
-          const ids = (mark.attrs.commentID as string)
-            .split(" ")
-            .filter((id) => enabled.has(id));
-          if (ids.length) {
-            dom.className = "comment-anchor";
-            dom.dataset.commentId = ids.join(" ");
-          }
-          return { dom };
-        },
-      },
-    });
-  }, [
-    props.comments,
-    props.editorRef,
-    syncID,
-    yText,
-    cursorPlugin,
-    props.table,
-    rep,
-    undoManager,
-  ]);
+    const view = props.editorRef.current;
+    if (view && view.props.markViews !== markViews)
+      view.setProps({ markViews });
+  }, [props.editorRef, markViews]);
 
   return (
     <div className="relative min-h-5">
       {overlay}
       <div
         ref={mount}
-        className="tableCellEditor min-h-5 whitespace-pre-wrap outline-none"
+        className="tableCellEditor min-h-5 whitespace-pre-wrap outline-none [-webkit-touch-callout:default]"
       />
     </div>
   );

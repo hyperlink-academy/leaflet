@@ -38,6 +38,7 @@ import { ToggleWithLabel } from "components/Toggle";
 import { TableScrollArea } from "components/TableScrollArea";
 import { tableCellWidthSample } from "src/utils/tableCellWidthSample";
 import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
+import { hasNativeTextSelection } from "src/utils/prosemirror/hasNativeTextSelection";
 import { MoreOptionsTiny } from "components/Icons/MoreOptionsTiny";
 import { focusBlock } from "src/utils/focusBlock";
 import { useEntitySetContext } from "components/EntitySetProvider";
@@ -109,7 +110,7 @@ function TableCell(props: {
   canvas: boolean;
   editable: boolean;
   editorRef: React.RefObject<EditorView | null>;
-  activate: () => void;
+  activate: (caret: CellCaret) => void;
   navigate: (direction: Navigation) => boolean;
   paste: (grid: TableGrid | "too-large") => void;
 }) {
@@ -166,13 +167,21 @@ function TableCell(props: {
           return;
         e.preventDefault();
         e.stopPropagation();
-        flushSync(props.activate);
+        flushSync(() =>
+          props.activate({ type: "point", left: e.clientX, top: e.clientY }),
+        );
       }}
       onMouseDown={(e) => {
-        // A text selection that starts in a cell belongs to its editor.
-        if (props.editable && !e.shiftKey) e.stopPropagation();
+        if (!props.editable || e.shiftKey) return;
+        e.stopPropagation();
+        // A tap's compatibility mousedown must not focus the table frame
+        // before the click can focus the cell editor.
+        if (!props.active && !(e.target as Element).closest("button"))
+          e.preventDefault();
       }}
       onClick={(e) => {
+        const editor = props.active ? props.editorRef.current?.dom : null;
+        if (editor && (e.detail > 1 || hasNativeTextSelection(editor))) return;
         const comment = sheetComment(e);
         if (comment) {
           e.preventDefault();
@@ -187,7 +196,9 @@ function TableCell(props: {
           !(e.target as Element).closest("button")
         ) {
           e.preventDefault();
-          flushSync(props.activate);
+          flushSync(() =>
+            props.activate({ type: "point", left: e.clientX, top: e.clientY }),
+          );
         }
       }}
     >
@@ -369,7 +380,9 @@ export function TableBlock(
     const element = frame.current;
     if (!element) return;
     const focusCell = (event: Event) => {
-      const caret = (event as CustomEvent<Extract<CellCaret, object>>).detail;
+      const caret = (
+        event as CustomEvent<Extract<CellCaret, { type: "top" | "bottom" }>>
+      ).detail;
       const last = caret.type === "bottom";
       const row = last ? rows.at(-1) : rows[0];
       const tableRows = tableElement.current?.rows;
@@ -709,7 +722,7 @@ export function TableBlock(
       canvas={props.pageType === "canvas" || isBlockGroup(props.parent)}
       navigate={navigate}
       paste={(grid) => void paste(grid)}
-      activate={(column) => void activate({ row, column })}
+      activate={(column, caret) => activate({ row, column, caret })}
       ensure={(column) => {
         if (rep)
           void undoManager.withUndoGroup(() =>
@@ -939,7 +952,7 @@ function TableRow(props: {
   canvas: boolean;
   navigate: (direction: Navigation) => boolean;
   paste: (grid: TableGrid | "too-large") => void;
-  activate: (column: string) => void;
+  activate: (column: string, caret: CellCaret) => void;
   ensure: (column: string) => void;
 }) {
   const { currentColumn, cells } = props;
@@ -982,7 +995,7 @@ function TableRow(props: {
           active={currentColumn === column}
           caret={currentColumn === column ? props.caret : undefined}
           editable={props.editable}
-          activate={() => props.activate(column)}
+          activate={(caret) => props.activate(column, caret)}
           navigate={props.navigate}
           paste={props.paste}
           editorRef={props.editorRef}

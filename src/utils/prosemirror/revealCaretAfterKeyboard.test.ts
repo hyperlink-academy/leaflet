@@ -5,7 +5,7 @@ import { revealCaretAfterKeyboard } from "./revealCaretAfterKeyboard";
 
 vi.mock("src/utils/isDevice", () => ({ isIOS: () => true }));
 
-test("reveals a cell caret after the keyboard resizes and pans the viewport", () => {
+test("reveals the caret after keyboard changes and leaves native selections alone", () => {
   vi.useFakeTimers();
   vi.stubGlobal("innerHeight", 800);
   const viewport = Object.assign(new EventTarget(), {
@@ -14,7 +14,7 @@ test("reveals a cell caret after the keyboard resizes and pans the viewport", ()
     scale: 1,
   });
   vi.stubGlobal("visualViewport", viewport);
-  const page = document.createElement("div");
+  const page = document.body.appendChild(document.createElement("div"));
   page.className = "pageScrollWrapper";
   Object.defineProperties(page, {
     clientHeight: { value: 400 },
@@ -22,41 +22,61 @@ test("reveals a cell caret after the keyboard resizes and pans the viewport", ()
   });
   page.getBoundingClientRect = () => new DOMRect(0, 0, 360, 900);
   const dom = page.appendChild(document.createElement("div"));
-  const hasFocus = vi.fn(() => true);
+  const word = dom.appendChild(document.createTextNode("select this"));
   const coordsAtPos = vi.fn(() => ({
     top: 610 - page.scrollTop,
     bottom: 630 - page.scrollTop,
   }));
   const view = {
     dom,
-    hasFocus,
+    hasFocus: () => document.activeElement === dom,
     coordsAtPos,
-    state: { selection: { head: 8 } },
+    state: { selection: { head: 8, empty: true } },
   } as unknown as EditorView;
-  const stop = revealCaretAfterKeyboard(view);
-  const flushLayout = () => {
+  dom.tabIndex = 0;
+  const pluginView = revealCaretAfterKeyboard.spec.view!(view);
+  function flushLayout() {
     vi.advanceTimersToNextFrame();
     vi.advanceTimersToNextFrame();
-  };
+  }
 
   try {
+    dom.focus();
     flushLayout();
     expect(page.scrollTop).toBe(0);
     viewport.height = 400;
     viewport.dispatchEvent(new Event("resize"));
     viewport.offsetTop = 80;
     viewport.dispatchEvent(new Event("scroll"));
+    // Safari can update the native range before ProseMirror reads it.
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(word, 0, word, 6);
+    flushLayout();
+    expect(coordsAtPos).not.toHaveBeenCalled();
+    expect(page.scrollTop).toBe(0);
+    expect(selection.toString()).toBe("select");
+
+    selection.collapse(word, 6);
+    viewport.dispatchEvent(new Event("resize"));
     flushLayout();
     expect(coordsAtPos).toHaveBeenCalledWith(8);
     expect(page.scrollTop).toBe(158);
 
-    hasFocus.mockReturnValue(false);
     viewport.offsetTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+    dom.dispatchEvent(new Event("touchstart"));
+    viewport.dispatchEvent(new Event("scroll"));
+    flushLayout();
+    expect(page.scrollTop).toBe(158);
+    dom.dispatchEvent(new Event("touchend"));
+
+    dom.blur();
     viewport.dispatchEvent(new Event("scroll"));
     flushLayout();
     expect(page.scrollTop).toBe(158);
   } finally {
-    stop?.();
+    pluginView.destroy?.();
+    page.remove();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }

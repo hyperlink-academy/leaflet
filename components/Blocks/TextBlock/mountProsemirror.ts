@@ -33,6 +33,8 @@ import { stripCommentMarks } from "./stripCommentMarks";
 import { useCollabText } from "./useCollabText";
 import { useIsLimited } from "./useIsLimited";
 import { cutWithFootnotes } from "./cutWithFootnotes";
+import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
+import { hasNativeTextSelection } from "src/utils/prosemirror/hasNativeTextSelection";
 
 // The comment anchor under an event's target and its comment IDs; null when
 // there is none. Anchors can carry several IDs since overlapping comments
@@ -86,6 +88,7 @@ export function useMountProsemirror({
       plugins: [
         ySyncPlugin(value),
         cursorPlugin,
+        revealCaretAfterKeyboard,
         keymap(km),
         inputrules(propsRef, repRef, rep.undoManager, openMentionAutocomplete),
         keymap(baseKeymap),
@@ -112,11 +115,13 @@ export function useMountProsemirror({
           // click event rather than in handleClickOn: popup blockers trust
           // window.open from a click handler, and ProseMirror cancels its
           // click handling when the mouse moves >4px between down and up.
-          click: (_view, event) => {
+          click: (view, event) => {
             if (!(event.metaKey || event.ctrlKey)) {
               let target = commentAnchor(event);
               // Read-only viewers don't see comments, so anchors are inert
               if (target && propsRef.current.entity_set.permissions.write) {
+                if (event.detail > 1 || hasNativeTextSelection(view.dom))
+                  return false;
                 let { anchor, commentIDs } = target;
                 let isDesktop = window.matchMedia(
                   "(min-width: 1280px)",

@@ -61,17 +61,18 @@ export function useVisualViewport(): VisualViewportState {
 }
 
 export function ViewportSizeLayout(props: { children: React.ReactNode }) {
-  let { height, difference, offsetTop, scale } = useVisualViewport();
+  const { height, difference, offsetTop, scale } = useVisualViewport();
   const resized = isIOS() && difference > 0 && height > 0;
-  // Safari can pan the visual viewport to a focused input without resizing it.
-  const pan = resized && scale === 1 ? Math.max(0, offsetTop) : 0;
+  const pan = scale === 1 ? Math.max(0, offsetTop) : 0;
   return (
     <div
       className="viewportSizeLayout"
       style={{
-        height: resized ? height + 10 : "calc(100% + env(safe-area-inset-top))",
-        position: pan ? "relative" : undefined,
-        top: pan || undefined,
+        // Keep the footer at the visual viewport's bottom without moving the
+        // document out from under a native selection gesture.
+        height: resized
+          ? height + pan + 10
+          : "calc(100% + env(safe-area-inset-top))",
       }}
     >
       {props.children}

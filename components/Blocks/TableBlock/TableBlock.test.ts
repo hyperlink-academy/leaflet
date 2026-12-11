@@ -110,13 +110,16 @@ vi.mock("./TableCellEditor", () => ({
   TableCellEditor: ({
     label,
     onNavigate,
+    caret,
   }: {
     label: string;
     onNavigate: (key: string) => boolean;
+    caret?: { type: string; left: number; top: number };
   }) =>
     h("div", {
       tabIndex: 0,
       "aria-label": label,
+      "data-caret": JSON.stringify(caret),
       ref: (node: HTMLElement | null) => {
         node?.focus();
       },
@@ -240,6 +243,38 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       );
     });
     expect(table.querySelectorAll("col")).toHaveLength(0);
+
+    // Keep native touch scrolling on pointerdown, then handle the tap without
+    // allowing the compatibility mousedown to focus the table frame first.
+    await act(async () => {
+      const press = Object.assign(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        { pointerType: "touch" },
+      );
+      expect(firstRowFirstCell.dispatchEvent(press)).toBe(true);
+      expect(activeLabel()).toBeNull();
+      const mouseDown = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(firstRowFirstCell.dispatchEvent(mouseDown)).toBe(false);
+      firstRowFirstCell.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 25,
+          clientY: 45,
+        }),
+      );
+    });
+    expect(activeLabel()).toBe("Row 1, column 1");
+    expect(
+      JSON.parse(document.activeElement!.getAttribute("data-caret")!),
+    ).toEqual({
+      type: "point",
+      left: 25,
+      top: 45,
+    });
   } finally {
     await act(async () => root.unmount());
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
