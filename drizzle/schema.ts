@@ -719,6 +719,7 @@ export const publication_memberships = pgTable("publication_memberships", {
 			foreignColumns: [publication_membership_tiers.id, publication_membership_tiers.publication],
 			name: "publication_memberships_tier_publication_fkey"
 		}),
+		stripe_invoice_id_key: uniqueIndex("publication_memberships_stripe_invoice_id_key").on(table.stripe_invoice_id),
 		stripe_subscription_id_key: uniqueIndex("publication_memberships_stripe_subscription_id_key").on(table.stripe_subscription_id),
 	}
 });
