@@ -12,7 +12,7 @@ import type { Fact } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
 import type { FilterAttributes } from "src/replicache/attributes";
 import { buildTableGraph } from "src/replicache/table";
-import { parseTableElement } from "./tableClipboard";
+import { parseTableElement, type TableImport } from "./tableClipboard";
 import {
   mergeAndNestFlattenedLists,
   normalizePastedHTML,
@@ -90,6 +90,40 @@ export function buildBlocksFromPasteHTML(
   return buildBlocksFromElements(parsePasteHTMLToElements(html), opts);
 }
 
+export function buildTableBlock(
+  grid: TableImport,
+  { parent, permission_set }: { parent: string; permission_set: string },
+): BuildResult {
+  const result = emptyBuildResult();
+  if (grid === "too-large") return { ...result, tableTooLarge: true };
+  if (!grid) return result;
+  const entityID = v7();
+  const axis = () => ({ entityID: v7(), factID: v7() });
+  const graph = buildTableGraph({
+    ...grid,
+    table: entityID,
+    rows: Array.from({ length: grid.values.length }, axis),
+    columns: Array.from({ length: grid.values[0].length }, axis),
+  });
+  result.blocks.push({
+    entityID,
+    parent,
+    type: "table",
+    facts: [
+      {
+        entity: entityID,
+        attribute: "block/type",
+        data: { type: "block-type-union", value: "table" },
+      },
+      ...graph.facts,
+    ],
+  });
+  result.extraEntities.push(
+    ...graph.entities.map((entityID) => ({ entityID, permission_set })),
+  );
+  return result;
+}
+
 function buildBlockFromHTML(
   child: Element,
   opts: {
@@ -101,36 +135,8 @@ function buildBlockFromHTML(
   const { parent, permission_set, listStyle } = opts;
   const result = emptyBuildResult();
 
-  if (child.tagName === "TABLE") {
-    const grid = parseTableElement(child as HTMLTableElement);
-    if (grid === "too-large") return { ...result, tableTooLarge: true };
-    if (!grid) return result;
-    const entityID = v7();
-    const axis = () => ({ entityID: v7(), factID: v7() });
-    const graph = buildTableGraph({
-      ...grid,
-      table: entityID,
-      rows: Array.from({ length: grid.values.length }, axis),
-      columns: Array.from({ length: grid.values[0].length }, axis),
-    });
-    result.blocks.push({
-      entityID,
-      parent,
-      type: "table",
-      facts: [
-        {
-          entity: entityID,
-          attribute: "block/type",
-          data: { type: "block-type-union", value: "table" },
-        },
-        ...graph.facts,
-      ],
-    });
-    result.extraEntities.push(
-      ...graph.entities.map((entityID) => ({ entityID, permission_set })),
-    );
-    return result;
-  }
+  if (child.tagName === "TABLE")
+    return buildTableBlock(parseTableElement(child as HTMLTableElement), opts);
 
   if (child.tagName === "UL" || child.tagName === "OL") {
     const childListStyle = child.tagName === "OL" ? "ordered" : "unordered";

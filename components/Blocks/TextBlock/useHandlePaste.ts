@@ -13,7 +13,6 @@ import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { addImage, prepareImage } from "src/utils/addImage";
 import { BlockProps } from "../Block";
 import { focusBlock } from "src/utils/focusBlock";
-import { useUIState } from "src/useUIState";
 import { useEntitySetContext } from "components/EntitySetProvider";
 import { v7 } from "uuid";
 import { Replicache } from "replicache";
@@ -24,7 +23,9 @@ import { UndoManager } from "src/undoManager";
 import type { FactInput } from "src/replicache/mutations";
 import {
   buildBlocksFromElements,
+  buildTableBlock,
   parsePasteHTMLToElements,
+  type BuildResult,
   type BlockType,
   type BuiltBlock,
 } from "src/utils/paste/htmlToBlocks";
@@ -37,7 +38,6 @@ import { parseTableClipboard } from "src/utils/paste/tableClipboard";
 import { MAX_TABLE_CELLS } from "src/replicache/table";
 import { useToaster } from "components/Toast";
 import { focusNewTable } from "../TableBlock";
-import { flushPendingTextWrites } from "./useCollabText";
 
 export const useHandlePaste = (
   entityID: string,
@@ -121,44 +121,26 @@ export const useHandlePaste = (
           type: "error",
           content: `Tables can have up to ${MAX_TABLE_CELLS.toLocaleString()} cells.`,
         });
+      const pasteContext = {
+        rep,
+        undoManager,
+        entity_set,
+        propsRef,
+        pasteParent: groupEntity ?? (listData ? listData.parent : parent),
+        position: pastePosition,
+        nextPosition: pasteNextPosition,
+        prepareParent,
+        showTooLarge,
+      };
       if (grid) {
         e.preventDefault();
-        if (grid === "too-large") {
-          showTooLarge();
-          return true;
-        }
-        const current = propsRef.current;
-        const empty = !editorState.editor.doc.firstChild?.content.size;
-        const table = empty ? current.entityID : v7();
-        const tableParent = empty
-          ? parent
-          : groupEntity ?? listData?.parent ?? parent;
-        const axis = () => ({ entityID: v7(), factID: v7() });
-        void (async () => {
-          await flushPendingTextWrites();
-          focusNewTable(table);
-          await undoManager.withUndoGroup(async () => {
-            if (!empty) await prepareParent?.();
-            await rep.mutate.createTable({
-              ...grid,
-              parent: tableParent,
-              table,
-              permission_set: entity_set.set,
-              tableFactID: v7(),
-              position: empty
-                ? ""
-                : generateKeyBetween(pastePosition, pasteNextPosition),
-              existingBlock: empty,
-              rows: Array.from({ length: grid.values.length }, axis),
-              columns: Array.from({ length: grid.values[0].length }, axis),
-            });
-          });
-          useUIState
-            .getState()
-            .focusAndSelectBlock({ entityID: table, parent: tableParent });
-        })().catch(() =>
-          toast({ type: "error", content: "Couldn’t paste table." }),
-        );
+        void bulkPaste({
+          ...pasteContext,
+          result: buildTableBlock(grid, {
+            parent: pasteContext.pasteParent,
+            permission_set: entity_set.set,
+          }),
+        });
         return true;
       }
 
@@ -254,16 +236,11 @@ export const useHandlePaste = (
             }),
           ).then(() =>
             bulkPaste({
-              children,
-              rep,
-              undoManager,
-              entity_set,
-              propsRef,
-              pasteParent: groupEntity ?? (listData ? listData.parent : parent),
-              position: pastePosition,
-              nextPosition: pasteNextPosition,
-              prepareParent,
-              showTooLarge,
+              ...pasteContext,
+              result: buildBlocksFromElements(children, {
+                parent: pasteContext.pasteParent,
+                permission_set: entity_set.set,
+              }),
             }),
           );
         }
@@ -369,7 +346,7 @@ export const useHandlePaste = (
 };
 
 async function bulkPaste({
-  children,
+  result,
   rep,
   undoManager,
   entity_set,
@@ -380,7 +357,7 @@ async function bulkPaste({
   prepareParent,
   showTooLarge,
 }: {
-  children: HTMLElement[];
+  result: BuildResult;
   rep: Replicache<ReplicacheMutators>;
   undoManager: UndoManager;
   entity_set: { set: string };
@@ -393,10 +370,6 @@ async function bulkPaste({
   prepareParent?: () => Promise<void>;
   showTooLarge: () => void;
 }) {
-  let result = buildBlocksFromElements(children, {
-    parent: pasteParent,
-    permission_set: entity_set.set,
-  });
   if (result.tableTooLarge) {
     showTooLarge();
     return;
@@ -423,6 +396,13 @@ async function bulkPaste({
       type: firstBuilt.type,
     };
   }
+  // An empty block turns into a pasted table rather than leaving a blank line
+  // above it.
+  const adopt =
+    firstBuilt?.type === "table" &&
+    firstBuilt.parent === pasteParent &&
+    !useEditorStates.getState().editorStates[propsRef.current.entityID]?.editor
+      .doc.firstChild?.content.size;
 
   // When active reuse drops the first built block, fan its non-content facts
   // out to the active block: alignment, text-size, list metadata, and any
@@ -430,7 +410,7 @@ async function bulkPaste({
   // pointed at firstBuilt as their parent get re-pointed at the active block.
   let bulkBlocks: BuiltBlock[];
   const reuseFacts: FactInput[] = [];
-  if (activeReuse) {
+  if (activeReuse || adopt) {
     const droppedID = firstBuilt.entityID;
     const activeID = propsRef.current.entityID;
     bulkBlocks = result.blocks
@@ -443,7 +423,10 @@ async function bulkPaste({
         reuseFacts.push(f);
         continue;
       }
-      if (f.attribute === "block/type" || f.attribute === "block/text")
+      if (
+        f.attribute === "block/text" ||
+        (f.attribute === "block/type" && !adopt)
+      )
         continue;
       const remapped: FactInput = { ...f, entity: activeID };
       reuseFacts.push(remapped);
@@ -490,7 +473,6 @@ async function bulkPaste({
       });
     }
   }
-  allFacts.push(...reuseFacts);
 
   // Apply active-block reuse via the live editor BEFORE committing the bulk
   // payload so the user sees the absorbed content immediately. The Replicache
@@ -529,6 +511,7 @@ async function bulkPaste({
     allFacts.ignoreUndo = true;
     if (entities.length > 0) await rep.mutate.createEntity(entities);
     if (allFacts.length > 0) await rep.mutate.assertFact(allFacts);
+    if (reuseFacts.length > 0) await rep.mutate.assertFact(reuseFacts);
 
     if (activeReuseUndo) {
       const { oldEditorState, newEditorState } = activeReuseUndo;
@@ -590,25 +573,16 @@ async function bulkPaste({
   }
 
   // Cursor placement: focus the end of the last bulk-added block, or the
-  // active block if reuse absorbed everything.
-  const lastBulk = bulkBlocks[bulkBlocks.length - 1];
-  if (lastBulk) {
-    focusBlock(
-      {
-        entityID: lastBulk.entityID,
-        type: lastBulk.type,
-        parent: lastBulk.parent,
-      },
-      { type: "end" },
-    );
-  } else if (activeReuse) {
-    focusBlock(
-      {
-        entityID: propsRef.current.entityID,
-        type: activeReuse.type,
-        parent: propsRef.current.parent,
-      },
-      { type: "end" },
-    );
-  }
+  // active block if it absorbed everything.
+  const absorbed = activeReuse ?? (adopt ? firstBuilt : null);
+  const last =
+    bulkBlocks.at(-1) ??
+    (absorbed && {
+      entityID: activeID,
+      type: absorbed.type,
+      parent: propsRef.current.parent,
+    });
+  if (!last) return;
+  if (last.type === "table") focusNewTable(last.entityID);
+  focusBlock(last, { type: "end" });
 }
