@@ -37,7 +37,6 @@ import { addGalleryImages } from "../ImageGalleryBlock/addGalleryImages";
 import { parseTableClipboard } from "src/utils/paste/tableClipboard";
 import { MAX_TABLE_CELLS } from "src/replicache/table";
 import { useToaster } from "components/Toast";
-import { focusNewTable } from "../TableBlock";
 
 export const useHandlePaste = (
   entityID: string,
@@ -583,6 +582,8 @@ async function bulkPaste({
       parent: propsRef.current.parent,
     });
   if (!last) return;
-  if (last.type === "table") focusNewTable(last.entityID);
-  focusBlock(last, { type: "end" });
+  focusBlock(
+    last,
+    last.type === "table" ? { type: "top", left: -Infinity } : { type: "end" },
+  );
 }

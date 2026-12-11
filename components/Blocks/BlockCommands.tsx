@@ -46,7 +46,6 @@ import { ReplySmall } from "components/Icons/ReplySmall";
 import { HelpSmall } from "components/Icons/HelpSmall";
 import { LAST_USED_CODE_LANGUAGE_KEY } from "src/utils/codeLanguageStorage";
 import { getPageBlocks } from "src/replicache/getBlocks";
-import { focusNewTable } from "./TableBlock";
 import { BlockTableSmall } from "components/Icons/BlockTableSmall";
 
 type Props = {
@@ -315,7 +314,6 @@ export const blockCommands: Command[] = [
     alternateNames: ["grid", "spreadsheet"],
     onSelect: async (rep, props, um) => {
       const table = props.entityID ?? v7();
-      focusNewTable(table);
       const rows = Array.from({ length: 3 }, () => ({
         entityID: v7(),
         factID: v7(),
@@ -342,10 +340,10 @@ export const blockCommands: Command[] = [
           columns,
         });
       });
-      useUIState.getState().focusAndSelectBlock({
-        entityID: table,
-        parent: props.parent,
-      });
+      focusBlock(
+        { entityID: table, type: "table", parent: props.parent },
+        { type: "top", left: -Infinity },
+      );
     },
   },
   {

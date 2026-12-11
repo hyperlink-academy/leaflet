@@ -56,6 +56,7 @@ import {
   type CellCaret,
   type Navigation,
 } from "./TableCellEditor";
+import { focusTableCell, usePendingTableFocus } from "./pendingFocus";
 import { useTablePresence } from "./useTablePresence";
 import {
   captureTableDragPreview,
@@ -76,11 +77,6 @@ type AxisTarget = { axis: Axis; entity: string };
 const menuClass =
   "min-w-44 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto";
 const newAxis = () => ({ entityID: v7(), factID: v7() });
-const pendingFocus = new Set<string>();
-
-export function focusNewTable(table: string) {
-  pendingFocus.add(table);
-}
 
 const CellText = memo(function CellText({
   value,
@@ -261,7 +257,6 @@ export function TableBlock(
   const { permissions, set } = useEntitySetContext();
   const { rep, undoManager } = useReplicache();
   const [active, setActive] = useState<Address | null>(null);
-  const [pendingCell, setPendingCell] = useState<Address | null>(null);
   const [context, setContext] = useState<Address | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -390,58 +385,34 @@ export function TableBlock(
     return () => observer.disconnect();
   }, [locked]);
 
+  const pendingFocus = usePendingTableFocus((s) => s[table]);
   useEffect(() => {
-    if (
-      !editable ||
-      !selected ||
-      !rep ||
-      !rows[0] ||
-      !columns[0] ||
-      !pendingFocus.delete(table)
-    )
-      return;
-    activate({ row: rows[0], column: columns[0] });
-  }, [editable, selected, rep, rows[0], columns[0], table]);
-
-  useEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    const focusCell = (event: Event) => {
-      const caret = (
-        event as CustomEvent<Extract<CellCaret, { type: "top" | "bottom" }>>
-      ).detail;
-      const last = caret.type === "bottom";
+    if (!pendingFocus || !selected || !editable || !rep) return;
+    let address: Address | undefined;
+    if ("row" in pendingFocus) {
+      if (
+        rows.includes(pendingFocus.row) &&
+        columns.includes(pendingFocus.column)
+      )
+        address = pendingFocus;
+    } else {
+      const last = pendingFocus.type === "bottom";
       const row = last ? rows.at(-1) : rows[0];
       const tableRows = tableElement.current?.rows;
       const edgeRow = tableRows?.[last ? tableRows.length - 1 : 0];
       const index = Array.from(edgeRow?.cells ?? []).findIndex(
-        (cell) => caret.left < cell.getBoundingClientRect().right,
+        (cell) => pendingFocus.left < cell.getBoundingClientRect().right,
       );
       const column = index < 0 ? columns.at(-1) : columns[index];
-      if (row && column) activate({ row, column, caret });
-    };
-    element.addEventListener("leaflet:focus-table-cell", focusCell);
-    return () =>
-      element.removeEventListener("leaflet:focus-table-cell", focusCell);
-  }, [rows, columns, editable, rep, props.parent, table, locked]);
-
-  useEffect(() => {
-    if (
-      !selected ||
-      !pendingCell ||
-      !rows.includes(pendingCell.row) ||
-      !columns.includes(pendingCell.column)
-    )
-      return;
-    setPendingCell(null);
-    activate(pendingCell);
-  }, [pendingCell, selected, rows, columns]);
-
-  useEffect(() => {
-    if (!selected || !editable) {
-      setActive(null);
-      setPendingCell(null);
+      if (row && column) address = { row, column, caret: pendingFocus };
     }
+    if (!address) return;
+    focusTableCell(table, undefined);
+    activate(address);
+  }, [pendingFocus, selected, editable, rep, rows, columns]);
+
+  useEffect(() => {
+    if (!selected || !editable) setActive(null);
   }, [selected, editable]);
 
   useEffect(() => {
@@ -494,7 +465,7 @@ export function TableBlock(
       ),
     );
     if (added)
-      setPendingCell({
+      focusTableCell(table, {
         row: axis === "row" ? item.entityID : contextRow,
         column: axis === "column" ? item.entityID : focusColumn,
       });

@@ -7,6 +7,7 @@ import { useEditorStates } from "src/state/useEditorState";
 import { scrollIntoViewIfNeeded } from "./scrollIntoViewIfNeeded";
 import { getPosAtCoordinates } from "./getCoordinatesInTextarea";
 import { flushSync } from "react-dom";
+import { focusTableCell } from "components/Blocks/TableBlock/pendingFocus";
 import { positionAtEditorEdge } from "./prosemirror/positionAtEditorEdge";
 
 export function focusBlock(
@@ -22,16 +23,13 @@ export function focusBlock(
     false,
   );
   if (block.type === "table") {
-    const table = document
-      .getElementById(elementId.block(block.entityID).container)
-      ?.querySelector<HTMLElement>("[data-table-block]");
-    if (position.type === "top" || position.type === "bottom") {
-      table?.dispatchEvent(
-        new CustomEvent("leaflet:focus-table-cell", {
-          detail: position,
-        }),
-      );
-    } else table?.focus({ preventScroll: true });
+    if (position.type === "top" || position.type === "bottom")
+      focusTableCell(block.entityID, position);
+    else
+      document
+        .getElementById(elementId.block(block.entityID).container)
+        ?.querySelector<HTMLElement>("[data-table-block]")
+        ?.focus({ preventScroll: true });
     return true;
   }
   if (block.type === "math" || block.type === "code") {
