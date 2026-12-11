@@ -312,7 +312,7 @@ const STEPS: Step[] = [
     section: "Data",
     title: "Migration: rename + billing + invoice id",
     files: [
-      "supabase/migrations/20261123000000_one_time_membership_tiers.sql",
+      "supabase/migrations/20261211000000_one_time_membership_tiers.sql",
       "supabase/database.types.ts",
       "drizzle/schema.ts",
     ],
