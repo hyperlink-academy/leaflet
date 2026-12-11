@@ -12,8 +12,7 @@ import { useUIState } from "src/useUIState";
 import { TableBlock } from "./index";
 
 let awareness: Awareness | undefined;
-const { setTableHeaderRow, assertFact, editTableAxis } = vi.hoisted(() => ({
-  setTableHeaderRow: vi.fn(async () => {}),
+const { assertFact, editTableAxis } = vi.hoisted(() => ({
   assertFact: vi.fn(async () => {}),
   editTableAxis: vi.fn(async () => {}),
 }));
@@ -60,7 +59,7 @@ vi.mock("components/Menu", () => ({
   RadioMenuItem: () => null,
 }));
 vi.mock("src/replicache", () => {
-  const rep = { mutate: { setTableHeaderRow, assertFact, editTableAxis } };
+  const rep = { mutate: { assertFact, editTableAxis } };
   return {
     useReplicache: () => ({
       rep,
@@ -202,9 +201,10 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     await act(async () => {
       toggles.forEach((button) => button.click());
     });
-    expect(setTableHeaderRow).toHaveBeenCalledWith({
-      table: "table",
-      enabled: false,
+    expect(assertFact).toHaveBeenCalledWith({
+      entity: "table",
+      attribute: "table/header-row",
+      data: { type: "boolean", value: false },
     });
     expect(assertFact).toHaveBeenCalledWith({
       entity: "table",

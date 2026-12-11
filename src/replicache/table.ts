@@ -64,7 +64,7 @@ export function readTable(table: string, scan: SyncScan) {
     rows,
     columns,
     cell: (row: string, column: string) => cells.get(row)?.get(column),
-    header: !!rows[0] && first(table, "table/header-row")?.value === rows[0],
+    header: !!rows[0] && first(table, "table/header-row")?.value !== false,
     striped: first(table, "table/style")?.value === "striped",
     borders: first(table, "table/borders")?.value !== false,
     alignments: columns.map(
@@ -136,12 +136,11 @@ export function buildTableGraph(input: TableGraphInput) {
   const { table, rows, columns } = input;
   const entities: string[] = [];
   const facts: FactInput[] = [];
-  if (input.header !== false && rows[0])
+  if (input.header === false)
     facts.push({
-      id: v5("header-row", table),
       entity: table,
       attribute: "table/header-row",
-      data: { type: "reference", value: rows[0].entityID },
+      data: { type: "boolean", value: false },
     });
   if (input.style === "striped")
     facts.push({

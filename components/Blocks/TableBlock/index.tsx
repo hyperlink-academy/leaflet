@@ -784,7 +784,11 @@ export function TableBlock(
               toggle={header}
               onToggle={() =>
                 void undoManager.withUndoGroup(() =>
-                  rep.mutate.setTableHeaderRow({ table, enabled: !header }),
+                  rep.mutate.assertFact({
+                    entity: table,
+                    attribute: "table/header-row",
+                    data: { type: "boolean", value: !header },
+                  }),
                 )
               }
             />

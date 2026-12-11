@@ -504,8 +504,12 @@ const editTableAxis: Mutation<
   const entries = await tableAxis(table, axis, ctx);
   const other = await tableAxis(table, axis === "row" ? "column" : "row", ctx);
   if (!entries.length || !other.length) return;
-  const [header] =
-    axis === "row" ? await ctx.scanIndex.eav(table, "table/header-row") : [];
+  // The header is always the first row, so it can't be moved or have a row
+  // inserted above it.
+  const header =
+    axis === "row" &&
+    (await ctx.scanIndex.eav(table, "table/header-row"))[0]?.data.value !==
+      false;
   const order = entries.map((fact) => ({
     entityID: fact.data.value,
     factID: fact.id,
@@ -522,7 +526,7 @@ const editTableAxis: Mutation<
       : order.length - 1;
     if (anchorIndex < 0) return;
     const index = anchorIndex + (change.before ? 0 : 1);
-    if (index === 0 && header?.data.value === order[0].entityID) return;
+    if (index === 0 && header) return;
     const source = change.duplicate;
     const sourceRow =
       source && axis === "row" ? await tableRowCells(source, ctx) : null;
@@ -591,8 +595,7 @@ const editTableAxis: Mutation<
     if (
       destination < 0 ||
       destination === index ||
-      header?.data.value === change.entity ||
-      header?.data.value === change.target
+      (header && (index === 0 || destination === 0))
     )
       return;
     const [moving] = order.splice(index, 1);
@@ -603,17 +606,6 @@ const editTableAxis: Mutation<
 
   if (entries.length === 1) return;
   if (axis === "row") {
-    if (header?.data.value === change.entity) {
-      const replacement = order.find(
-        (item) => item.entityID !== change.entity,
-      )!;
-      await ctx.assertFact({
-        id: header.id,
-        entity: table,
-        attribute: "table/header-row",
-        data: { type: "reference", value: replacement.entityID },
-      });
-    }
     await deleteTableRowEntity(change.entity, ctx);
   } else {
     for (const row of other) {
@@ -745,25 +737,6 @@ const pasteTableGrid: Mutation<
       await deleteTableCellComments(cell, ctx);
     }
   }
-};
-
-const setTableHeaderRow: Mutation<{ table: string; enabled: boolean }> = async (
-  args,
-  ctx,
-) => {
-  const [existing] = await ctx.scanIndex.eav(args.table, "table/header-row");
-  if (!args.enabled) {
-    if (existing) await ctx.retractFact(existing.id);
-    return;
-  }
-  const [first] = await tableAxis(args.table, "row", ctx);
-  if (first)
-    await ctx.assertFact({
-      id: existing?.id ?? v5("header-row", args.table),
-      entity: args.table,
-      attribute: "table/header-row",
-      data: { type: "reference", value: first.data.value },
-    });
 };
 
 const setTableColumnAlignment: Mutation<{
@@ -2117,7 +2090,6 @@ export const mutations = {
   editTableAxis,
   ensureTableCell,
   pasteTableGrid,
-  setTableHeaderRow,
   setTableColumnAlignment,
   addCanvasBlock,
   groupCanvasBlock,

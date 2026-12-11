@@ -584,7 +584,7 @@ const TableBlockAttributes = {
     cardinality: "many",
   },
   "table/header-row": {
-    type: "reference",
+    type: "boolean",
     cardinality: "one",
   },
   "table/style": {
