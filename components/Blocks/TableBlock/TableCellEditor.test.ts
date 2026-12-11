@@ -20,7 +20,7 @@ const undoManager = createUndoManager();
 vi.mock("src/replicache", () => {
   const rep = {
     mutate: {
-      editTableCellText: persisted,
+      assertFact: persisted,
       deleteEditorComment: deleteComment,
     },
   };

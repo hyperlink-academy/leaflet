@@ -766,24 +766,6 @@ const pasteTableGrid: Mutation<
   }
 };
 
-// Writes are merged into the stored Yjs doc; a cell that was deleted (no
-// column reference) is skipped so a late flush can't resurrect its text.
-const editTableCellText: Mutation<{
-  texts: { cell: string; value: string }[];
-}> = async (args, ctx) => {
-  await ctx.prefetch?.(args.texts.map((t) => t.cell));
-  for (const { cell, value } of args.texts) {
-    const [column] = await ctx.scanIndex.eav(cell, "table/cell/column");
-    if (!column) continue;
-    await ctx.assertFact({
-      id: tableTextFactID(cell),
-      entity: cell,
-      attribute: "block/text",
-      data: { type: "text", value },
-    });
-  }
-};
-
 const setTableHeaderRow: Mutation<{ table: string; enabled: boolean }> = async (
   args,
   ctx,
@@ -2029,7 +2011,6 @@ async function createAuthoredEntity(
 const createEditorComment: Mutation<{
   commentEntityID: string;
   blockID: string;
-  tableCell?: boolean;
   permission_set: string;
   // Caller-generated so the client and server mint the same fact id for this
   // cardinality-many fact; undo retracts by id, and a diverged id leaves the
@@ -2042,10 +2023,6 @@ const createEditorComment: Mutation<{
   anchorEnd: number;
   content: string;
 }> = async (args, ctx) => {
-  if (args.tableCell) {
-    const [column] = await ctx.scanIndex.eav(args.blockID, "table/cell/column");
-    if (!column) return;
-  }
   await createAuthoredEntity(ctx, { ...args, entityID: args.commentEntityID });
   await ctx.assertFact({
     id: args.commentFactID,
@@ -2159,7 +2136,6 @@ export const mutations = {
   editTableAxis,
   ensureTableCell,
   pasteTableGrid,
-  editTableCellText,
   setTableHeaderRow,
   setTableColumnAlignment,
   addCanvasBlock,

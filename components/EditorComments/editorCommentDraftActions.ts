@@ -155,7 +155,6 @@ export async function submitEditorCommentDraft({
     await rep.mutate.createEditorComment({
       commentEntityID,
       blockID: draft.blockID,
-      tableCell: !!view.dom.dataset.tableCellId,
       permission_set: permissionSet,
       commentFactID: v7(),
       position,

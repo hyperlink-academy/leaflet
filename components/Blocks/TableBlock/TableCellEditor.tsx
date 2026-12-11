@@ -78,9 +78,7 @@ export function TableCellEditor(props: {
   const latest = useRef(props);
   latest.current = props;
   const { rep, undoManager } = useReplicache();
-  const { yText, cursorPlugin, overlay } = useCollabText(props.cell, {
-    tableCell: true,
-  });
+  const { yText, cursorPlugin, overlay } = useCollabText(props.cell);
   const markViews = useMemo<Record<string, MarkViewConstructor>>(() => {
     const enabled = new Set(props.comments?.split(" ") ?? []);
     return {
@@ -109,11 +107,11 @@ export function TableCellEditor(props: {
       if (useStaleClient.getState().stale) return;
       const doc = yText.doc!;
       stampDocSchemaVersion(doc);
-      await rep?.mutate.editTableCellText({
-        texts: [
-          { cell: props.cell, value: fromByteArray(encodeStateAsUpdate(doc)) },
-        ],
+      await rep?.mutate.assertFact({
         ignoreUndo: true,
+        entity: props.cell,
+        attribute: "block/text",
+        data: { type: "text", value: fromByteArray(encodeStateAsUpdate(doc)) },
       });
     };
     let groupingAnchorDeletion = false;

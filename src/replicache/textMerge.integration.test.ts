@@ -203,12 +203,14 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
       const rowIDs = [row, ...extraRows].map((r) => r.entityID);
       const columnIDs = [column, ...extraColumns].map((c) => c.entityID);
       await push((ctx) =>
-        mutations.editTableCellText(
-          {
-            texts: rowIDs.flatMap((r) =>
-              columnIDs.map((c) => ({ cell: tableCellID(r, c), value })),
-            ),
-          },
+        mutations.assertFact(
+          rowIDs.flatMap((r) =>
+            columnIDs.map((c) => ({
+              entity: tableCellID(r, c),
+              attribute: "block/text" as const,
+              data: { type: "text" as const, value },
+            })),
+          ),
           ctx,
         ),
       );
@@ -246,6 +248,18 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
       );
       expect(await cellCount()).toBe(MAX_TABLE_CELLS - rows);
       expect(await factValue(last)).toBeUndefined();
+      // An editor flush that lands after its cell was deleted is dropped.
+      await push((ctx) =>
+        mutations.assertFact(
+          {
+            entity: last,
+            attribute: "block/text",
+            data: { type: "text", value: createYjsText("late flush") },
+          },
+          ctx,
+        ),
+      );
+      expect(await factValue(last)).toBeUndefined();
     } finally {
       await pool.query('delete from entities where "set" = $1', [set]);
       await pool.query("delete from entity_sets where id = $1", [set]);
@@ -278,7 +292,14 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
       });
     const write = (clientID: string, value: string) =>
       push(clientID, (ctx) =>
-        mutations.editTableCellText({ texts: [{ cell, value }] }, ctx),
+        mutations.assertFact(
+          {
+            entity: cell,
+            attribute: "block/text",
+            data: { type: "text", value },
+          },
+          ctx,
+        ),
       );
     const plaintext = async () =>
       yjsUpdateToPlaintext((await factValue(cell))!);

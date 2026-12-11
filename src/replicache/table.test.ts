@@ -58,6 +58,13 @@ function observeText(...values: string[]) {
   return delta;
 }
 
+const cellText = (cell: string, value: string) => ({
+  ignoreUndo: true as const,
+  entity: cell,
+  attribute: "block/text" as const,
+  data: { type: "text" as const, value },
+});
+
 function testReplicache() {
   const undoManager = createUndoManager();
   let rep: Replicache<ReplicacheMutators>;
@@ -189,7 +196,6 @@ describe("table mutations", () => {
       await rep.mutate.createEditorComment({
         commentEntityID,
         blockID: cell,
-        tableCell: true,
         permission_set: permissionSet,
         commentFactID: v7(),
         position: "a0",
@@ -276,10 +282,9 @@ describe("table mutations", () => {
         extraColumns: [],
       });
       expect(yjsUpdateToPlaintext((await text())!)).toBe("pasted");
-      await rep.mutate.editTableCellText({
-        ignoreUndo: true,
-        texts: [{ cell, value: appendText((await text())!, " later") }],
-      });
+      await rep.mutate.assertFact(
+        cellText(cell, appendText((await text())!, " later")),
+      );
       await undoManager.undo();
       expect(yjsUpdateToPlaintext((await text())!)).toBe("before later");
       await undoManager.redo();
@@ -307,10 +312,7 @@ describe("table mutations", () => {
         extraColumns: [],
       });
       // A peer whose doc predates the paste flushes its full state.
-      await rep.mutate.editTableCellText({
-        ignoreUndo: true,
-        texts: [{ cell, value: appendText(before, "!") }],
-      });
+      await rep.mutate.assertFact(cellText(cell, appendText(before, "!")));
       // The peer's concurrent insert survives; the text it was typing into doesn't.
       const merged = yjsUpdateToPlaintext((await text())!);
       expect(merged).not.toContain("before");
@@ -346,7 +348,6 @@ describe("table mutations", () => {
       {
         commentEntityID,
         blockID: cell,
-        tableCell: true,
         permission_set: target.permission_set,
         commentFactID: v7(),
         position: "a0",
@@ -426,10 +427,7 @@ describe("table mutations", () => {
     );
     const first = tableCellID(rows[0].entityID, columns[0].entityID);
     const content = createYjsText("first");
-    await mutations.editTableCellText(
-      { texts: [{ cell: first, value: content }] },
-      ctx,
-    );
+    await mutations.assertFact(cellText(first, content), ctx);
     await mutations.editTableAxis(
       {
         ...target,
@@ -521,14 +519,5 @@ describe("table mutations", () => {
     expect(get(table, "table/row")).toHaveLength(2);
     expect(get(table, "table/column")).toHaveLength(2);
     expect(get(cell, "table/cell/column")).toHaveLength(1);
-    const value = createYjsText("replacement");
-    await mutations.editTableCellText({ texts: [{ cell, value }] }, ctx);
-    expect(get(cell, "block/text")[0].data.value).toBe(value);
-    await ctx.deleteEntity(cell);
-    await mutations.editTableCellText(
-      { texts: [{ cell, value: createYjsText("late flush") }] },
-      ctx,
-    );
-    expect(get(cell, "block/text")).toHaveLength(0);
   });
 });

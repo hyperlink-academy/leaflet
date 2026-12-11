@@ -10,6 +10,7 @@ import {
   mapTableCells,
   type TableAxisInput,
 } from "src/replicache/table";
+import type { FactInput } from "src/replicache/mutations";
 import { SCHEMA_VERSION, schema } from "components/Blocks/TextBlock/schema";
 import {
   markClientStale,
@@ -113,14 +114,23 @@ export async function applyTableGridPaste(
     }
     if (!edits.length) return;
 
-    const persist = () =>
-      rep.mutate.editTableCellText({
-        ignoreUndo: true,
-        texts: edits.map(({ cell, doc }) => {
+    const persist = () => {
+      const facts: FactInput[] & { ignoreUndo?: true } = edits.map(
+        ({ cell, doc }) => {
           stampDocSchemaVersion(doc);
-          return { cell, value: fromByteArray(Y.encodeStateAsUpdate(doc)) };
-        }),
-      });
+          return {
+            entity: cell,
+            attribute: "block/text",
+            data: {
+              type: "text",
+              value: fromByteArray(Y.encodeStateAsUpdate(doc)),
+            },
+          };
+        },
+      );
+      facts.ignoreUndo = true;
+      return rep.mutate.assertFact(facts);
+    };
     await persist();
     undoManager.add({
       undo: async () => {

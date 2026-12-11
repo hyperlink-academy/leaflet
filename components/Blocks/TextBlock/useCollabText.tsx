@@ -27,10 +27,8 @@ import {
 // The plugin is memoized on the (stable) awareness so it's built once, and
 // the overlay element carries the same awareness, so a caller only has to
 // drop `cursorPlugin` into its plugin list and render `overlay`.
-type CollabTextOptions = { tableCell?: boolean };
-
-export function useCollabText(entityID: string, options?: CollabTextOptions) {
-  let { yText, awareness } = useYJSValue(entityID, options);
+export function useCollabText(entityID: string) {
+  let { yText, awareness } = useYJSValue(entityID);
   let cursorPlugin = useMemo(
     () => remoteCursorPlugin(awareness, entityID),
     [awareness, entityID],
@@ -71,8 +69,7 @@ export async function flushPendingTextWrites() {
 const recentDocs = new Map<string, Y.Doc>();
 const docMounts = new WeakMap<Y.Doc, number>();
 
-export function useYJSValue(entityID: string, options?: CollabTextOptions) {
-  const tableCell = !!options?.tableCell;
+export function useYJSValue(entityID: string) {
   const [ydoc] = useState(() => {
     let doc = new Y.Doc();
     let recent = recentDocs.get(entityID);
@@ -142,13 +139,6 @@ export function useYJSValue(entityID: string, options?: CollabTextOptions) {
       if (useStaleClient.getState().stale) return;
       stampDocSchemaVersion(ydoc);
       const update = Y.encodeStateAsUpdate(ydoc);
-      if (tableCell) {
-        await rep.rep?.mutate.editTableCellText({
-          texts: [{ cell: entityID, value: base64.fromByteArray(update) }],
-          ignoreUndo: true,
-        });
-        return;
-      }
       await rep.rep?.mutate.assertFact({
         //These undos are handled above in the Prosemirror context
         ignoreUndo: true,
@@ -183,15 +173,8 @@ export function useYJSValue(entityID: string, options?: CollabTextOptions) {
     yText.observeDeep(f);
     return () => {
       yText.unobserveDeep(f);
-      // Only the focused cell has an editor, so moving to another cell
-      // unmounts this one mid-debounce.
-      if (tableCell && timeout) {
-        pendingTextWrites.delete(flushEarly);
-        void flushEarly();
-      } else {
-        pendingTextWrites.delete(flushEarly);
-      }
+      pendingTextWrites.delete(flushEarly);
     };
-  }, [yText, entityID, rep, ydoc, tableCell]);
+  }, [yText, entityID, rep, ydoc]);
   return { yText, awareness };
 }
