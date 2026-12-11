@@ -175,7 +175,7 @@ function WalletCardSection(props: {
   );
 }
 
-function MembershipRow(props: { membership: MyMembership }) {
+export function MembershipRow(props: { membership: MyMembership }) {
   const m = props.membership;
   const [changingPlan, setChangingPlan] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -201,7 +201,11 @@ function MembershipRow(props: { membership: MyMembership }) {
 
         <div className="text-secondary text-sm">
           {price && ` ${price} · `}
-          {m.cancelAtPeriodEnd ? "Ends" : "Renews"} {renewal}
+          {m.cadence === "once"
+            ? isActive(m.status)
+              ? "Lifetime access"
+              : "Not active"
+            : `${m.cancelAtPeriodEnd ? "Ends" : "Renews"} ${renewal}`}
         </div>
         {pendingPlan && (
           <div className="text-tertiary text-sm">{pendingPlan}</div>

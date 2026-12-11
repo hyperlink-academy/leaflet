@@ -23,6 +23,22 @@
           "type": "boolean",
           "description": "Render each reply in its own publication's theme. Defaults to true."
         },
+        "audience": {
+          "type": "union",
+          "refs": [
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers",
+            "pub.leaflet.audience#follows",
+            "pub.leaflet.audience#followers"
+          ],
+          "description": "Who may reply. Absent means anyone. Checked when a reply is submitted."
+        },
+        "closesAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When the block stops taking replies. Absent means it never closes. Checked when a reply is submitted."
+        },
         "key": {
           "type": "string",
           "maxLength": 100,

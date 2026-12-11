@@ -12,6 +12,8 @@ import {
 } from "lexicons/api";
 import { TID } from "@atproto/common";
 import { supabaseServerClient } from "supabase/serverClient";
+import { requestAccountReview } from "src/review/request";
+import { blockedAmong, DISPUTE_EMAIL } from "src/review/blocked";
 import { isConfirmedContributor } from "src/contributorPermissions";
 import { scanIndexLocal } from "src/replicache/utils";
 import type { Fact } from "src/replicache";
@@ -30,13 +32,15 @@ import {
   makePublishUploadHooks,
   PublishImageError,
 } from "src/utils/publishHelpers";
-import { maybeOffloadPagesToBlob } from "src/utils/offloadPagesToBlob";
+import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
+import { compressCoverImage } from "src/utils/compressCoverImage";
 import { makeGatedImageStore } from "src/utils/gatedDocumentImages";
 import {
+  getFirstPageMembersDelimiter,
   pageHasMembersDelimiter,
-  truncateDocumentRecordForPDS,
 } from "src/membership";
 import {
+  getDocumentPages,
   normalizeDocumentRecord,
   type NormalizedDocument,
 } from "src/utils/normalizeRecords";
@@ -52,7 +56,9 @@ import {
 } from "src/utils/collectionHelpers";
 import { inngest } from "app/api/inngest/client";
 import { withPublishLock } from "src/utils/publishLock";
-import { createReplyRecord } from "src/documentReplies";
+import { createReplyRecord, subjectReplyBlock } from "src/documentReplies";
+import { submissionsClosed } from "src/submissionsClose";
+import { submissionAudienceError } from "src/questionsBlocks";
 import { cutPublishVersion } from "src/versioning/cutPublishVersion";
 import { loggedFetchHandler } from "src/utils/loggedFetchHandler";
 import { XRPCError } from "@atproto/xrpc";
@@ -247,6 +253,15 @@ async function publish({
     }
   }
 
+  if ((await blockedAmong([actorDid, pdsDid])).size > 0)
+    return {
+      success: false,
+      error: {
+        type: "publish_failed",
+        message: `Publishing is turned off for this account. If you think that's a mistake, write to ${DISPUTE_EMAIL}.`,
+      },
+    };
+
   // Restore the OAuth session of the PDS that will host the record.
   // For publications this is the owner; for standalone docs this is the
   // current user. If a contributor is publishing and the owner is signed
@@ -292,16 +307,25 @@ async function publish({
     ? makeGatedImageStore({ did: credentialSession.did!, rkey })
     : undefined;
 
+  const normalizedDoc = normalizeDocumentRecord(draft?.documents?.data);
+  // Feeds and sort orders choke on unparseable dates, so only accept a
+  // publishedAt that parses.
+  const isValidDate = (v: string | undefined) =>
+    !!v && !isNaN(new Date(v).getTime());
+  const resolvedPublishedAt =
+    [publishedAt, normalizedDoc?.publishedAt].find(isValidDate) ||
+    new Date().toISOString();
+
   let { pages } = await processBlocksToPages({
     facts,
     root_entity,
+    publishedAt: resolvedPublishedAt,
     hooks: makePublishUploadHooks(agent, credentialSession.did!, {
       gatedImages,
     }),
   });
 
   let existingRecord: Partial<SiteStandardDocument.Record> = {};
-  const normalizedDoc = normalizeDocumentRecord(draft?.documents?.data);
   if (normalizedDoc) {
     // When reading existing data, use normalized format to extract fields
     // The theme is preserved in NormalizedDocument for backward compatibility
@@ -391,9 +415,15 @@ async function publish({
         if (imageResponse.status === 200) {
           let binary = await imageResponse.blob();
           bytes = binary.size;
+          step = "compress";
+          let cover = await compressCoverImage(
+            Buffer.from(await binary.arrayBuffer()),
+            binary.type,
+          );
+          bytes = cover.data.length;
           step = "uploadBlob";
-          let blob = await agent.com.atproto.repo.uploadBlob(binary, {
-            headers: { "Content-Type": binary.type },
+          let blob = await agent.com.atproto.repo.uploadBlob(cover.data, {
+            headers: { "Content-Type": cover.mimeType },
             signal: AbortSignal.timeout(BLOB_UPLOAD_TIMEOUT_MS),
           });
           coverImageBlob = blob.data.blob;
@@ -428,13 +458,26 @@ async function publish({
     description !== undefined ? description : existingRecord.description;
   const resolvedTags = tags !== undefined ? tags : existingRecord.tags;
   const resolvedCoverImage = coverImageBlob ?? existingRecord.coverImage;
-  // Feeds and sort orders choke on unparseable dates, so only accept a
-  // publishedAt that parses.
-  const isValidDate = (v: string | undefined) =>
-    !!v && !isNaN(new Date(v).getTime());
-  const resolvedPublishedAt =
-    [publishedAt, existingRecord.publishedAt].find(isValidDate) ||
-    new Date().toISOString();
+  const previousDelimiter = normalizedDoc
+    ? getFirstPageMembersDelimiter(getDocumentPages(normalizedDoc))
+    : null;
+  const previousWiderReleaseAt = previousDelimiter?.widerReleaseAt;
+  // An early access that has been released can't be rescheduled, so the gate
+  // keeps its released date and audience whatever the draft's timeline says.
+  // A gate switched to Unlock Content has no widerReleaseAt and gates again.
+  const delimiter = getFirstPageMembersDelimiter(pages);
+  if (
+    delimiter?.widerReleaseAt &&
+    previousDelimiter &&
+    typeof previousWiderReleaseAt === "string" &&
+    new Date(previousWiderReleaseAt).getTime() <= Date.now()
+  ) {
+    delimiter.widerReleaseAt = previousWiderReleaseAt;
+    delimiter.widerReleaseAudience = previousDelimiter.widerReleaseAudience;
+  }
+  const widerReleaseAt = publication_uri
+    ? delimiter?.widerReleaseAt
+    : undefined;
 
   // Create record based on the document type
   let record: PubLeafletDocument.Record | SiteStandardDocument.Record;
@@ -478,10 +521,7 @@ async function publish({
     };
     record = siteRecord;
 
-    recordForPDS = await maybeOffloadPagesToBlob(
-      truncateDocumentRecordForPDS(siteRecord),
-      agent,
-    );
+    recordForPDS = await documentRecordForPDS(siteRecord, agent);
   } else {
     // pub.leaflet.document format (legacy)
     record = {
@@ -505,7 +545,7 @@ async function publish({
       pages,
       publishedAt: resolvedPublishedAt,
     } satisfies PubLeafletDocument.Record;
-    recordForPDS = truncateDocumentRecordForPDS(record);
+    recordForPDS = await documentRecordForPDS(record, agent);
   }
 
   let { data: result } = await agent.com.atproto.repo.putRecord({
@@ -616,7 +656,14 @@ async function publish({
   let createdReply:
     | { uri: string; subject: string; document: string }
     | undefined;
-  if (replyDraft) {
+
+  let replyAllowed =
+    !!replyDraft &&
+    (await replyDraftAllowed(replyDraft, credentialSession.did!).catch((e) => {
+      console.error("[publish] reply block check failed", e);
+      return false;
+    }));
+  if (replyDraft && replyAllowed) {
     const reply = await createReplyRecord({
       did: credentialSession.did!,
       subject: replyDraft.subject,
@@ -687,6 +734,37 @@ async function publish({
       }
     }
   }
+
+  // Only a new or changed wider-release time is scheduled: republishing an unchanged
+  // post must not queue a second wider-release email, and a run whose time no longer
+  // matches the record bails when it wakes.
+  if (
+    publication_uri &&
+    typeof widerReleaseAt === "string" &&
+    widerReleaseAt !== previousWiderReleaseAt
+  ) {
+    // The post is already live, so a failure to schedule is logged rather
+    // than reported as a failed publish. The gate itself still widens on
+    // time; only the cache refresh, PDS copy and release emails are missed.
+    try {
+      await inngest.send({
+        name: "post/wider_release.scheduled",
+        data: {
+          publication_uri,
+          document_uri: result.uri,
+          wider_release_at: widerReleaseAt,
+        },
+      });
+    } catch (e) {
+      console.error("[publish] scheduling wider release failed", {
+        document_uri: result.uri,
+        wider_release_at: widerReleaseAt,
+        error: e,
+      });
+    }
+  }
+
+  await requestAccountReview(credentialSession.did!, "document.published");
 
   // Runs after the documents/join-row writes above so the re-render reads the
   // record this publish just wrote — including the title and description that
@@ -880,4 +958,18 @@ async function createMentionNotifications(
       }
     }
   }
+}
+
+async function replyDraftAllowed(
+  draft: { subject: string; block: string | null },
+  did: string,
+) {
+  let block = await subjectReplyBlock(draft.subject, draft.block);
+  if (!block || submissionsClosed(block.closesAt)) return false;
+  return !(await submissionAudienceError(
+    supabaseServerClient,
+    draft.subject,
+    did,
+    block,
+  ));
 }

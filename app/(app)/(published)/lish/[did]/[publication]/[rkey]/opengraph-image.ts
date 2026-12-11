@@ -9,6 +9,8 @@ import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import { resolveDocumentFilter } from "src/utils/resolveDocumentFilter";
 import { documentUriFilter } from "src/utils/uriHelpers";
 import { fetchPublicationForPage } from "../getPublicationForPage";
+import { findPublishedPage } from "src/utils/publishedPageMetadata";
+import { publicationOgCardResponse } from "app/(app)/(published)/og/publication/[did]/[publication]/ogCard";
 
 // OG content is effectively immutable post-publish, and each regeneration is a
 // multi-second remote-browser render billed for its full wall time — unfurl
@@ -31,8 +33,11 @@ export default async function OpenGraphImage(props: {
   let publication = decodeURIComponent(params.publication);
   let rkey = decodeURIComponent(params.rkey);
 
-  // Try to get the document's cover image
   let pub = await fetchPublicationForPage(did, publication);
+  let page = findPublishedPage(pub?.publication_pages, "/" + rkey);
+  if (page?.record_uri && page.record)
+    return publicationOgCardResponse(did, publication);
+
   let { data: documents } = await supabaseServerClient
     .from("documents")
     .select("data")

@@ -4,13 +4,18 @@ import { DotLoader } from "components/utils/DotLoader";
 import { useLocalizedDate } from "src/hooks/useLocalizedDate";
 import { GoToArrowLined } from "components/Icons/GoToArrowLined";
 import { tierPriceLabel, type Cadence, type MembershipPlan } from "./TierGrid";
-import type { MembershipTiers } from "src/membership";
-import { useChangePreview, ChangePreviewLine } from "./changePreview";
+import type { MembershipTiers, TierBilling } from "src/membership";
+import {
+  useChangePreview,
+  ChangePreviewLine,
+  type ChangePreviewState,
+} from "./changePreview";
 
 type ChangingMembership = {
   id: string;
   tierId: string | null;
   cadence: string | null;
+  cancelAtPeriodEnd?: boolean;
   currentPeriodEnd: string | null;
   pendingPlan?: { tierName: string | null } | null;
 };
@@ -20,9 +25,13 @@ type TierChangeConfirmProps = {
   tiers: MembershipTiers;
   newPlan: MembershipPlan;
   cadence: Cadence;
+  // Only needed to word leaving a one-time membership.
+  currentBilling?: TierBilling;
   busy: boolean;
   onConfirm: () => void;
   onClose: () => void;
+  // Test-harness seam: supplies the charge preview so it isn't fetched.
+  previewOverride?: ChangePreviewState | null;
 };
 
 export function TierChangeConfirm(props: TierChangeConfirmProps) {
@@ -32,13 +41,24 @@ export function TierChangeConfirm(props: TierChangeConfirmProps) {
     (tier) => tier.id === membership.tierId,
   );
   const currentCadence: Cadence =
-    membership.cadence === "year" ? "year" : "month";
-  const preview = useChangePreview({
-    enabled: !free,
+    membership.cadence === "once"
+      ? "once"
+      : membership.cadence === "year"
+        ? "year"
+        : "month";
+  const leavingOneTime =
+    free &&
+    (props.currentBilling === "one_time" || membership.cadence === "once");
+  const fetchedPreview = useChangePreview({
+    enabled: !free && props.previewOverride === undefined,
     membershipId: membership.id,
     tierId: props.newPlan.kind === "paid" ? props.newPlan.tier.id : null,
     cadence: props.cadence,
   });
+  const preview =
+    props.previewOverride !== undefined
+      ? props.previewOverride
+      : fetchedPreview;
   const endDate = useLocalizedDate(membership.currentPeriodEnd ?? "", {
     year: "numeric",
     month: "short",
@@ -66,7 +86,11 @@ export function TierChangeConfirm(props: TierChangeConfirmProps) {
           </div>
         </div>
       </div>
-      {free ? (
+      {leavingOneTime ? (
+        <div className="text-tertiary text-sm">
+          Your one-time membership ends now, and it isn't refunded.
+        </div>
+      ) : free ? (
         <div className="text-tertiary text-sm">
           You'll keep member access{" "}
           {membership.currentPeriodEnd

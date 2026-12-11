@@ -1,9 +1,18 @@
+import {
+  isWiderReleaseDelay,
+  toAudienceUnion,
+  widerReleaseTimeline,
+  type AudiencePolicy,
+} from "src/membership";
 import * as Y from "yjs";
 import * as base64 from "base64-js";
 import { $Typed, UnicodeString } from "@atproto/api";
 import { BlobRef } from "@atproto/lexicon";
 import { DEFAULT_PAGE_LINK_DISPLAY } from "src/utils/pageLinkDisplay";
-import { isQuestionsAudience } from "src/questionsAudience";
+import {
+  isQuestionsAudience,
+  toSubmissionAudienceUnion,
+} from "src/questionsAudience";
 
 import {
   PubLeafletBlocksBlockquote,
@@ -137,6 +146,7 @@ export async function processBlocksToPages(opts: {
   // (theme facts still resolve against root_entity).
   start_page?: string;
   hooks: ProcessBlocksToPagesHooks;
+  publishedAt?: string;
 }): Promise<ProcessBlocksToPagesResult> {
   const { facts, root_entity, hooks } = opts;
   const scan = scanIndexLocal(facts);
@@ -333,9 +343,36 @@ export async function processBlocksToPages(opts: {
             : "paid";
       const block: $Typed<PubLeafletBlocksMembersOnlyDelimiter.Main> = {
         $type: ids.PubLeafletBlocksMembersOnlyDelimiter,
-        audience,
-        ...(audience === "tiers" && { tierIds }),
+        audience: toAudienceUnion(
+          audience === "tiers" ? { audience, tierIds } : { audience },
+        ),
       };
+      const [timelineFact] = scan.eav(
+        b.entityID,
+        "block/members-only-wider-release-timeline",
+      );
+      const widerReleaseAt =
+        timelineFact && isWiderReleaseDelay(timelineFact.data.value)
+          ? widerReleaseTimeline(
+              opts.publishedAt ?? new Date().toISOString(),
+              timelineFact.data.value,
+            )
+          : null;
+      if (widerReleaseAt) {
+        const widerReleaseAudience: AudiencePolicy = scan.eav(
+          b.entityID,
+          "block/members-only-wider-release-audience",
+        )[0]?.data.value ?? { audience: "public" };
+        block.widerReleaseAt = widerReleaseAt;
+        block.widerReleaseAudience = toAudienceUnion(
+          widerReleaseAudience.audience === "tiers"
+            ? {
+                ...widerReleaseAudience,
+                tierIds: [...widerReleaseAudience.tierIds].sort(),
+              }
+            : widerReleaseAudience,
+        );
+      }
       return block;
     },
     heading: async (b) => {
@@ -657,11 +694,24 @@ export async function processBlocksToPages(opts: {
       const [buttonText] = scan.eav(b.entityID, "reply/button-text");
       const [promptText] = scan.eav(b.entityID, "reply/prompt-text");
       const [showTheme] = scan.eav(b.entityID, "reply/show-publication-theme");
+      const [audience] = scan.eav(b.entityID, "reply/audience");
+      const [closesAt] = scan.eav(b.entityID, "reply/closes-at");
+      const submissionAudience = isQuestionsAudience(audience?.data.value)
+        ? toSubmissionAudienceUnion(audience.data.value, [
+            ...new Set(
+              scan
+                .eav(b.entityID, "reply/audience-tier")
+                .map((f) => f.data.value),
+            ),
+          ])
+        : undefined;
       const block: $Typed<PubLeafletBlocksReply.Main> = {
         $type: "pub.leaflet.blocks.reply",
         ...(buttonText?.data.value && { buttonText: buttonText.data.value }),
         ...(promptText?.data.value && { promptText: promptText.data.value }),
         ...(showTheme?.data.value === false && { showPublicationTheme: false }),
+        ...(submissionAudience && { audience: submissionAudience }),
+        ...(closesAt?.data.value && { closesAt: closesAt.data.value }),
         key: b.entityID,
       };
       return block;
@@ -669,14 +719,22 @@ export async function processBlocksToPages(opts: {
     questions: async (b) => {
       const [buttonText] = scan.eav(b.entityID, "questions/button-text");
       const [audience] = scan.eav(b.entityID, "questions/audience");
+      const [closesAt] = scan.eav(b.entityID, "questions/closes-at");
+      const submissionAudience = isQuestionsAudience(audience?.data.value)
+        ? toSubmissionAudienceUnion(audience.data.value, [
+            ...new Set(
+              scan
+                .eav(b.entityID, "questions/audience-tier")
+                .map((f) => f.data.value),
+            ),
+          ])
+        : undefined;
       const [showPending] = scan.eav(b.entityID, "questions/show-pending");
       const block: $Typed<PubLeafletBlocksQuestions.Main> = {
         $type: "pub.leaflet.blocks.questions",
         ...(buttonText?.data.value && { buttonText: buttonText.data.value }),
-        ...(isQuestionsAudience(audience?.data.value) &&
-          audience.data.value !== "anyone" && {
-            audience: audience.data.value,
-          }),
+        ...(submissionAudience && { audience: submissionAudience }),
+        ...(closesAt?.data.value && { closesAt: closesAt.data.value }),
         ...(showPending?.data.value && { showPending: true }),
         key: b.entityID,
       };

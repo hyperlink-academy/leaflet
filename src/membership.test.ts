@@ -2,6 +2,10 @@ import { describe, expect, test } from "vitest";
 import { getDocumentPages, normalizeDocument } from "lexicons/src/normalize";
 import {
   buildMembershipTiers,
+  compareTiersByBillingAndPrice,
+  fromPriceLabel,
+  isActiveMembership,
+  priceLabel,
   getGatedPostPolicy,
   getMembersDelimiterGatePolicy,
   isEntitledToGatedPost,
@@ -12,6 +16,7 @@ import {
 } from "src/membership";
 
 const DELIMITER = "pub.leaflet.blocks.membersOnlyDelimiter";
+const AUDIENCE = "pub.leaflet.audience";
 
 function gatedPages() {
   return [
@@ -21,7 +26,9 @@ function gatedPages() {
       blocks: [
         { block: { $type: "pub.leaflet.blocks.text", plaintext: "preview" } },
         { block: { $type: "pub.leaflet.blocks.page", id: "free-sub" } },
-        { block: { $type: DELIMITER, audience: "paid" } },
+        {
+          block: { $type: DELIMITER, audience: { $type: `${AUDIENCE}#paid` } },
+        },
         { block: { $type: "pub.leaflet.blocks.text", plaintext: "paid" } },
         { block: { $type: "pub.leaflet.blocks.page", id: "paid-sub" } },
       ],
@@ -109,15 +116,22 @@ describe("gate policy parsing", () => {
     ["subscribers", { audience: "subscribers" }],
     ["paid", { audience: "paid" }],
   ] as const)("parses the %s audience", (audience, expected) => {
-    expect(getMembersDelimiterGatePolicy(blocksWith({ audience }))).toEqual(
-      expected,
-    );
+    expect(
+      getMembersDelimiterGatePolicy(
+        blocksWith({ audience: { $type: `${AUDIENCE}#${audience}` } }),
+      ),
+    ).toEqual(expected);
   });
 
   test("parses and deduplicates selected paid tier ids", () => {
     expect(
       getMembersDelimiterGatePolicy(
-        blocksWith({ audience: "tiers", tierIds: ["plus", "plus", "pro"] }),
+        blocksWith({
+          audience: {
+            $type: `${AUDIENCE}#tiers`,
+            tierIds: ["plus", "plus", "pro"],
+          },
+        }),
       ),
     ).toEqual({ audience: "tiers", tierIds: ["plus", "pro"] });
   });
@@ -125,22 +139,37 @@ describe("gate policy parsing", () => {
   test("keeps an empty selected-tier policy explicit", () => {
     expect(
       getMembersDelimiterGatePolicy(
-        blocksWith({ audience: "tiers", tierIds: [] }),
+        blocksWith({ audience: { $type: `${AUDIENCE}#tiers`, tierIds: [] } }),
       ),
     ).toEqual({ audience: "tiers", tierIds: [] });
   });
 
   test("rejects unknown and malformed policies", () => {
     expect(
-      getMembersDelimiterGatePolicy(blocksWith({ audience: "unknown" })),
-    ).toBe(null);
-    expect(
       getMembersDelimiterGatePolicy(
-        blocksWith({ audience: "tiers", tierIds: "plus" }),
+        blocksWith({ audience: { $type: `${AUDIENCE}#unknown` } }),
       ),
     ).toBe(null);
     expect(
-      getMembersDelimiterGatePolicy(blocksWith({ audience: "tiers" })),
+      getMembersDelimiterGatePolicy(
+        blocksWith({
+          audience: { $type: `${AUDIENCE}#tiers`, tierIds: "plus" },
+        }),
+      ),
+    ).toBe(null);
+    expect(
+      getMembersDelimiterGatePolicy(
+        blocksWith({ audience: { $type: `${AUDIENCE}#tiers` } }),
+      ),
+    ).toBe(null);
+    // A gate's own audience can't be public; only its wider release can.
+    expect(
+      getMembersDelimiterGatePolicy(
+        blocksWith({ audience: { $type: `${AUDIENCE}#public` } }),
+      ),
+    ).toBe(null);
+    expect(
+      getMembersDelimiterGatePolicy(blocksWith({ audience: "paid" })),
     ).toBe(null);
   });
 
@@ -156,9 +185,9 @@ describe("gate policy parsing", () => {
     expect(getMembersDelimiterGatePolicy(blocksWith({ tiers: [] }))).toEqual({
       audience: "paid",
     });
-    expect(
-      getMembersDelimiterGatePolicy(blocksWith({ tiers: "plus" })),
-    ).toBe(null);
+    expect(getMembersDelimiterGatePolicy(blocksWith({ tiers: "plus" }))).toBe(
+      null,
+    );
   });
 
   test("reads the policy from the document's first page", () => {
@@ -174,8 +203,10 @@ describe("gate policy parsing", () => {
             $type: "pub.leaflet.pages.linearDocument",
             id: "root",
             blocks: blocksWith({
-              audience: "tiers",
-              tierIds: ["plus", "pro"],
+              audience: {
+                $type: `${AUDIENCE}#tiers`,
+                tierIds: ["plus", "pro"],
+              },
             }),
           },
         ],
@@ -267,7 +298,8 @@ describe("buildMembershipTiers", () => {
             id: "later",
             name: "Later",
             description: null,
-            monthly_price_cents: 1000,
+            billing: "one_time",
+            price_cents: 1000,
             annual_price_cents: null,
             active: true,
             sort_order: 2,
@@ -276,7 +308,8 @@ describe("buildMembershipTiers", () => {
             id: "inactive",
             name: "Inactive",
             description: null,
-            monthly_price_cents: 500,
+            billing: "recurring",
+            price_cents: 500,
             annual_price_cents: null,
             active: false,
             sort_order: 0,
@@ -285,7 +318,8 @@ describe("buildMembershipTiers", () => {
             id: "first",
             name: "First",
             description: "First paid plan",
-            monthly_price_cents: 700,
+            billing: "bogus",
+            price_cents: 700,
             annual_price_cents: 7000,
             active: true,
             sort_order: 1,
@@ -299,14 +333,16 @@ describe("buildMembershipTiers", () => {
           id: "first",
           name: "First",
           description: "First paid plan",
-          monthly_price_cents: 700,
+          billing: "recurring",
+          price_cents: 700,
           annual_price_cents: 7000,
         },
         {
           id: "later",
           name: "Later",
           description: null,
-          monthly_price_cents: 1000,
+          billing: "one_time",
+          price_cents: 1000,
           annual_price_cents: null,
         },
       ],
@@ -470,5 +506,53 @@ describe("isEntitledToGatedPost", () => {
         gatePolicy: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("one-time tiers", () => {
+  test("price labels name the billing", () => {
+    expect(priceLabel(500, "month")).toBe("$5/mo");
+    expect(priceLabel(5000, "year")).toBe("$50/yr");
+    expect(priceLabel(4999, "once")).toBe("$49.99");
+  });
+
+  test("starting price covers each billing type it offers", () => {
+    expect(
+      fromPriceLabel([
+        { billing: "recurring", price_cents: 1000 },
+        { billing: "recurring", price_cents: 500 },
+        { billing: "one_time", price_cents: 8000 },
+        { billing: "one_time", price_cents: 5000 },
+      ]),
+    ).toBe("$5/mo or $50");
+    expect(fromPriceLabel([{ billing: "one_time", price_cents: 5000 }])).toBe(
+      "$50",
+    );
+    expect(fromPriceLabel([])).toBeNull();
+  });
+
+  test("tier lists put subscriptions before one-time tiers", () => {
+    const tiers = [
+      { id: "a", billing: "one_time", price_cents: 100 },
+      { id: "b", billing: "recurring", price_cents: 900 },
+      { id: "c", billing: "recurring", price_cents: 300 },
+    ];
+    expect(
+      tiers.toSorted(compareTiersByBillingAndPrice).map((t) => t.id),
+    ).toEqual(["c", "b", "a"]);
+  });
+
+  test("a one-time membership never lapses", () => {
+    const row = { status: "active", current_period_end: null, tier: "t" };
+    expect(isActiveMembership(row)).toBe(true);
+    expect(
+      resolvePublicationMembership({
+        isSubscriber: false,
+        paidMembership: row,
+      }),
+    ).toEqual({ kind: "paid", tierId: "t" });
+    expect(
+      isActiveMembership({ status: "canceled", current_period_end: null }),
+    ).toBe(false);
   });
 });

@@ -109,6 +109,7 @@ export type ResolvedColors = {
   border: string;
   borderLight: string;
   accentLight: string;
+  bgLight: string;
 };
 
 export const resolveColors = (theme: EmailTheme): ResolvedColors => {
@@ -133,6 +134,7 @@ export const resolveColors = (theme: EmailTheme): ResolvedColors => {
       effectiveBg,
       85,
     ),
+    bgLight: mixRgb(theme.primary, effectiveBg, 95),
   };
 };
 

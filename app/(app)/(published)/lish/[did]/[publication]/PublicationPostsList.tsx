@@ -14,14 +14,19 @@ import { LocalizedDate } from "./LocalizedDate";
 import { type NormalizedPublication } from "src/utils/normalizeRecords";
 import { getFirstParagraph } from "src/utils/getFirstParagraph";
 import { postsListFilterSearch } from "src/utils/postsListPagination";
-import { getGatedPostPolicy } from "src/membership";
+import {
+  getDocumentWiderRelease,
+  getGatedPostPolicy,
+} from "src/membership";
 import { blobRefToSrc, COVER_THUMBNAIL_WIDTH } from "src/utils/blobRefToSrc";
 import { useContributorProfiles } from "src/hooks/useContributorProfiles";
 import {
   getBylineDids,
   toBylineProfiles,
   formatBylineProfiles,
+  namedBylineProfiles,
 } from "src/utils/byline";
+import { PostByline } from "components/PostByline";
 import {
   buildPublicationPosts,
   type PublicationPostsListPost,
@@ -97,7 +102,7 @@ export function PublicationPostsList({
   const { data: profilesRecord } = useContributorProfiles(unresolvedDids);
   const authorByUri = useMemo(() => {
     const profiles = new Map(Object.entries(profilesRecord ?? {}));
-    const map = new Map<string, string | undefined>();
+    const map = new Map<string, React.ReactNode>();
     for (const post of posts ?? []) {
       let byline = post.bylineProfiles;
       if (!byline) {
@@ -106,10 +111,17 @@ export function PublicationPostsList({
           ? toBylineProfiles(getBylineDids(post.record, owner), profiles)
           : [];
       }
-      map.set(post.uri, formatBylineProfiles(byline));
+      map.set(
+        post.uri,
+        disableLinks || namedBylineProfiles(byline).length === 0 ? (
+          formatBylineProfiles(byline)
+        ) : (
+          <PostByline contributors={byline} />
+        ),
+      );
     }
     return map;
-  }, [posts, profilesRecord]);
+  }, [posts, profilesRecord, disableLinks]);
 
   return (
     <div
@@ -171,6 +183,9 @@ export function PublicationPostsList({
             const gatePolicy = post.membersOnly
               ? getGatedPostPolicy(doc_record)
               : null;
+            const widerRelease = post.membersOnly
+              ? getDocumentWiderRelease(doc_record)
+              : null;
 
             const isHighlightedFirst = highlightFirstPost && index === 0;
             const Variant = isHighlightedFirst
@@ -201,6 +216,7 @@ export function PublicationPostsList({
                     membersOnly={post.membersOnly}
                     publicationUri={publication.uri}
                     gatePolicy={gatePolicy}
+                    widerRelease={widerRelease}
                     title={doc_record.title}
                     description={
                       doc_record.description || getFirstParagraph(doc_record)
@@ -226,6 +242,7 @@ export function PublicationPostsList({
                     membersOnly={post.membersOnly}
                     publicationUri={publication.uri}
                     gatePolicy={gatePolicy}
+                    widerRelease={widerRelease}
                     title={doc_record.title}
                     author={authorByUri.get(post.uri)}
                     date={date}
@@ -244,6 +261,7 @@ export function PublicationPostsList({
                   membersOnly={post.membersOnly}
                   publicationUri={publication.uri}
                   gatePolicy={gatePolicy}
+                    widerRelease={widerRelease}
                   title={doc_record.title}
                   description={
                     doc_record.description || getFirstParagraph(doc_record)

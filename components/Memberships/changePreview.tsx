@@ -6,6 +6,7 @@ import {
   type MembershipChangePreview,
 } from "actions/memberships";
 import { DotLoader } from "components/utils/DotLoader";
+import type { MembershipCadence } from "src/membership";
 
 export function formatMoney(cents: number, currency: string): string {
   return (cents / 100).toLocaleString("en-US", {
@@ -24,7 +25,7 @@ export function useChangePreview(args: {
   enabled: boolean;
   membershipId: string;
   tierId: string | null;
-  cadence: "month" | "year";
+  cadence: MembershipCadence;
 }): ChangePreviewState | null {
   const { enabled, membershipId, tierId, cadence } = args;
   const [state, setState] = useState<ChangePreviewState | null>(null);
@@ -61,6 +62,15 @@ function changePreviewText(
   effectiveDate: string,
 ): string {
   const { immediate, totalCents, amountDueCents, currency } = preview;
+  const charge = formatMoney(amountDueCents, currency);
+  switch (preview.switchKind) {
+    case "to_one_time":
+      return `You'll be charged ${charge} now and your subscription ends right away. The rest of this period isn't refunded.`;
+    case "to_recurring":
+      return `You'll be charged ${charge} now, then again each period. Your one-time membership is replaced and isn't refunded.`;
+    case "one_time_to_one_time":
+      return `You'll be charged ${charge} now. Your earlier one-time payment isn't credited.`;
+  }
   if (!immediate) {
     return `You'll keep your current plan ${
       effectiveDate

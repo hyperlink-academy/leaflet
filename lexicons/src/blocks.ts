@@ -620,6 +620,24 @@ export const PubLeafletBlocksReply: LexiconDoc = {
           description:
             "Render each reply in its own publication's theme. Defaults to true.",
         },
+        audience: {
+          type: "union",
+          refs: [
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers",
+            "pub.leaflet.audience#follows",
+            "pub.leaflet.audience#followers",
+          ],
+          description:
+            "Who may reply. Absent means anyone. Checked when a reply is submitted.",
+        },
+        closesAt: {
+          type: "string",
+          format: "datetime",
+          description:
+            "When the block stops taking replies. Absent means it never closes. Checked when a reply is submitted.",
+        },
         key: {
           type: "string",
           maxLength: 100,
@@ -648,10 +666,22 @@ export const PubLeafletBlocksQuestions: LexiconDoc = {
           description: "Label for the button readers use to submit a question.",
         },
         audience: {
-          type: "string",
-          knownValues: ["anyone", "subscribers", "follows", "followers"],
+          type: "union",
+          refs: [
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers",
+            "pub.leaflet.audience#follows",
+            "pub.leaflet.audience#followers",
+          ],
           description:
-            "Who may ask: anyone, only subscribers to the document's publication, only accounts the author follows, or only accounts following the author. Defaults to anyone. Checked when a question is asked.",
+            "Who may ask. Absent means anyone. Checked when a question is asked.",
+        },
+        closesAt: {
+          type: "string",
+          format: "datetime",
+          description:
+            "When the block stops taking questions. Absent means it never closes. Checked when a question is submitted.",
         },
         showPending: {
           type: "boolean",
@@ -680,16 +710,30 @@ export const PubLeafletBlocksMembersOnlyDelimiter: LexiconDoc = {
       required: ["audience"],
       properties: {
         audience: {
-          type: "string",
-          knownValues: ["subscribers", "paid", "tiers"],
-          description:
-            "Whether access is available to all subscribers, all paid members, or selected paid tiers.",
+          type: "union",
+          refs: [
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers",
+          ],
+          description: "Who can read past the delimiter.",
         },
-        tierIds: {
-          type: "array",
-          items: { type: "string" },
+        widerReleaseAt: {
+          type: "string",
+          format: "datetime",
           description:
-            "Paid tier ids that grant access when audience is tiers. An empty selection grants no membership access.",
+            "When an early-access gate widens to widerReleaseAudience. Absent when the gate never widens.",
+        },
+        widerReleaseAudience: {
+          type: "union",
+          refs: [
+            "pub.leaflet.audience#public",
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers",
+          ],
+          description:
+            "Who can read past the delimiter once widerReleaseAt passes, in addition to the original audience. public removes the gate entirely.",
         },
       },
     },

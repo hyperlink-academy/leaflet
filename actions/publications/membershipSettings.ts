@@ -7,7 +7,7 @@ import { getStripe } from "stripe/client";
 import { releasePendingDowngradesToTier } from "stripe/schedules";
 import { Ok, Err, type Result } from "src/result";
 import { tierDescriptionPlainText } from "src/utils/tierDescriptionDoc";
-import { LIVE_MEMBERSHIP_STATUSES } from "src/membership";
+import { LIVE_MEMBERSHIP_STATUSES, type TierBilling } from "src/membership";
 
 type ToggleError =
   | "unauthorized"
@@ -78,7 +78,8 @@ export type MembershipTierInput = {
   id?: string;
   name: string;
   description?: string | null;
-  monthly_price_cents: number;
+  billing: TierBilling;
+  price_cents: number;
   annual_price_cents?: number | null;
   sort_order?: number;
 };
@@ -126,10 +127,10 @@ const MIN_PRICE_CENTS = 100;
 function validTierInput(tier: MembershipTierInput): boolean {
   const name = tier.name.trim();
   if (!name || name.length > 200) return false;
-  if (
-    !Number.isInteger(tier.monthly_price_cents) ||
-    tier.monthly_price_cents < MIN_PRICE_CENTS
-  )
+  if (!Number.isInteger(tier.price_cents) || tier.price_cents < MIN_PRICE_CENTS)
+    return false;
+  if (tier.billing !== "recurring" && tier.billing !== "one_time") return false;
+  if (tier.billing === "one_time" && tier.annual_price_cents != null)
     return false;
   if (
     tier.annual_price_cents != null &&
@@ -167,13 +168,19 @@ export async function upsertMembershipTier(
 
   if (!validTierInput(tier)) return Err("invalid_tier");
 
-  // Existing members keep their old Stripe price, so a change would split the
-  // tier across two prices; offer a new tier instead.
-  if (
-    existing &&
-    (existing.monthly_price_cents !== tier.monthly_price_cents ||
-      existing.annual_price_cents !== (tier.annual_price_cents ?? null))
-  ) {
+  // Existing subscribers keep billing on their old Stripe price, so a
+  // recurring price change would split the tier across two prices; offer a new
+  // tier instead. One-time members already paid, so their tier reprices
+  // freely — but no tier with members can change billing type, which would
+  // leave subscriptions on a one-time tier or lifetime members on a recurring
+  // one.
+  const billingChanged = !!existing && existing.billing !== tier.billing;
+  const recurringPriceChanged =
+    !!existing &&
+    tier.billing === "recurring" &&
+    (existing.price_cents !== tier.price_cents ||
+      existing.annual_price_cents !== (tier.annual_price_cents ?? null));
+  if (existing && (billingChanged || recurringPriceChanged)) {
     const { count, error } = await supabaseServerClient
       .from("publication_memberships")
       .select("id", { count: "exact", head: true })
@@ -201,7 +208,8 @@ export async function upsertMembershipTier(
         publication: publicationUri,
         name,
         description,
-        monthly_price_cents: tier.monthly_price_cents,
+        billing: tier.billing,
+        price_cents: tier.price_cents,
         annual_price_cents: tier.annual_price_cents ?? null,
         sort_order: tier.sort_order ?? 0,
         // Not offered to readers until Stripe provisioning succeeds; the
@@ -219,7 +227,7 @@ export async function upsertMembershipTier(
 
   const stripe = getStripe();
   let productId = existing?.stripe_product_id ?? null;
-  let monthlyPriceId = existing?.stripe_price_monthly_id ?? null;
+  let basePriceId = existing?.stripe_price_id ?? null;
   let annualPriceId = existing?.stripe_price_annual_id ?? null;
   const pricesToArchive: string[] = [];
 
@@ -248,8 +256,9 @@ export async function upsertMembershipTier(
       productId = product.id;
     }
 
-    // Stripe Prices are immutable: an amount change means a new Price and
-    // deactivating the old one (existing subscriptions keep their old price).
+    // Stripe Prices are immutable: an amount or billing-type change means a
+    // new Price and deactivating the old one (existing subscriptions keep
+    // their old price).
     // Replaced prices are only archived after the DB points at their
     // successors: a leaked active price is harmless (checkout only uses ids
     // from the DB), but a DB row pointing at an archived price bricks the
@@ -258,9 +267,15 @@ export async function upsertMembershipTier(
       currentPriceId: string | null,
       currentAmount: number | null,
       newAmount: number | null,
-      interval: "month" | "year",
+      // null = a one-time (non-recurring) price.
+      interval: "month" | "year" | null,
     ): Promise<string | null> => {
-      if (currentPriceId && currentAmount === newAmount && newAmount != null) {
+      if (
+        currentPriceId &&
+        !billingChanged &&
+        currentAmount === newAmount &&
+        newAmount != null
+      ) {
         // A previous sync failure may have left this price archived; verify
         // before reusing so re-saving the same amount repairs the tier.
         const current = await stripe.prices.retrieve(currentPriceId, {
@@ -275,7 +290,7 @@ export async function upsertMembershipTier(
           product: productId!,
           unit_amount: newAmount,
           currency: "usd",
-          recurring: { interval },
+          ...(interval ? { recurring: { interval } } : {}),
           metadata: {
             kind: "publication_membership_tier",
             publication: publicationUri,
@@ -287,11 +302,11 @@ export async function upsertMembershipTier(
       return price.id;
     };
 
-    monthlyPriceId = await syncPrice(
-      monthlyPriceId,
-      existing?.monthly_price_cents ?? null,
-      tier.monthly_price_cents,
-      "month",
+    basePriceId = await syncPrice(
+      basePriceId,
+      existing?.price_cents ?? null,
+      tier.price_cents,
+      tier.billing === "recurring" ? "month" : null,
     );
     annualPriceId = await syncPrice(
       annualPriceId,
@@ -309,11 +324,12 @@ export async function upsertMembershipTier(
     .update({
       name,
       description,
-      monthly_price_cents: tier.monthly_price_cents,
+      billing: tier.billing,
+      price_cents: tier.price_cents,
       annual_price_cents: tier.annual_price_cents ?? null,
       sort_order: tier.sort_order ?? existing?.sort_order ?? 0,
       stripe_product_id: productId,
-      stripe_price_monthly_id: monthlyPriceId,
+      stripe_price_id: basePriceId,
       stripe_price_annual_id: annualPriceId,
       active: true,
       updated_at: new Date().toISOString(),
@@ -358,7 +374,7 @@ export async function deleteMembershipTier(
   try {
     await releasePendingDowngradesToTier(existing.id);
     for (const priceId of [
-      existing.stripe_price_monthly_id,
+      existing.stripe_price_id,
       existing.stripe_price_annual_id,
     ]) {
       if (priceId)

@@ -1,5 +1,4 @@
 import {
-  disableMemberships,
   MembershipTierInput,
   upsertMembershipTier,
   deleteMembershipTier,
@@ -8,9 +7,13 @@ import {
 import {
   ButtonSecondary,
   ButtonPrimary,
-  ButtonTertiary,
 } from "components/Buttons";
-import { formatPrice } from "components/Memberships/TierGrid";
+import {
+  formatPrice,
+  tierBasePriceLabel,
+} from "components/Memberships/TierGrid";
+import { ToggleGroup } from "components/ToggleGroup";
+import { Popover } from "components/Popover";
 import { SettingsSection } from "components/SettingsLayout";
 import { useToaster } from "components/Toast";
 import { DotLoader } from "components/utils/DotLoader";
@@ -22,13 +25,19 @@ import { TierDescriptionEditor } from "components/Memberships/TierDescriptionEdi
 import { usePublicationData } from "../PublicationSWRProvider";
 import { AddTiny } from "components/Icons/AddTiny";
 import { EditTiny } from "components/Icons/EditTiny";
-import { buildMembershipTiers } from "src/membership";
+import {
+  buildMembershipTiers,
+  compareTiersByBillingAndPrice,
+  toTierBilling,
+  type TierBilling,
+} from "src/membership";
 
-type Tier = {
+export type Tier = {
   id: string;
   name: string;
   description: string | null;
-  monthly_price_cents: number;
+  billing: string;
+  price_cents: number;
   annual_price_cents: number | null;
   currency: string;
   active: boolean;
@@ -41,7 +50,6 @@ const memberCount = (tier: Tier) =>
 
 export const MembershipTiers = (props: { publicationUri: string }) => {
   let { data, mutate } = usePublicationData();
-  let toaster = useToaster();
 
   let membershipSettings = data?.publication?.publication_membership_settings;
   let subscriberTier = buildMembershipTiers(membershipSettings, []).subscriber;
@@ -52,28 +60,30 @@ export const MembershipTiers = (props: { publicationUri: string }) => {
     .filter((t) => t.active)
     .toSorted(
       (a, b) =>
-        a.monthly_price_cents - b.monthly_price_cents ||
-        a.sort_order - b.sort_order,
+        compareTiersByBillingAndPrice(a, b) || a.sort_order - b.sort_order,
     );
 
   let [editingTier, setEditingTier] = useState<Tier | "new" | null>(null);
   let [editingSubscriberTier, setEditingSubscriberTier] = useState(false);
-  let [disabling, setDisabling] = useState(false);
 
   return (
-    <SettingsSection title="Membership Tiers">
+    <SettingsSection
+      title="Membership Tiers"
+      help={
+        <div className="flex flex-col gap-1">
+          <p>
+            Readers can join a tier to unlock paywalled content in your posts.
+          </p>
+          <p>
+            Gate content by typing "/" in the post editor and selecting "Gated
+            Content" from the block menu.
+          </p>
+        </div>
+      }
+    >
       <p className="font-bold">
         Paid Membership is in Alpha. Some issues may occur.
       </p>
-      <div className="text-secondary leading-snug flex flex-col gap-1">
-        <p>
-          Readers can join a tier to unlock paywalled content in your posts.
-        </p>
-        <p>
-          Add paywalls by typing "/" in the post editor and selecting "Paywall"
-          from the block menu.
-        </p>
-      </div>
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-col opaque-container py-2 px-3">
@@ -110,9 +120,12 @@ export const MembershipTiers = (props: { publicationUri: string }) => {
                 <h3 className="font-bold text-primary">{tier.name}</h3>
                 <div className="prices flex gap-2 font-bold sm:pb-0 pb-2">
                   <div className="accent-container px-2 text-secondary ">
-                    {formatPrice(tier.monthly_price_cents)}/mo
+                    {tierBasePriceLabel({
+                      billing: toTierBilling(tier.billing),
+                      price_cents: tier.price_cents,
+                    })}
                   </div>
-                  {tier.annual_price_cents && (
+                  {tier.annual_price_cents != null && (
                     <div className="accent-container px-1.5">
                       {formatPrice(tier.annual_price_cents)}/yr
                     </div>
@@ -147,31 +160,13 @@ export const MembershipTiers = (props: { publicationUri: string }) => {
 
       <hr className="border-border-light" />
 
-      <ButtonTertiary
-        type="button"
-        className="self-start"
-        disabled={disabling}
-        onClick={async () => {
-          if (disabling) return;
-          setDisabling(true);
-          let res = await disableMemberships(props.publicationUri);
-          setDisabling(false);
-          if (!res.ok) {
-            toaster({
-              type: "error",
-              content:
-                res.error === "unsupported"
-                  ? "Monetization can't be turned off automatically yet — reach out and we'll help!"
-                  : "Failed to disable monetization.",
-            });
-            return;
-          }
-          toaster({ type: "success", content: "Monetization disabled." });
-          await mutate();
-        }}
-      >
-        {disabling ? <DotLoader /> : "Disable Membership Tiers"}
-      </ButtonTertiary>
+      <p className="text-sm text-secondary">
+        If you'd like to disable or change your member tiers, please{" "}
+        <a href="mailto:contact@leaflet.pub" className="text-accent-contrast">
+          contact us
+        </a>
+        !
+      </p>
 
       {editingTier !== null && (
         <TierEditorModal
@@ -272,7 +267,7 @@ const SubscriberTierEditorModal = (props: {
   );
 };
 
-const TierEditorModal = (props: {
+export const TierEditorModal = (props: {
   publicationUri: string;
   tier: Tier | null;
   onClose: () => void;
@@ -283,8 +278,11 @@ const TierEditorModal = (props: {
   let [description, setDescription] = useState<string | null>(
     props.tier?.description ?? null,
   );
+  let [billing, setBilling] = useState<TierBilling>(
+    toTierBilling(props.tier?.billing),
+  );
   let [monthly, setMonthly] = useState(
-    props.tier ? (props.tier.monthly_price_cents / 100).toString() : "",
+    props.tier ? (props.tier.price_cents / 100).toString() : "",
   );
   let [annual, setAnnual] = useState(
     props.tier?.annual_price_cents != null
@@ -301,7 +299,11 @@ const TierEditorModal = (props: {
   let [saving, setSaving] = useState(false);
   let [deleting, setDeleting] = useState(false);
   let members = props.tier ? memberCount(props.tier) : 0;
-  let priceLocked = members > 0;
+  // Subscribers keep billing on the tier's Stripe price, so a recurring tier
+  // with members is price-locked; one-time members already paid, so only the
+  // billing type locks.
+  let billingLocked = members > 0;
+  let priceLocked = billingLocked && billing === "recurring";
 
   let parsePrice = (value: string): number | null => {
     if (!value.trim()) return null;
@@ -321,7 +323,10 @@ const TierEditorModal = (props: {
     );
   };
 
-  let missingRequired = !name.trim() || !monthly.trim() || !annual.trim();
+  let missingRequired =
+    !name.trim() ||
+    !monthly.trim() ||
+    (billing === "recurring" && !annual.trim());
 
   let onSave = async () => {
     if (saving) return;
@@ -334,11 +339,17 @@ const TierEditorModal = (props: {
     if (monthlyCents === null || monthlyCents < 100) {
       toaster({
         type: "error",
-        content: "Tiers need a monthly price of at least $1.",
+        content:
+          billing === "one_time"
+            ? "Tiers need a price of at least $1."
+            : "Tiers need a monthly price of at least $1.",
       });
       return;
     }
-    if (annualCents === null || annualCents < 100) {
+    if (
+      billing === "recurring" &&
+      (annualCents === null || annualCents < 100)
+    ) {
       toaster({
         type: "error",
         content: "Tiers need an annual price of at least $1.",
@@ -349,12 +360,14 @@ const TierEditorModal = (props: {
       id: props.tier?.id,
       name: name.trim(),
       description,
-      monthly_price_cents: priceLocked
-        ? props.tier!.monthly_price_cents
-        : monthlyCents,
-      annual_price_cents: priceLocked
-        ? props.tier!.annual_price_cents
-        : annualCents,
+      billing,
+      price_cents: priceLocked ? props.tier!.price_cents : monthlyCents,
+      annual_price_cents:
+        billing === "one_time"
+          ? null
+          : priceLocked
+            ? props.tier!.annual_price_cents
+            : annualCents,
       sort_order: props.tier?.sort_order,
     };
     setSaving(true);
@@ -365,7 +378,7 @@ const TierEditorModal = (props: {
         type: "error",
         content:
           res.error === "tier_has_members"
-            ? "This tier has members, so its price can't be changed."
+            ? "This tier has members, so its price or billing type can't be changed."
             : res.error === "stripe_error"
               ? "We couldn't sync the tier with Stripe. Please try again!"
               : "We couldn't save the tier. Please try again!",
@@ -417,56 +430,63 @@ const TierEditorModal = (props: {
           placeholder="Access to members-only posts"
           onChange={setDescription}
         />
-        <div className="flex gap-4">
-          <div className="flex flex-col gap-1 grow min-w-0">
-            <label className="text-secondary font-bold" htmlFor="tierMonthly">
-              Monthly
-            </label>
-            <div className="input-with-border w-full text-primary flex gap-1 min-w-0">
-              <div className="w-fit text-tertiary">$</div>
-              <Input
-                size={1}
-                id="tierMonthly"
-                type="number"
-                className="w-full appearance-none!"
-                min="1"
-                step="0.01"
-                value={monthly}
-                disabled={priceLocked}
-                onChange={(e) => onMonthlyChange(e.currentTarget.value)}
-              />
+        <div className="flex flex-col gap-2">
+          <div className="text-secondary font-bold">Price</div>
+          {billingLocked ? (
+            <div className="light-container px-3 py-2 text-sm text-secondary leading-snug">
+              {members === 1 ? "1 member is" : `${members} members are`} on this
+              tier, so{" "}
+              {priceLocked
+                ? "its price and billing can't be changed"
+                : "it can't be switched to a subscription"}
+              . Need to change it?{" "}
+              <a href="mailto:contact@leaflet.pub">Contact us</a>.
             </div>
-          </div>
-          <div className="flex flex-col gap-1 grow">
-            <label className="text-secondary font-bold" htmlFor="tierAnnual">
-              Annual
-            </label>
-            <div className="input-with-border w-full text-primary flex gap-1">
-              <div className="w-fit text-tertiary">$</div>
-              <Input
-                size={1}
-                id="tierAnnual"
-                type="number"
-                className="w-full appearance-none!"
-                min="1"
-                step="0.01"
-                value={annual}
+          ) : (
+            <ToggleGroup
+              background="light"
+              fullWidth
+              value={billing}
+              onChange={setBilling}
+              options={[
+                { value: "recurring", label: "Subscription" },
+                { value: "one_time", label: "One-time payment" },
+              ]}
+            />
+          )}
+          {billing === "recurring" ? (
+            <div className="flex gap-4">
+              <PriceInput
+                id="tierMonthly"
                 disabled={priceLocked}
-                onChange={(e) => {
+                label="Monthly"
+                suffix="/mo"
+                value={monthly}
+                onChange={onMonthlyChange}
+              />
+              <PriceInput
+                id="tierAnnual"
+                disabled={priceLocked}
+                label="Annual"
+                suffix="/yr"
+                value={annual}
+                onChange={(value) => {
                   setAnnualEdited(true);
-                  setAnnual(e.currentTarget.value);
+                  setAnnual(value);
                 }}
               />
             </div>
-          </div>
+          ) : (
+            <PriceInput
+              id="tierOneTime"
+              label="Price"
+              suffix="one-time"
+              value={monthly}
+              onChange={setMonthly}
+            />
+          )}
+          <FeeHelpText />
         </div>
-        {priceLocked && (
-          <p className="text-tertiary text-sm leading-snug">
-            {members === 1 ? "1 member is" : `${members} members are`} on this
-            tier, so its price can't be changed. To offer a different price,
-            add a new tier.
-          </p>
-        )}
         <div className="flex justify-between items-center pt-1">
           {props.tier ? (
             <ButtonSecondary
@@ -491,3 +511,56 @@ const TierEditorModal = (props: {
     </Modal>
   );
 };
+
+const PriceInput = (props: {
+  id: string;
+  label: string;
+  suffix: string;
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) => (
+  <div className="flex flex-col gap-1 grow min-w-0">
+    <label className="text-tertiary text-sm" htmlFor={props.id}>
+      {props.label}
+    </label>
+    <div className="input-with-border w-full text-primary flex gap-1 min-w-0">
+      <div className="w-fit text-tertiary">$</div>
+      <Input
+        size={1}
+        id={props.id}
+        type="number"
+        className="w-full appearance-none!"
+        min="1"
+        step="0.01"
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.currentTarget.value)}
+      />
+      <div className="w-fit shrink-0 text-tertiary">{props.suffix}</div>
+    </div>
+  </div>
+);
+
+const FeeHelpText = () => (
+  <p className="text-tertiary text-sm leading-snug">
+    Leaflet takes a 5% platform fee, plus{" "}
+    <Popover
+      asChild
+      className="max-w-xs text-sm text-secondary z-60!"
+      trigger={
+        <span
+          role="button"
+          tabIndex={0}
+          className="underline decoration-dotted cursor-pointer"
+        >
+          processing fees
+        </span>
+      }
+    >
+      We use Stripe as our payment processing service, which takes a fee
+      starting at 2.9% + 30¢ on every transaction.
+    </Popover>
+    .
+  </p>
+);

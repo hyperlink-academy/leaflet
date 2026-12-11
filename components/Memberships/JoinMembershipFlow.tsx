@@ -27,7 +27,12 @@ import {
   type MembershipPlan,
   type Cadence,
 } from "components/Memberships/TierGrid";
-import type { GatePolicy, MembershipTiers, PaidTier } from "src/membership";
+import type {
+  GatePolicy,
+  MembershipTiers,
+  PaidTier,
+  WiderRelease,
+} from "src/membership";
 import { type JoinResume } from "components/Memberships/joinReturn";
 import { revalidateUnlocks } from "components/Memberships/revalidateUnlocks";
 import {
@@ -59,6 +64,7 @@ import { useMyMembership } from "components/Memberships/useMyMembership";
 import {
   ChangePlanForm,
   isMembershipActive,
+  isOneTimeMembership,
   membershipPrice,
   pendingPlanLabel,
 } from "components/Memberships/ChangePlanModal";
@@ -92,6 +98,7 @@ export function JoinMembershipFlow(props: {
   newsletterMode: boolean;
   tiers: MembershipTiers;
   gatePolicy?: GatePolicy | null;
+  widerRelease?: WiderRelease | null;
   resume?: JoinResume | null;
   // Analytics: where the join flow was opened from.
   source?: SubscriptionSource;
@@ -255,7 +262,7 @@ export function JoinMembershipFlow(props: {
       });
       return;
     }
-    const joinCadence = cadenceOverride ?? effectiveCadence(tier, cadence);
+    const joinCadence = effectiveCadence(tier, cadenceOverride ?? cadence);
     if (v && !viewer) setViewer(v);
     setCardStep({ tier, cadence: joinCadence });
   };
@@ -659,6 +666,7 @@ export function JoinMembershipFlow(props: {
               membership={myMembership}
               tiers={props.tiers}
               gatePolicy={props.gatePolicy}
+              widerRelease={props.widerRelease}
               onSuccess={() => {
                 setChangeKey((k) => k + 1);
                 props.onClose?.();
@@ -672,6 +680,7 @@ export function JoinMembershipFlow(props: {
               busyPlan={busyPlan}
               currentMembership={viewerSub.membership}
               gatePolicy={props.gatePolicy}
+              widerRelease={props.widerRelease}
               onSelectPlan={selectPlan}
             />
           )}
@@ -709,7 +718,7 @@ export function JoinMembershipFlow(props: {
   );
 }
 
-function PaidMembershipStatus(props: {
+export function PaidMembershipStatus(props: {
   membership: MyMembership;
   onCancel: () => void;
   onResume: () => void;
@@ -722,14 +731,17 @@ function PaidMembershipStatus(props: {
     day: "numeric",
   });
   const active = isMembershipActive(m.status);
+  const oneTime = isOneTimeMembership(m);
   const detail = !active
     ? "Not active"
-    : m.cancelAtPeriodEnd
-      ? m.currentPeriodEnd
-        ? `Ends ${periodEnd}`
-        : "Ends at the end of your billing period"
-      : pendingPlanLabel(m, m.currentPeriodEnd ? periodEnd : "") ??
-        (m.currentPeriodEnd ? `Renews ${periodEnd}` : "");
+    : oneTime
+      ? "Lifetime access"
+      : m.cancelAtPeriodEnd
+        ? m.currentPeriodEnd
+          ? `Ends ${periodEnd}`
+          : "Ends at the end of your billing period"
+        : pendingPlanLabel(m, m.currentPeriodEnd ? periodEnd : "") ??
+          (m.currentPeriodEnd ? `Renews ${periodEnd}` : "");
   return (
     <div className="membershipStatus flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 pb-4 text-center">
       <p className="text-tertiary text-lg">
@@ -738,6 +750,7 @@ function PaidMembershipStatus(props: {
         {detail ? ` · ${detail}` : ""}
       </p>
       {active &&
+        !oneTime &&
         (m.cancelAtPeriodEnd ? (
           <ButtonPrimary
             compact

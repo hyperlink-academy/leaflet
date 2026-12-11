@@ -1,4 +1,6 @@
-import { idResolver } from "src/identity";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { fallbackProfile } from "src/identity/fallbackProfile";
+import { blockedAmong } from "src/review/blocked";
 import { NotFoundLayout } from "components/PageLayouts/NotFoundLayout";
 import { supabaseServerClient } from "supabase/serverClient";
 import { Json } from "supabase/database.types";
@@ -32,17 +34,11 @@ export async function generateMetadata(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  let did = didOrHandle;
-  if (!didOrHandle.startsWith("did:")) {
-    let resolved = await idResolver.handle.resolve(didOrHandle);
-    if (!resolved) return { title: "Profile - Leaflet" };
-    did = resolved;
-  }
+  let did = await resolveVerifiedDid(didOrHandle);
+  if (!did) return { title: "Profile - Leaflet" };
 
   let profileData = await getCachedProfileData(did);
-  let { profile } = profileData.result;
-
-  if (!profile) return { title: "Profile - Leaflet" };
+  let profile = profileData.result.profile ?? (await fallbackProfile(did));
 
   const displayName = profile.displayName;
   const handle = profile.handle;
@@ -51,8 +47,8 @@ export async function generateMetadata(props: {
     ? `${displayName} (@${handle}) - Leaflet`
     : `@${handle} - Leaflet`;
 
-  // The DID form is the one URL per profile (the page permanently redirects
-  // handle spellings onto it).
+  // Handle URLs render the profile too; the canonical points every spelling at
+  // the DID form so search engines index one URL per profile.
   return { title, alternates: { canonical: `/p/${encodeURIComponent(did)}` } };
 }
 
@@ -79,28 +75,29 @@ async function ProfilePageLayoutInner(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  // Resolve handle to DID if necessary
-  let did = didOrHandle;
-
-  if (!didOrHandle.startsWith("did:")) {
-    let resolved = await idResolver.handle.resolve(didOrHandle);
-    if (!resolved) {
-      return (
-        <NotFoundLayout>
-          <p className="font-bold">Sorry, we can&apos;t find that handle!</p>
-          <p>
-            This may be a glitch on our end. If the issue persists please{" "}
-            <a href="mailto:contact@leaflet.pub">send us a note</a>.
-          </p>
-        </NotFoundLayout>
-      );
-    }
-    did = resolved;
+  let did = await resolveVerifiedDid(didOrHandle);
+  if (!did) {
+    return (
+      <NotFoundLayout>
+        <p className="font-bold">Sorry, we can&apos;t find that handle!</p>
+        <p>
+          This may be a glitch on our end. If the issue persists please{" "}
+          <a href="mailto:contact@leaflet.pub">send us a note</a>.
+        </p>
+      </NotFoundLayout>
+    );
   }
+  // Checked here, once, so the header and every tab of a blocked account's
+  // profile are gone together.
+  if ((await blockedAmong([did])).has(did))
+    return (
+      <NotFoundLayout>
+        <p className="font-bold">Sorry, we can&apos;t find that profile!</p>
+      </NotFoundLayout>
+    );
   let profileData = await getCachedProfileData(did);
-  let { publications, profile } = profileData.result;
-
-  if (!profile) return null;
+  let { publications } = profileData.result;
+  let profile = profileData.result.profile ?? (await fallbackProfile(did));
 
   let displayName = profile.displayName || profile.handle;
 

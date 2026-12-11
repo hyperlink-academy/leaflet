@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { idResolver } from "src/identity";
+import { resolveVerifiedDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
 import { getProfileComments } from "./getProfileComments";
 import { ProfileCommentsContent } from "./CommentsContent";
 
@@ -9,13 +9,8 @@ export default async function ProfileCommentsPage(props: {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
 
-  // Resolve handle to DID if necessary
-  let did = didOrHandle;
-  if (!didOrHandle.startsWith("did:")) {
-    let resolved = await idResolver.handle.resolve(didOrHandle);
-    if (!resolved) return null;
-    did = resolved;
-  }
+  const did = await resolveVerifiedDid(didOrHandle);
+  if (!did) return null;
 
   return (
     <Suspense fallback={null}>

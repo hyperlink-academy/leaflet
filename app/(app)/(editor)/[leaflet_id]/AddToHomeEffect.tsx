@@ -1,12 +1,12 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { mutate as swrMutate } from "swr";
 import { addDocToHome } from "src/utils/homeDocsStorage";
 import { useIdentityData } from "components/IdentityProvider";
 import { useReplicache } from "src/replicache";
-import { replaceWithoutParams } from "src/utils/replaceWithoutParams";
+import { stripParamsInPlace } from "src/utils/replaceWithoutParams";
 
 export function useAddToHomeParam() {
   return useSearchParams().has("addToHome");
@@ -14,8 +14,6 @@ export function useAddToHomeParam() {
 
 export function AddToHomeEffect() {
   let searchParams = useSearchParams();
-  let pathname = usePathname();
-  let router = useRouter();
   let shouldAdd = searchParams.has("addToHome");
   let { permission_token } = useReplicache();
   let { identity, identityPending } = useIdentityData();
@@ -34,16 +32,8 @@ export function AddToHomeEffect() {
       swrMutate("leaflets");
     }
 
-    replaceWithoutParams(router, pathname, searchParams, ["addToHome"]);
-  }, [
-    shouldAdd,
-    identity,
-    identityPending,
-    permission_token,
-    router,
-    pathname,
-    searchParams,
-  ]);
+    stripParamsInPlace(["addToHome"]);
+  }, [shouldAdd, identity, identityPending, permission_token]);
 
   return null;
 }

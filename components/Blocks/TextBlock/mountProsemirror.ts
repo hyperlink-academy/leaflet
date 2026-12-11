@@ -29,6 +29,7 @@ import { useLinkPopoverStore } from "components/LinkPopover";
 import { useEditorCommentSheetStore } from "components/EditorComments/editorCommentStores";
 import { useEditorCommentPopoverStore } from "components/EditorComments/EditorCommentPopover";
 import { commentDraftPlugin } from "./commentDraftPlugin";
+import { searchHighlightPlugin } from "components/FindReplace/searchHighlightPlugin";
 import { stripCommentMarks } from "./stripCommentMarks";
 import { useCollabText } from "./useCollabText";
 import { useIsLimited } from "./useIsLimited";
@@ -70,9 +71,12 @@ export function useMountProsemirror({
   let isLimited = useIsLimited();
   let propsRef = useRef({ ...props, entity_set, alignment, isLimited });
   let handlePaste = useHandlePaste(entityID, propsRef);
+  let handlePasteRef = useRef(handlePaste);
+  let undoManager = rep.undoManager;
 
   propsRef.current = { ...props, entity_set, alignment, isLimited };
   repRef.current = rep.rep;
+  handlePasteRef.current = handlePaste;
 
   useLayoutEffect(() => {
     if (!mountRef.current) return;
@@ -80,7 +84,7 @@ export function useMountProsemirror({
     const km = TextBlockKeymap(
       propsRef,
       repRef,
-      rep.undoManager,
+      undoManager,
       openMentionAutocomplete,
     );
     const editor = EditorState.create({
@@ -90,10 +94,11 @@ export function useMountProsemirror({
         cursorPlugin,
         revealCaretAfterKeyboard,
         keymap(km),
-        inputrules(propsRef, repRef, rep.undoManager, openMentionAutocomplete),
+        inputrules(propsRef, repRef, undoManager, openMentionAutocomplete),
         keymap(baseKeymap),
         highlightSelectionPlugin,
         commentDraftPlugin,
+        searchHighlightPlugin,
         autolink({
           type: schema.marks.link,
           shouldAutoLink: () => true,
@@ -106,7 +111,7 @@ export function useMountProsemirror({
       { mount: mountRef.current },
       {
         state: editor,
-        handlePaste,
+        handlePaste: (view, event) => handlePasteRef.current(view, event),
         transformCopied: stripCommentMarks,
         transformPasted: stripCommentMarks,
         handleDOMEvents: {
@@ -376,7 +381,7 @@ export function useMountProsemirror({
 
         trackUndoRedo(
           tr,
-          rep.undoManager,
+          undoManager,
           entityID,
           setState(oldEditorState),
           setState(newState),
@@ -399,7 +404,11 @@ export function useMountProsemirror({
     // block's parent but keep the same entityID, and rebuilding the EditorView
     // on reparent destroyed the caret (dropping focus to <body> on every
     // structural edit and its undo/redo). The view reads parent via propsRef.
-  }, [entityID, value, cursorPlugin, handlePaste, rep]);
+    // Likewise the replicache context and paste handler are read through refs:
+    // their identities change whenever an ancestor re-renders (e.g. the RSC
+    // refresh after router.replace), and rebuilding the view on that drops
+    // focus to <body>.
+  }, [entityID, value, cursorPlugin, undoManager]);
   return { mountRef, overlay };
 }
 

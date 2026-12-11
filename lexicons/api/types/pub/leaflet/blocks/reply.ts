@@ -9,6 +9,7 @@ import {
   is$typed as _is$typed,
   type OmitKey,
 } from '../../../../util'
+import type * as PubLeafletAudience from '../audience'
 
 const is$typed = _is$typed,
   validate = _validate
@@ -23,6 +24,15 @@ export interface Main {
   promptText?: string
   /** Render each reply in its own publication's theme. Defaults to true. */
   showPublicationTheme?: boolean
+  audience?:
+    | $Typed<PubLeafletAudience.Subscribers>
+    | $Typed<PubLeafletAudience.Paid>
+    | $Typed<PubLeafletAudience.Tiers>
+    | $Typed<PubLeafletAudience.Follows>
+    | $Typed<PubLeafletAudience.Followers>
+    | { $type: string }
+  /** When the block stops taking replies. Absent means it never closes. Checked when a reply is submitted. */
+  closesAt?: string
   /** Tells this block apart from the document's other blocks of its type; interaction records name it in their `block` field. Records without a matching key belong to the first block of the type. */
   key?: string
 }
