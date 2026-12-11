@@ -18,7 +18,7 @@ export type TableGrid = {
 export type TableImport = TableGrid | "too-large" | null;
 
 const cellParser = ProseMirrorParser.fromSchema(multiBlockSchema);
-const safeLink = (href: string) =>
+export const safeLink = (href: string) =>
   /^(?:https?:|mailto:|tel:|[/?#])/i.test(href) &&
   !/[\u0000-\u001f\u007f]/.test(href);
 const ignored =

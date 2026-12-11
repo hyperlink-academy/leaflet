@@ -19,6 +19,7 @@ import {
 } from "../TextBlock/stripCommentMarks";
 import {
   parseTableClipboard,
+  safeLink,
   tableCellDocument,
   type TableGrid,
 } from "src/utils/paste/tableClipboard";
@@ -222,8 +223,7 @@ export function TableCellEditor(props: {
             const href = (event.target as Element | null)
               ?.closest("a")
               ?.getAttribute("href");
-            if (!href || !/^(https?:|mailto:|tel:|[/?#])/i.test(href))
-              return false;
+            if (!href || !safeLink(href)) return false;
             window.open(href, "_blank", "noopener,noreferrer");
             event.preventDefault();
             return true;

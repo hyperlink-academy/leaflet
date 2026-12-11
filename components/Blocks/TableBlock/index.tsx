@@ -796,14 +796,15 @@ export function TableBlock(
             draft.blockID === editorRef.current?.dom.dataset.tableCellId
           )
             return;
+          // Focus leaving for nowhere (a window switch, a click on unfocusable
+          // space) keeps the cell; selecting elsewhere deactivates it.
           if (
-            e.relatedTarget &&
-            (e.currentTarget.contains(e.relatedTarget) ||
-              (e.relatedTarget instanceof Element &&
-                e.relatedTarget.closest(".toolbar")))
+            !e.relatedTarget ||
+            e.currentTarget.contains(e.relatedTarget) ||
+            (e.relatedTarget instanceof Element &&
+              e.relatedTarget.closest(".toolbar"))
           )
             return;
-          if (!e.relatedTarget) return; // A cell can remount on grid paste.
           setActive(null);
         }}
         onKeyDown={(e) => {
