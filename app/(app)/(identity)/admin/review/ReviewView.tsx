@@ -8,7 +8,7 @@ import type {
   View,
   Week,
 } from "./data";
-import { BlockAccountButton, BlockSiteButton } from "./BlockButtons";
+import { AccountActions, BlockSiteButton } from "./BlockButtons";
 import { QueueKeys } from "./QueueKeys";
 import { REASON_LABELS } from "src/review/reasons";
 
@@ -228,11 +228,15 @@ function AccountCard(props: {
             {a.firstSeen && ` · first posted ${a.firstSeen}`}
             {a.blockedOn &&
               ` · blocked ${a.blockedOn} by ${a.blockedByPolicy ? "the policy" : "an admin"}`}
-            {a.humanLabel &&
-              ` · marked ${a.humanLabel} in the publication queue`}
+            {a.humanLabel && ` · marked ${a.humanLabel} by an admin`}
           </div>
         </div>
-        <BlockAccountButton did={a.id} name={name} blocked={a.blocked} />
+        <AccountActions
+          did={a.id}
+          name={name}
+          blocked={a.blocked}
+          cleared={a.humanLabel === "legit"}
+        />
       </div>
 
       <div className="flex flex-col gap-0.5">
