@@ -47,7 +47,7 @@ export function PublishedTable(props: {
               : alignment === "center"
                 ? "text-center"
                 : "text-left"
-          } ${headerRow ? "bg-bg-light font-semibold" : ""}`}
+          } ${headerRow ? "bg-[var(--accent-light)] font-semibold" : ""}`}
         >
           {cell(value, rowIndex, columnIndex)}
         </Tag>

@@ -1,22 +1,34 @@
 import { DragOverlay } from "@dnd-kit/core";
 import { createPortal } from "react-dom";
 
-export function captureTableDragPreview(
-  cells: readonly HTMLTableCellElement[],
-  grip: HTMLElement,
+type Rect = { left: number; top: number; right: number; bottom: number };
+export type DropEdge = "top" | "bottom" | "left" | "right";
+export type DropLine = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  color: string;
+};
+
+export function tableAxisCells(
   table: HTMLTableElement,
+  axis: "row" | "column",
+  index: number,
 ) {
+  return axis === "row"
+    ? Array.from(table.rows[index]?.cells ?? [])
+    : Array.from(table.rows, (row) => row.cells.item(index)).filter(
+        (cell) => cell !== null,
+      );
+}
+
+function visibleBounds(table: HTMLTableElement): Rect | null {
   const scrollport = table.closest("[data-table-scrollport]");
   if (!scrollport) return null;
-
-  const { ownerDocument } = table;
   const viewport = scrollport.getBoundingClientRect();
   const page = table.closest(".pageScrollWrapper")?.getBoundingClientRect();
-  const tableRect = table.getBoundingClientRect();
-  const scale = tableRect.width / table.offsetWidth;
-  if (!Number.isFinite(scale) || scale <= 0) return null;
-
-  const bounds = {
+  return {
     left: Math.max(viewport.left, page?.left ?? 0, 0),
     top: Math.max(viewport.top, page?.top ?? 0, 0),
     right: Math.min(viewport.right, page?.right ?? Infinity, window.innerWidth),
@@ -26,6 +38,66 @@ export function captureTableDragPreview(
       window.innerHeight,
     ),
   };
+}
+
+// The preview floats above the table, so the in-table drop edge can sit
+// underneath it; this line is drawn in the preview's layer instead.
+export function measureDropLine(
+  cells: readonly HTMLTableCellElement[],
+  table: HTMLTableElement,
+  edge: DropEdge,
+): DropLine | null {
+  const bounds = visibleBounds(table);
+  if (!bounds || !cells.length) return null;
+  const rects = cells.map((cell) => cell.getBoundingClientRect());
+  const left = Math.min(...rects.map((rect) => rect.left)) - 1;
+  const top = Math.min(...rects.map((rect) => rect.top)) - 1;
+  const right = Math.max(...rects.map((rect) => rect.right)) + 1;
+  const bottom = Math.max(...rects.map((rect) => rect.bottom)) + 1;
+  const line =
+    edge === "top" || edge === "bottom"
+      ? {
+          left,
+          right,
+          top: edge === "top" ? top : bottom - 2,
+          bottom: edge === "top" ? top + 2 : bottom,
+        }
+      : {
+          top,
+          bottom,
+          left: edge === "left" ? left : right - 2,
+          right: edge === "left" ? left + 2 : right,
+        };
+  const clipped = {
+    left: Math.max(line.left, bounds.left),
+    top: Math.max(line.top, bounds.top),
+    right: Math.min(line.right, bounds.right),
+    bottom: Math.min(line.bottom, bounds.bottom),
+  };
+  if (clipped.right <= clipped.left || clipped.bottom <= clipped.top)
+    return null;
+  return {
+    left: clipped.left,
+    top: clipped.top,
+    width: clipped.right - clipped.left,
+    height: clipped.bottom - clipped.top,
+    color: `rgb(${getComputedStyle(table).getPropertyValue("--accent-contrast")})`,
+  };
+}
+
+export function captureTableDragPreview(
+  cells: readonly HTMLTableCellElement[],
+  grip: HTMLElement,
+  table: HTMLTableElement,
+) {
+  const bounds = visibleBounds(table);
+  if (!bounds) return null;
+
+  const { ownerDocument } = table;
+  const tableRect = table.getBoundingClientRect();
+  const scale = tableRect.width / table.offsetWidth;
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+
   const visible = cells
     .map((cell) => ({ cell, rect: cell.getBoundingClientRect() }))
     .filter(
@@ -116,8 +188,10 @@ export function captureTableDragPreview(
 
 export function TableDragPreview({
   preview,
+  line,
 }: {
   preview: NonNullable<ReturnType<typeof captureTableDragPreview>>;
+  line: DropLine | null;
 }) {
   return createPortal(
     <div
@@ -137,6 +211,18 @@ export function TableDragPreview({
           }}
         />
       </DragOverlay>
+      {line && (
+        <div
+          className="absolute z-1"
+          style={{
+            left: line.left,
+            top: line.top,
+            width: line.width,
+            height: line.height,
+            backgroundColor: line.color,
+          }}
+        />
+      )}
     </div>,
     preview.content.ownerDocument.body,
   );

@@ -1317,8 +1317,9 @@ const BlockRenderer = ({
                       : align === "right"
                         ? "right"
                         : "left",
-                  backgroundColor:
-                    header || (block.style === "striped" && key % 2 === 0)
+                  backgroundColor: header
+                    ? colors.accentLight
+                    : block.style === "striped" && key % 2 === 0
                       ? colors.borderLight
                       : undefined,
                 }}

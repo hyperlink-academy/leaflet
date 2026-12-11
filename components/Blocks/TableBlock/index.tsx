@@ -60,7 +60,14 @@ import {
   type Navigation,
 } from "./TableCellEditor";
 import { useTablePresence } from "./useTablePresence";
-import { captureTableDragPreview, TableDragPreview } from "./TableDragPreview";
+import {
+  captureTableDragPreview,
+  measureDropLine,
+  tableAxisCells,
+  TableDragPreview,
+  type DropEdge,
+  type DropLine,
+} from "./TableDragPreview";
 import {
   useEditorCommentDraftStore,
   useEditorCommentSheetStore,
@@ -69,7 +76,6 @@ import {
 type Address = { row: string; column: string; caret?: CellCaret };
 type Axis = "row" | "column";
 type AxisTarget = { axis: Axis; entity: string };
-type DropEdge = "top" | "bottom" | "left" | "right";
 const menuClass =
   "min-w-44 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto";
 const newAxis = () => ({ entityID: v7(), factID: v7() });
@@ -146,7 +152,7 @@ function TableCell(props: {
       data-drop-edge={props.dropEdge}
       data-table-drag-source={props.dragSource ? "" : undefined}
       data-table-width-sample={widthSample}
-      className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""}`}
+      className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-[var(--accent-light)]" : ""}`}
       style={{
         boxShadow:
           !props.active && props.remoteHue !== undefined
@@ -330,6 +336,27 @@ export function TableBlock(
           ? "top"
           : "left"
       : undefined;
+  const [dropLine, setDropLine] = useState<DropLine | null>(null);
+  useLayoutEffect(() => {
+    const element = tableElement.current;
+    const entries = destination?.axis === "row" ? rows : columns;
+    const index = destination ? entries.indexOf(destination.entity) : -1;
+    if (!dragPreview || !destination || !dropEdge || !element || index === -1) {
+      setDropLine(null);
+      return;
+    }
+    const measure = () =>
+      setDropLine(
+        measureDropLine(
+          tableAxisCells(element, destination.axis, index),
+          element,
+          dropEdge,
+        ),
+      );
+    measure();
+    window.addEventListener("scroll", measure, true);
+    return () => window.removeEventListener("scroll", measure, true);
+  }, [dragPreview, destination, dropEdge, rows, columns]);
 
   function clearDrag() {
     setDragged(null);
@@ -888,15 +915,17 @@ export function TableBlock(
                   ? origin.closest<HTMLElement>('[data-draggable="table-axis"]')
                   : null;
               if (!element || !grip) return;
-              const isRow = source.axis === "row";
-              const index = (isRow ? rows : columns).indexOf(source.entity);
+              const index = (source.axis === "row" ? rows : columns).indexOf(
+                source.entity,
+              );
               if (index === -1) return;
-              const axisCells = isRow
-                ? Array.from(element.rows[index]?.cells ?? [])
-                : Array.from(element.rows, (row) =>
-                    row.cells.item(index),
-                  ).filter((cell) => cell !== null);
-              setDragPreview(captureTableDragPreview(axisCells, grip, element));
+              setDragPreview(
+                captureTableDragPreview(
+                  tableAxisCells(element, source.axis, index),
+                  grip,
+                  element,
+                ),
+              );
             }}
             onDragOver={({ over }) =>
               setDestination((over?.data.current as AxisTarget) ?? null)
@@ -933,7 +962,9 @@ export function TableBlock(
                 </tbody>
               )}
             </table>
-            {dragPreview && <TableDragPreview preview={dragPreview} />}
+            {dragPreview && (
+              <TableDragPreview preview={dragPreview} line={dropLine} />
+            )}
             {editable &&
               selected &&
               rowGripLayer &&

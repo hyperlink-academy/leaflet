@@ -67,7 +67,7 @@ export function TableScrollArea({
       {selected && (
         <div
           aria-hidden
-          className={`pointer-events-none absolute inset-x-0 top-0 rounded-lg border-2 border-border print:hidden ${edges.left ? "rounded-l-none!" : ""} ${edges.right ? "rounded-r-none!" : ""}`}
+          className={`block-border-selected pointer-events-none absolute inset-x-0 top-0 print:hidden ${edges.left ? "rounded-l-none!" : ""} ${edges.right ? "rounded-r-none!" : ""}`}
           style={{ bottom: edges.bottom }}
         />
       )}
@@ -75,16 +75,16 @@ export function TableScrollArea({
         <div
           aria-hidden
           data-scroll-edge="left"
-          className="pointer-events-none absolute top-0 left-0 z-2 w-[3px] bg-tertiary print:hidden"
-          style={{ bottom: edges.bottom }}
+          className="pointer-events-none absolute -top-[3px] left-0 z-2 w-[3px] bg-border-light print:hidden"
+          style={{ bottom: edges.bottom - 3 }}
         />
       )}
       {edges.right && (
         <div
           aria-hidden
           data-scroll-edge="right"
-          className="pointer-events-none absolute top-0 right-0 z-2 w-[3px] bg-tertiary print:hidden"
-          style={{ bottom: edges.bottom }}
+          className="pointer-events-none absolute -top-[3px] right-0 z-2 w-[3px] bg-border-light print:hidden"
+          style={{ bottom: edges.bottom - 3 }}
         />
       )}
     </div>
