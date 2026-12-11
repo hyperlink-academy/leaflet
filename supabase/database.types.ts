@@ -1820,8 +1820,8 @@ export type Database = {
           currency: string
           description: string | null
           id: string
-          price_cents: number
           name: string
+          price_cents: number
           publication: string
           sort_order: number
           stripe_price_annual_id: string | null
@@ -1837,8 +1837,8 @@ export type Database = {
           currency?: string
           description?: string | null
           id?: string
-          price_cents: number
           name: string
+          price_cents: number
           publication: string
           sort_order?: number
           stripe_price_annual_id?: string | null
@@ -1854,8 +1854,8 @@ export type Database = {
           currency?: string
           description?: string | null
           id?: string
-          price_cents?: number
           name?: string
+          price_cents?: number
           publication?: string
           sort_order?: number
           stripe_price_annual_id?: string | null
