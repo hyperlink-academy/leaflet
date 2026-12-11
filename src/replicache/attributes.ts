@@ -603,10 +603,6 @@ const TableBlockAttributes = {
     type: "reference",
     cardinality: "one",
   },
-  "table/cell/text-generation": {
-    type: "string",
-    cardinality: "one",
-  },
   "table/column/alignment": {
     type: "text-alignment-type-union",
     cardinality: "one",

@@ -89,7 +89,6 @@ vi.mock("./useTableSnapshot", () => {
           {
             id: row + col,
             text: null,
-            generation: row === "second" && col === "b" ? "pasted" : "",
           },
         ]),
       ),
@@ -313,11 +312,6 @@ test("outlines a peer's inactive cell until the peer moves or leaves", async () 
       receive();
     });
     expect(second.style.boxShadow).toBe("");
-    expect(pasted.style.boxShadow).toBe("");
-    await act(async () => {
-      peer.setLocalStateField("cursor", { entityID: "secondb:pasted" });
-      receive();
-    });
     expect(pasted.style.boxShadow).toContain("inset");
     await act(async () => {
       peer.setLocalState(null);

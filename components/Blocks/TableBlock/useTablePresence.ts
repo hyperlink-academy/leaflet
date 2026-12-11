@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { tableCellSyncID } from "src/replicache/table";
 import { useYjsRealtime } from "src/yjsRealtime";
 import type { CellSnapshot } from "./useTableSnapshot";
 
@@ -15,9 +14,7 @@ export function useTablePresence(
     if (!awareness) return;
     const cellIDs = new Set(
       Object.values(cells).flatMap((row) =>
-        Object.values(row).map((cell) =>
-          tableCellSyncID(cell.id, cell.generation),
-        ),
+        Object.values(row).map((cell) => cell.id),
       ),
     );
     const update = () => {

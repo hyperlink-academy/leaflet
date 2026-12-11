@@ -26,11 +26,8 @@ import { useStaleClient } from "../TextBlock/schemaVersion";
 import { flushPendingTextWrites } from "../TextBlock/useCollabText";
 import { BlockLayout, type BlockProps } from "../Block";
 import { useReplicache } from "src/replicache";
-import {
-  MAX_TABLE_CELLS,
-  tableCellSyncID,
-  validTableSize,
-} from "src/replicache/table";
+import { MAX_TABLE_CELLS, validTableSize } from "src/replicache/table";
+import { applyTableGridPaste } from "src/utils/paste/applyTableGridPaste";
 import { scanIndex } from "src/replicache/utils";
 import { useTableSnapshot, type CellSnapshot } from "./useTableSnapshot";
 import { BlockSettings } from "../SettingsTriggerButton";
@@ -122,7 +119,7 @@ function TableCell(props: {
   navigate: (direction: Navigation) => boolean;
   paste: (grid: TableGrid | "too-large") => void;
 }) {
-  const { id: cell, text, generation = "" } = props.cell ?? {};
+  const { id: cell, text } = props.cell ?? {};
   const widthSample = useMemo(
     () => (text ? tableCellWidthSample(yjsUpdateToPlaintext(text)) : undefined),
     [text],
@@ -224,12 +221,9 @@ function TableCell(props: {
       )}
       {cell && props.active && props.editable ? (
         <TableCellEditor
-          key={generation}
           cell={cell}
           table={props.table}
           caret={props.caret}
-          generation={generation}
-          value={text}
           label={props.label}
           comments={props.cell?.comments}
           onNavigate={props.navigate}
@@ -610,16 +604,13 @@ export function TableBlock(
       return;
     }
     await flushPendingTextWrites();
-    await undoManager.withUndoGroup(() =>
-      rep.mutate.pasteTableGrid({
-        ...target,
-        ...active,
-        values: grid.values,
-        generation: v7(),
-        extraRows: Array.from({ length: extraRows }, newAxis),
-        extraColumns: Array.from({ length: extraColumns }, newAxis),
-      }),
-    );
+    await applyTableGridPaste(rep, undoManager, {
+      ...target,
+      ...active,
+      values: grid.values,
+      extraRows: Array.from({ length: extraRows }, newAxis),
+      extraColumns: Array.from({ length: extraColumns }, newAxis),
+    });
     if (grid.normalized)
       toast({
         type: "info",
@@ -1042,12 +1033,7 @@ function TableRow(props: {
           key={column}
           table={props.table}
           cell={cells[column]}
-          remoteHue={
-            cells[column] &&
-            props.presence?.get(
-              tableCellSyncID(cells[column].id, cells[column].generation),
-            )
-          }
+          remoteHue={cells[column] && props.presence?.get(cells[column].id)}
           columnHandle={props.columnHandle?.(column, i)}
           label={`Row ${props.rowIndex + 1}, column ${i + 1}`}
           alignment={props.alignments[i]}

@@ -3,7 +3,6 @@ import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import * as base64 from "base64-js";
 import { useEntity, useReplicache } from "src/replicache";
-import { tableCellSyncID } from "src/replicache/table";
 import { useYjsRealtime, YjsRealtimeConnection } from "src/yjsRealtime";
 import { remoteCursorPlugin } from "./remoteCursorPlugin";
 import { RemoteCursors } from "./RemoteCursors";
@@ -28,17 +27,16 @@ import {
 // The plugin is memoized on the (stable) awareness so it's built once, and
 // the overlay element carries the same awareness, so a caller only has to
 // drop `cursorPlugin` into its plugin list and render `overlay`.
-type TableText = { generation: string; value?: string | null };
+type CollabTextOptions = { tableCell?: boolean };
 
-export function useCollabText(entityID: string, tableText?: TableText) {
-  const syncID = tableCellSyncID(entityID, tableText?.generation);
-  let { yText, awareness } = useYJSValue(entityID, tableText);
+export function useCollabText(entityID: string, options?: CollabTextOptions) {
+  let { yText, awareness } = useYJSValue(entityID, options);
   let cursorPlugin = useMemo(
-    () => remoteCursorPlugin(awareness, syncID),
-    [awareness, syncID],
+    () => remoteCursorPlugin(awareness, entityID),
+    [awareness, entityID],
   );
-  let overlay = <RemoteCursors entityID={syncID} awareness={awareness} />;
-  return { yText, awareness, cursorPlugin, overlay, syncID };
+  let overlay = <RemoteCursors entityID={entityID} awareness={awareness} />;
+  return { yText, awareness, cursorPlugin, overlay };
 }
 
 // The yjs document behind a collaboratively-edited text entity, wired to its
@@ -73,31 +71,26 @@ export async function flushPendingTextWrites() {
 const recentDocs = new Map<string, Y.Doc>();
 const docMounts = new WeakMap<Y.Doc, number>();
 
-export function useYJSValue(entityID: string, tableText?: TableText) {
-  const tableGeneration = tableText?.generation;
-  const syncID = tableCellSyncID(entityID, tableGeneration);
+export function useYJSValue(entityID: string, options?: CollabTextOptions) {
+  const tableCell = !!options?.tableCell;
   const [ydoc] = useState(() => {
     let doc = new Y.Doc();
-    let recent =
-      tableGeneration === undefined ? recentDocs.get(syncID) : undefined;
+    let recent = recentDocs.get(entityID);
     if (recent) Y.applyUpdate(doc, Y.encodeStateAsUpdate(recent));
     return doc;
   });
   useEffect(() => {
-    recentDocs.set(syncID, ydoc);
+    recentDocs.set(entityID, ydoc);
     docMounts.set(ydoc, (docMounts.get(ydoc) ?? 0) + 1);
     return () => {
       docMounts.set(ydoc, docMounts.get(ydoc)! - 1);
       setTimeout(() => {
-        if (docMounts.get(ydoc) === 0 && recentDocs.get(syncID) === ydoc)
-          recentDocs.delete(syncID);
+        if (docMounts.get(ydoc) === 0 && recentDocs.get(entityID) === ydoc)
+          recentDocs.delete(entityID);
       }, 2000);
     };
-  }, [syncID, ydoc]);
-  const docStateFromReplicache = useEntity(
-    tableText ? null : entityID,
-    "block/text",
-  );
+  }, [entityID, ydoc]);
+  const docStateFromReplicache = useEntity(entityID, "block/text");
   let rep = useReplicache();
   let realtime = useYjsRealtime();
   // Outside a YjsRealtimeProvider (read-only contexts) there are never any
@@ -115,12 +108,7 @@ export function useYJSValue(entityID: string, tableText?: TableText) {
   // Content written by a newer schema must never reach the editor's doc (see
   // ./schemaVersion) — leave it unapplied and go stale; the read-only
   // fallback renders the fact directly.
-  // A grid paste replaces the cell doc. The generation and value come from
-  // the same subscription so a remounted editor cannot merge in the old
-  // initial block/text snapshot.
-  const factValue = tableText
-    ? tableText.value
-    : docStateFromReplicache?.data.value;
+  const factValue = docStateFromReplicache?.data.value;
   const factTooNew = useMemo(
     () =>
       !!factValue &&
@@ -131,8 +119,8 @@ export function useYJSValue(entityID: string, tableText?: TableText) {
     if (factTooNew) markClientStale();
   }, [factTooNew]);
 
-  if (factValue && !factTooNew) {
-    const update = base64.toByteArray(factValue);
+  if (docStateFromReplicache && !factTooNew) {
+    const update = base64.toByteArray(docStateFromReplicache.data.value);
     Y.applyUpdate(ydoc, update);
   }
 
@@ -142,8 +130,8 @@ export function useYJSValue(entityID: string, tableText?: TableText) {
   let connection = realtime?.connection ?? null;
   useEffect(() => {
     if (!connection) return;
-    return connection.register(syncID, ydoc);
-  }, [connection, syncID, ydoc]);
+    return connection.register(entityID, ydoc);
+  }, [connection, entityID, ydoc]);
 
   useEffect(() => {
     if (!rep.rep) return;
@@ -154,11 +142,9 @@ export function useYJSValue(entityID: string, tableText?: TableText) {
       if (useStaleClient.getState().stale) return;
       stampDocSchemaVersion(ydoc);
       const update = Y.encodeStateAsUpdate(ydoc);
-      if (tableGeneration !== undefined) {
+      if (tableCell) {
         await rep.rep?.mutate.editTableCellText({
-          cell: entityID,
-          generation: tableGeneration,
-          value: base64.fromByteArray(update),
+          texts: [{ cell: entityID, value: base64.fromByteArray(update) }],
           ignoreUndo: true,
         });
         return;
@@ -197,13 +183,15 @@ export function useYJSValue(entityID: string, tableText?: TableText) {
     yText.observeDeep(f);
     return () => {
       yText.unobserveDeep(f);
-      if (tableGeneration !== undefined && timeout) {
+      // Only the focused cell has an editor, so moving to another cell
+      // unmounts this one mid-debounce.
+      if (tableCell && timeout) {
         pendingTextWrites.delete(flushEarly);
         void flushEarly();
       } else {
         pendingTextWrites.delete(flushEarly);
       }
     };
-  }, [yText, entityID, rep, ydoc, tableGeneration]);
+  }, [yText, entityID, rep, ydoc, tableCell]);
   return { yText, awareness };
 }

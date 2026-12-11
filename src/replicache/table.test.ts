@@ -16,6 +16,21 @@ import { createUndoManager } from "src/undoManager";
 import type { ReplicacheMutators } from ".";
 import * as Y from "yjs";
 import { fromByteArray, toByteArray } from "base64-js";
+import { applyTableGridPaste } from "src/utils/paste/applyTableGridPaste";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
+
+function appendText(value: string, suffix: string) {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, toByteArray(value));
+  const [paragraph] = doc
+    .getXmlFragment("prosemirror")
+    .toArray() as Y.XmlElement[];
+  const [text] = paragraph.toArray() as Y.XmlText[];
+  text.insert(text.length, suffix);
+  const update = fromByteArray(Y.encodeStateAsUpdate(doc));
+  doc.destroy();
+  return update;
+}
 
 const axis = () => ({ entityID: v7(), factID: v7() });
 
@@ -41,6 +56,69 @@ function observeText(...values: string[]) {
   const delta = text.toDelta();
   doc.destroy();
   return delta;
+}
+
+function testReplicache() {
+  const undoManager = createUndoManager();
+  let rep: Replicache<ReplicacheMutators>;
+  const permissionSet = v7();
+  const mutators = Object.fromEntries(
+    Object.entries(mutations).map(([name, mutate]) => [
+      name,
+      (tx: WriteTransaction, args: any) =>
+        mutate(
+          args,
+          clientMutationContext(tx, {
+            permission_token_id: "table-test",
+            rootEntity: "table-test",
+            sessionDid: null,
+            undoManager,
+            rep,
+            ignoreUndo: args.ignoreUndo || tx.reason !== "initial",
+            defaultEntitySet: permissionSet,
+          }),
+        ),
+    ]),
+  ) as ReplicacheMutators;
+  rep = new Replicache({
+    name: "table-undo-" + v7(),
+    kvStore: "mem",
+    licenseKey: TEST_LICENSE_KEY,
+    mutators,
+    pullInterval: null,
+    indexes: {
+      eav: { jsonPointer: "/indexes/eav", allowEmpty: true },
+      vae: { jsonPointer: "/indexes/vae", allowEmpty: true },
+    },
+  });
+  return { rep, undoManager, permissionSet };
+}
+
+async function singleCellTable(
+  rep: Replicache<ReplicacheMutators>,
+  permissionSet: string,
+  value: string,
+) {
+  const table = v7();
+  const row = axis();
+  const column = axis();
+  await rep.mutate.createTable({
+    table,
+    parent: v7(),
+    permission_set: permissionSet,
+    tableFactID: v7(),
+    position: "a0",
+    rows: [row],
+    columns: [column],
+    values: [[value]],
+  });
+  const cell = tableCellID(row.entityID, column.entityID);
+  const text = () =>
+    rep.query(async (tx) => {
+      const [fact] = await scanIndex(tx).eav(cell, "block/text");
+      return fact?.data.value;
+    });
+  return { table, row, column, cell, text };
 }
 
 function fixture() {
@@ -88,38 +166,7 @@ function fixture() {
 
 describe("table mutations", () => {
   test("undo and redo a grid overwrite and expansion in a single Replicache step", async () => {
-    const undoManager = createUndoManager();
-    let rep: Replicache<ReplicacheMutators>;
-    const permissionSet = v7();
-    const mutators = Object.fromEntries(
-      Object.entries(mutations).map(([name, mutate]) => [
-        name,
-        (tx: WriteTransaction, args: any) =>
-          mutate(
-            args,
-            clientMutationContext(tx, {
-              permission_token_id: "table-test",
-              rootEntity: "table-test",
-              sessionDid: null,
-              undoManager,
-              rep,
-              ignoreUndo: args.ignoreUndo || tx.reason !== "initial",
-              defaultEntitySet: permissionSet,
-            }),
-          ),
-      ]),
-    ) as ReplicacheMutators;
-    rep = new Replicache({
-      name: "table-undo-" + v7(),
-      kvStore: "mem",
-      licenseKey: TEST_LICENSE_KEY,
-      mutators,
-      pullInterval: null,
-      indexes: {
-        eav: { jsonPointer: "/indexes/eav", allowEmpty: true },
-        vae: { jsonPointer: "/indexes/vae", allowEmpty: true },
-      },
-    });
+    const { rep, undoManager, permissionSet } = testReplicache();
     try {
       const table = v7();
       const row = axis();
@@ -142,7 +189,7 @@ describe("table mutations", () => {
       await rep.mutate.createEditorComment({
         commentEntityID,
         blockID: cell,
-        cellGeneration: "",
+        tableCell: true,
         permission_set: permissionSet,
         commentFactID: v7(),
         position: "a0",
@@ -167,27 +214,26 @@ describe("table mutations", () => {
           const scan = scanIndex(tx);
           return {
             columns: (await scan.eav(table, "table/column")).length,
-            value: (await scan.eav(cell, "block/text"))[0]?.data.value,
+            value: observeText(
+              (await scan.eav(cell, "block/text"))[0].data.value,
+            ),
             comments: (await scan.eav(cell, "block/comment")).length,
             thread: (await scan.eav(commentEntityID, "block/text")).length,
             reply: (await scan.eav(replyEntityID, "block/text")).length,
           };
         });
-      await undoManager.withUndoGroup(() =>
-        rep.mutate.pasteTableGrid({
-          table,
-          permission_set: permissionSet,
-          row: row.entityID,
-          column: column.entityID,
-          values: [[replacement, ""]],
-          extraRows: [],
-          extraColumns: [axis()],
-          generation: v7(),
-        }),
-      );
+      await applyTableGridPaste(rep, undoManager, {
+        table,
+        permission_set: permissionSet,
+        row: row.entityID,
+        column: column.entityID,
+        values: [[replacement, ""]],
+        extraRows: [],
+        extraColumns: [axis()],
+      });
       expect(await snapshot()).toEqual({
         columns: 2,
-        value: replacement,
+        value: observeText(replacement),
         comments: 0,
         thread: 0,
         reply: 0,
@@ -195,7 +241,7 @@ describe("table mutations", () => {
       await undoManager.undo();
       expect(await snapshot()).toEqual({
         columns: 1,
-        value: original,
+        value: observeText(original),
         comments: 1,
         thread: 1,
         reply: 1,
@@ -203,11 +249,72 @@ describe("table mutations", () => {
       await undoManager.redo();
       expect(await snapshot()).toEqual({
         columns: 2,
-        value: replacement,
+        value: observeText(replacement),
         comments: 0,
         thread: 0,
         reply: 0,
       });
+    } finally {
+      await rep.close();
+    }
+  });
+  test("undoing a paste keeps a collaborator's later edit to the pasted text", async () => {
+    const { rep, undoManager, permissionSet } = testReplicache();
+    try {
+      const { table, row, column, cell, text } = await singleCellTable(
+        rep,
+        permissionSet,
+        createYjsText("before"),
+      );
+      await applyTableGridPaste(rep, undoManager, {
+        table,
+        permission_set: permissionSet,
+        row: row.entityID,
+        column: column.entityID,
+        values: [[createYjsText("pasted")]],
+        extraRows: [],
+        extraColumns: [],
+      });
+      expect(yjsUpdateToPlaintext((await text())!)).toBe("pasted");
+      await rep.mutate.editTableCellText({
+        ignoreUndo: true,
+        texts: [{ cell, value: appendText((await text())!, " later") }],
+      });
+      await undoManager.undo();
+      expect(yjsUpdateToPlaintext((await text())!)).toBe("before later");
+      await undoManager.redo();
+      expect(yjsUpdateToPlaintext((await text())!)).toBe("pasted later");
+    } finally {
+      await rep.close();
+    }
+  });
+  test("a stale writer can't bring back text a paste overwrote", async () => {
+    const { rep, undoManager, permissionSet } = testReplicache();
+    try {
+      const before = createYjsText("before");
+      const { table, row, column, cell, text } = await singleCellTable(
+        rep,
+        permissionSet,
+        before,
+      );
+      await applyTableGridPaste(rep, undoManager, {
+        table,
+        permission_set: permissionSet,
+        row: row.entityID,
+        column: column.entityID,
+        values: [[createYjsText("pasted")]],
+        extraRows: [],
+        extraColumns: [],
+      });
+      // A peer whose doc predates the paste flushes its full state.
+      await rep.mutate.editTableCellText({
+        ignoreUndo: true,
+        texts: [{ cell, value: appendText(before, "!") }],
+      });
+      // The peer's concurrent insert survives; the text it was typing into doesn't.
+      const merged = yjsUpdateToPlaintext((await text())!);
+      expect(merged).not.toContain("before");
+      expect(merged.replace("!", "")).toBe("pasted");
     } finally {
       await rep.close();
     }
@@ -239,7 +346,7 @@ describe("table mutations", () => {
       {
         commentEntityID,
         blockID: cell,
-        cellGeneration: "",
+        tableCell: true,
         permission_set: target.permission_set,
         commentFactID: v7(),
         position: "a0",
@@ -320,7 +427,7 @@ describe("table mutations", () => {
     const first = tableCellID(rows[0].entityID, columns[0].entityID);
     const content = createYjsText("first");
     await mutations.editTableCellText(
-      { cell: first, generation: "", value: content },
+      { texts: [{ cell: first, value: content }] },
       ctx,
     );
     await mutations.editTableAxis(
@@ -399,17 +506,13 @@ describe("table mutations", () => {
     expect(get(table, "table/row")).toHaveLength(1);
     const cell = tableCellID(row.entityID, column.entityID);
     await ctx.deleteEntity(cell);
-    const value = createYjsText("replacement");
     await mutations.pasteTableGrid(
       {
         ...target,
         row: row.entityID,
         column: column.entityID,
-        generation: "paste",
-        values: [
-          [value, ""],
-          ["", value],
-        ],
+        height: 2,
+        width: 2,
         extraRows: [axis()],
         extraColumns: [axis()],
       },
@@ -417,11 +520,15 @@ describe("table mutations", () => {
     );
     expect(get(table, "table/row")).toHaveLength(2);
     expect(get(table, "table/column")).toHaveLength(2);
+    expect(get(cell, "table/cell/column")).toHaveLength(1);
+    const value = createYjsText("replacement");
+    await mutations.editTableCellText({ texts: [{ cell, value }] }, ctx);
     expect(get(cell, "block/text")[0].data.value).toBe(value);
+    await ctx.deleteEntity(cell);
     await mutations.editTableCellText(
-      { cell, generation: "", value: createYjsText("stale") },
+      { texts: [{ cell, value: createYjsText("late flush") }] },
       ctx,
     );
-    expect(get(cell, "block/text")[0].data.value).toBe(value);
+    expect(get(cell, "block/text")).toHaveLength(0);
   });
 });

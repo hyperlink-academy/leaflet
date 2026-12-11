@@ -677,10 +677,10 @@ const pasteTableGrid: Mutation<
   TableTarget & {
     row: string;
     column: string;
-    generation: string;
+    height: number;
+    width: number;
     extraRows: TableAxis[];
     extraColumns: TableAxis[];
-    values: string[][];
   }
 > = async (args, ctx) => {
   await prefetchTable(args.table, ctx);
@@ -692,17 +692,11 @@ const pasteTableGrid: Mutation<
   );
   const firstRow = rows.indexOf(args.row);
   const firstColumn = columns.indexOf(args.column);
-  const width = args.values[0]?.length ?? 0;
-  if (
-    firstRow < 0 ||
-    firstColumn < 0 ||
-    !width ||
-    args.values.some((row) => row.length !== width)
-  )
-    return;
-  const height = Math.max(rows.length, firstRow + args.values.length);
+  const { width } = args;
+  if (firstRow < 0 || firstColumn < 0) return;
+  const height = Math.max(rows.length, firstRow + args.height);
   const totalWidth = Math.max(columns.length, firstColumn + width);
-  if (!validTableSize(args.values.length, width)) return;
+  if (!validTableSize(args.height, width)) return;
   const expands = height !== rows.length || totalWidth !== columns.length;
   if (expands && !validTableSize(height, totalWidth)) return;
   if (
@@ -757,54 +751,37 @@ const pasteTableGrid: Mutation<
   for (const row of rows)
     for (const column of newColumns)
       await createTableCell(row, column.entityID, args.permission_set, ctx);
-  for (const [i, row] of args.values.entries()) {
+  // The client writes the pasted text as Yjs edits (applyTableGridPaste),
+  // which drop the anchors of any comments in the overwritten text.
+  for (let i = 0; i < args.height; i++) {
     const rowID = rowIDs[firstRow + i];
     const cells = await tableRowCells(rowID, ctx);
-    for (const [j, value] of row.entries()) {
+    for (let j = 0; j < width; j++) {
       const column = columnIDs[firstColumn + j];
       const cell =
         cells.get(column) ??
         (await createTableCell(rowID, column, args.permission_set, ctx));
-      const [previous] = await ctx.scanIndex.eav(cell, "block/text");
       await deleteTableCellComments(cell, ctx);
-      // Retraction is intentional: asserting block/text merges Yjs documents.
-      if (previous) await ctx.retractFact(previous.id);
-      if (value)
-        await ctx.assertFact({
-          id: tableTextFactID(cell, args.generation),
-          entity: cell,
-          attribute: "block/text",
-          data: { type: "text", value },
-        });
-      await ctx.assertFact({
-        id: v5("text-generation", cell),
-        entity: cell,
-        attribute: "table/cell/text-generation",
-        data: { type: "string", value: args.generation },
-      });
     }
   }
 };
 
+// Writes are merged into the stored Yjs doc; a cell that was deleted (no
+// column reference) is skipped so a late flush can't resurrect its text.
 const editTableCellText: Mutation<{
-  cell: string;
-  generation: string;
-  value: string;
+  texts: { cell: string; value: string }[];
 }> = async (args, ctx) => {
-  const [column] = await ctx.scanIndex.eav(args.cell, "table/cell/column");
-  if (!column) return;
-  const [generation] = await ctx.scanIndex.eav(
-    args.cell,
-    "table/cell/text-generation",
-  );
-  // A grid paste replaces the cell. Ignore writes from peers still editing the replaced generation.
-  if ((generation?.data.value ?? "") !== args.generation) return;
-  await ctx.assertFact({
-    id: tableTextFactID(args.cell, args.generation),
-    entity: args.cell,
-    attribute: "block/text",
-    data: { type: "text", value: args.value },
-  });
+  await ctx.prefetch?.(args.texts.map((t) => t.cell));
+  for (const { cell, value } of args.texts) {
+    const [column] = await ctx.scanIndex.eav(cell, "table/cell/column");
+    if (!column) continue;
+    await ctx.assertFact({
+      id: tableTextFactID(cell),
+      entity: cell,
+      attribute: "block/text",
+      data: { type: "text", value },
+    });
+  }
 };
 
 const setTableHeaderRow: Mutation<{ table: string; enabled: boolean }> = async (
@@ -2052,7 +2029,7 @@ async function createAuthoredEntity(
 const createEditorComment: Mutation<{
   commentEntityID: string;
   blockID: string;
-  cellGeneration?: string;
+  tableCell?: boolean;
   permission_set: string;
   // Caller-generated so the client and server mint the same fact id for this
   // cardinality-many fact; undo retracts by id, and a diverged id leaves the
@@ -2065,14 +2042,9 @@ const createEditorComment: Mutation<{
   anchorEnd: number;
   content: string;
 }> = async (args, ctx) => {
-  if (args.cellGeneration !== undefined) {
+  if (args.tableCell) {
     const [column] = await ctx.scanIndex.eav(args.blockID, "table/cell/column");
-    const [generation] = await ctx.scanIndex.eav(
-      args.blockID,
-      "table/cell/text-generation",
-    );
-    if (!column || (generation?.data.value ?? "") !== args.cellGeneration)
-      return;
+    if (!column) return;
   }
   await createAuthoredEntity(ctx, { ...args, entityID: args.commentEntityID });
   await ctx.assertFact({

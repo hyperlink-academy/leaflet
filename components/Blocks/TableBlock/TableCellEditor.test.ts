@@ -14,6 +14,7 @@ import {
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 
 const persisted = vi.hoisted(() => vi.fn(async (_args: unknown) => {}));
+const cellTexts = vi.hoisted(() => new Map<string, string>());
 const deleteComment = vi.hoisted(() => vi.fn(async (_args: unknown) => {}));
 const undoManager = createUndoManager();
 vi.mock("src/replicache", () => {
@@ -23,7 +24,13 @@ vi.mock("src/replicache", () => {
       deleteEditorComment: deleteComment,
     },
   };
-  return { useReplicache: () => ({ rep, undoManager }), useEntity: () => null };
+  return {
+    useReplicache: () => ({ rep, undoManager }),
+    useEntity: (entity: string) => {
+      const value = cellTexts.get(entity);
+      return value ? { data: { type: "text", value } } : null;
+    },
+  };
 });
 
 test("deleting the last marked character removes its thread in the same undo step", async () => {
@@ -33,6 +40,7 @@ test("deleting the last marked character removes its thread in the same undo ste
   const root = createRoot(container);
   const editorRef: { current: EditorView | null } = { current: null };
   let linked = true;
+  cellTexts.set("commented-cell", createYjsText("abc"));
   deleteComment.mockImplementation(async () => {
     linked = false;
     undoManager.add({
@@ -50,8 +58,6 @@ test("deleting the last marked character removes its thread in the same undo ste
         createElement(TableCellEditor, {
           cell: "commented-cell",
           table: "table",
-          generation: "pasted",
-          value: createYjsText("abc"),
           label: "Row 1, column 1",
           comments: "thread",
           editorRef,
@@ -138,7 +144,7 @@ test("cell keyboard bindings navigate without splitting the document and undo te
   document.body.appendChild(container);
   const root = createRoot(container);
   const editorRef: { current: EditorView | null } = { current: null };
-  const value = createYjsText("before");
+  cellTexts.set("cell-1", createYjsText("before"));
   const visited: Navigation[] = [];
   const onNavigate = (direction: Navigation) => {
     visited.push(direction);
@@ -149,8 +155,6 @@ test("cell keyboard bindings navigate without splitting the document and undo te
       root.render(
         createElement(TableCellEditor, {
           cell: "cell-1",
-          generation: "",
-          value,
           label,
           caret: { type: "top", left: 150 },
           editorRef,

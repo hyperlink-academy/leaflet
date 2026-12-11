@@ -17,12 +17,8 @@ export function tableCellID(row: string, column: string) {
   return v5(column, row);
 }
 
-export function tableTextFactID(cell: string, generation = "") {
-  return v5(`text:${generation}`, cell);
-}
-
-export function tableCellSyncID(cell: string, generation = "") {
-  return generation ? `${cell}:${generation}` : cell;
+export function tableTextFactID(cell: string) {
+  return v5("text:", cell);
 }
 
 // Copies and snapshots can re-key every entity, so the stored column

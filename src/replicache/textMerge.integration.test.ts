@@ -8,6 +8,7 @@ import type { PermissionToken } from ".";
 import { mutations } from "./mutations";
 import { buildTableGraph, MAX_TABLE_CELLS, tableCellID } from "./table";
 import { createYjsText } from "src/utils/createYjsText";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 
 // These tests run against the local supabase stack (`supabase start`), like
 // the pull integration tests: server-side text merging is exercised through
@@ -191,11 +192,21 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
             ...target,
             row: row.entityID,
             column: column.entityID,
-            generation: randomUUID(),
+            height: rows,
+            width: columns,
             extraRows,
             extraColumns,
-            values: Array.from({ length: rows }, () =>
-              Array(columns).fill(value),
+          },
+          ctx,
+        ),
+      );
+      const rowIDs = [row, ...extraRows].map((r) => r.entityID);
+      const columnIDs = [column, ...extraColumns].map((c) => c.entityID);
+      await push((ctx) =>
+        mutations.editTableCellText(
+          {
+            texts: rowIDs.flatMap((r) =>
+              columnIDs.map((c) => ({ cell: tableCellID(r, c), value })),
             ),
           },
           ctx,
@@ -240,6 +251,80 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
       await pool.query("delete from entity_sets where id = $1", [set]);
     }
   }, 30_000);
+
+  test("a paste and its undo are Yjs edits that survive the server merge", async () => {
+    const { set, entity: parent, token, token_rights } = await seedEntity();
+    const table = randomUUID();
+    const row = { entityID: randomUUID(), factID: randomUUID() };
+    const column = { entityID: randomUUID(), factID: randomUUID() };
+    const cell = tableCellID(row.entityID, column.entityID);
+    const before = createYjsText("before");
+    const push = (
+      clientID: string,
+      mutate: (
+        ctx: Parameters<typeof mutations.createTable>[1],
+      ) => Promise<void>,
+    ) =>
+      db.transaction(async (tx) => {
+        const { getContext, flush } = cachedServerMutationContext(
+          tx as any,
+          token,
+          token_rights,
+          null,
+          parent,
+        );
+        await mutate(getContext(clientID, 1));
+        await flush();
+      });
+    const write = (clientID: string, value: string) =>
+      push(clientID, (ctx) =>
+        mutations.editTableCellText({ texts: [{ cell, value }] }, ctx),
+      );
+    const plaintext = async () =>
+      yjsUpdateToPlaintext((await factValue(cell))!);
+    try {
+      await push("author", (ctx) =>
+        mutations.createTable(
+          {
+            table,
+            permission_set: set,
+            parent,
+            tableFactID: randomUUID(),
+            position: "a0",
+            rows: [row],
+            columns: [column],
+            values: [[before]],
+          },
+          ctx,
+        ),
+      );
+      const origin = Symbol("paste");
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, base64.toByteArray(before));
+      const [paragraph] = doc
+        .getXmlFragment("prosemirror")
+        .toArray() as Y.XmlElement[];
+      const [text] = paragraph.toArray() as Y.XmlText[];
+      const undo = new Y.UndoManager(text, {
+        trackedOrigins: new Set([origin]),
+      });
+      doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, "pasted");
+      }, origin);
+      const encode = () => base64.fromByteArray(Y.encodeStateAsUpdate(doc));
+      await write("author", encode());
+      expect(await plaintext()).toBe("pasted");
+      await write("stale-peer", before);
+      expect(await plaintext()).toBe("pasted");
+      undo.undo();
+      await write("author", encode());
+      expect(await plaintext()).toBe("before");
+    } finally {
+      await pool.query('delete from entities where "set" = $1', [set]);
+      await pool.query("delete from entity_sets where id = $1", [set]);
+    }
+  });
 
   test("inserts before an axis and duplicates current cell text and alignment", async () => {
     const { set, entity: parent, token, token_rights } = await seedEntity();

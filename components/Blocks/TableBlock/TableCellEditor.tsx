@@ -68,8 +68,6 @@ export function TableCellEditor(props: {
   cell: string;
   table?: string;
   caret?: CellCaret;
-  generation: string;
-  value?: string | null;
   label: string;
   comments?: string;
   onNavigate: (direction: Navigation) => boolean;
@@ -80,9 +78,8 @@ export function TableCellEditor(props: {
   const latest = useRef(props);
   latest.current = props;
   const { rep, undoManager } = useReplicache();
-  const { yText, cursorPlugin, overlay, syncID } = useCollabText(props.cell, {
-    generation: props.generation,
-    value: props.value,
+  const { yText, cursorPlugin, overlay } = useCollabText(props.cell, {
+    tableCell: true,
   });
   const markViews = useMemo<Record<string, MarkViewConstructor>>(() => {
     const enabled = new Set(props.comments?.split(" ") ?? []);
@@ -113,9 +110,9 @@ export function TableCellEditor(props: {
       const doc = yText.doc!;
       stampDocSchemaVersion(doc);
       await rep?.mutate.editTableCellText({
-        cell: props.cell,
-        generation: props.generation,
-        value: fromByteArray(encodeStateAsUpdate(doc)),
+        texts: [
+          { cell: props.cell, value: fromByteArray(encodeStateAsUpdate(doc)) },
+        ],
         ignoreUndo: true,
       });
     };
@@ -192,7 +189,6 @@ export function TableCellEditor(props: {
         attributes: {
           "aria-label": latest.current.label,
           "data-table-cell-id": props.cell,
-          "data-table-cell-generation": props.generation,
         },
         dispatchTransaction(this: EditorView, transaction) {
           const before = this.state.doc;
@@ -284,7 +280,6 @@ export function TableCellEditor(props: {
       useEditorStates.setState((state) => ({
         editorStates: {
           ...state.editorStates,
-          [syncID]: { view, editor: view.state },
           [props.cell]: { view, editor: view.state },
           ...(props.table && { [props.table]: { view, editor: view.state } }),
         },
@@ -321,10 +316,8 @@ export function TableCellEditor(props: {
       if (useEditorCommentDraftStore.getState().draft?.blockID === props.cell)
         useEditorCommentDraftStore.setState({ draft: null });
       useEditorStates.setState((state) => {
-        if (state.editorStates[syncID]?.view !== view) return state;
-        const { [syncID]: _, ...editorStates } = state.editorStates;
-        if (editorStates[props.cell]?.view === view)
-          delete editorStates[props.cell];
+        if (state.editorStates[props.cell]?.view !== view) return state;
+        const { [props.cell]: _, ...editorStates } = state.editorStates;
         if (props.table && editorStates[props.table]?.view === view)
           delete editorStates[props.table];
         return { editorStates };
@@ -336,11 +329,9 @@ export function TableCellEditor(props: {
     cursorPlugin,
     props.cell,
     props.table,
-    props.generation,
     props.editorRef,
     rep,
     undoManager,
-    syncID,
   ]);
   useLayoutEffect(() => {
     const view = props.editorRef.current;
@@ -349,10 +340,9 @@ export function TableCellEditor(props: {
         attributes: {
           "aria-label": props.label,
           "data-table-cell-id": props.cell,
-          "data-table-cell-generation": props.generation,
         },
       });
-  }, [props.editorRef, props.label, props.cell, props.generation]);
+  }, [props.editorRef, props.label, props.cell]);
 
   useLayoutEffect(() => {
     const view = props.editorRef.current;
