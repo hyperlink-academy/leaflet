@@ -117,7 +117,7 @@ export function tableCellFacts(row: string, column: string) {
       id: reference,
       entity: row,
       attribute: "table/row/cell",
-      data: { type: "ordered-reference", value: cell, position: "a0" },
+      data: { type: "reference", value: cell },
     },
     {
       entity: cell,

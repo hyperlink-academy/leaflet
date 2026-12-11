@@ -596,7 +596,7 @@ const TableBlockAttributes = {
     cardinality: "one",
   },
   "table/row/cell": {
-    type: "ordered-reference",
+    type: "reference",
     cardinality: "many",
   },
   "table/cell/column": {
