@@ -783,7 +783,7 @@ export function TableBlock(
       areYouSure={props.areYouSure}
       setAreYouSure={props.setAreYouSure}
       className="min-w-0 overflow-visible! p-0! border-transparent! outline-none!"
-      optionsClassName="top-auto! bottom-[calc(100%-1px)]"
+      optionsClassName="top-auto! bottom-[calc(100%+2px)]"
       extraOptions={
         editable &&
         rep && (
