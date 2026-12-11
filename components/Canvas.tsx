@@ -161,6 +161,7 @@ export function CanvasContent(props: { entityID: string; preview?: boolean }) {
   return (
     <div
       ref={contentRef}
+      data-canvas-content
       onClick={async (e) => {
         if (e.currentTarget !== e.target) return;
         useUIState.setState(() => ({

@@ -1511,6 +1511,10 @@ body > iframe[src*="js.stripe.com"] {
   --table-line: transparent;
 }
 
+[data-canvas-content] .leaflet-table {
+  @apply rounded-lg bg-bg-page;
+}
+
 .leaflet-table[data-bordered="true"] {
   --table-line: var(--color-border-light);
 }
