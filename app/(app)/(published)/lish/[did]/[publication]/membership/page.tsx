@@ -30,7 +30,7 @@ async function fetchPublicationForMembership(
       `uri, name, identity_did, record,
        publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
        publication_newsletter_settings(enabled),
-       publication_membership_tiers(id, name, description, monthly_price_cents, annual_price_cents, active, sort_order)`,
+       publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order)`,
     )
     .eq("identity_did", did)
     .or(publicationNameOrUriFilter(did, publicationName))

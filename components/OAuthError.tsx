@@ -7,11 +7,16 @@ import { buildOauthLoginUrl } from "src/utils/customDomain";
 export function OAuthErrorMessage({
   error,
   className,
+  viewerDid,
 }: {
   error: OAuthSessionError;
   className?: string;
+  // Required where this renders outside the identity provider (e.g. in a
+  // toast), which can't otherwise tell the viewer apart from the owner.
+  viewerDid?: string;
 }) {
   let { identity } = useIdentityData();
+  let currentDid = viewerDid ?? identity?.atp_did;
   // reauth=true forces the PDS round-trip: the atproto session expired even
   // though the leaflet auth_token is still valid, so the session-check skip must
   // not short-circuit it.
@@ -20,8 +25,7 @@ export function OAuthErrorMessage({
     redirect: window.location.href,
     handle: error.did || undefined,
   });
-  let isOtherUser =
-    !!error.did && !!identity?.atp_did && error.did !== identity.atp_did;
+  let isOtherUser = !!error.did && !!currentDid && error.did !== currentDid;
 
   if (isOtherUser) {
     return (

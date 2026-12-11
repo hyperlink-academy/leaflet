@@ -507,12 +507,14 @@ const MembershipSection = (props: {
           {price ? ` · ${price}` : ""}
         </p>
         <p className="text-tertiary text-sm font-normal italic">
-          {membership.cancelAtPeriodEnd && membership.currentPeriodEnd
-            ? `Ends ${endDate}`
-            : pendingPlanLabel(
-                membership,
-                membership.currentPeriodEnd ? endDate : "",
-              ) ?? ""}
+          {membership.cadence === "once"
+            ? "Lifetime access"
+            : membership.cancelAtPeriodEnd && membership.currentPeriodEnd
+              ? `Ends ${endDate}`
+              : pendingPlanLabel(
+                  membership,
+                  membership.currentPeriodEnd ? endDate : "",
+                ) ?? ""}
         </p>
       </div>
     </div>

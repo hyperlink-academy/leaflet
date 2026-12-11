@@ -1,5 +1,5 @@
 "use client";
-import { questionsAudience } from "src/questionsAudience";
+import { readSubmissionAudience } from "src/questionsAudience";
 import {
   blockSpacingClassName,
   type SpacingKind,
@@ -233,6 +233,19 @@ export let Block = ({
   let postResources = useOptionalPostResources();
   let replyData = postResources?.replyData;
   let questionData = postResources?.questionData;
+  let tierNames = postResources?.tierNames;
+  let interactionPublication = document?.publication
+    ? {
+        publicationUri: document.publication.uri,
+        publicationUrl: document.normalizedPublication?.url,
+        publicationName:
+          document.normalizedPublication?.name ?? document.publication.name,
+        publicationDescription: document.normalizedPublication?.description,
+        newsletterMode: document.publication.newsletterMode,
+      }
+    : undefined;
+  let blockTierNames = (tierIds: string[]) =>
+    tierIds.flatMap((id) => (tierNames?.[id] ? [tierNames[id]] : []));
   let currentPublicationUri = document?.publication?.uri ?? null;
   let blockProps = {
     style: {
@@ -489,6 +502,7 @@ export let Block = ({
     },
     "pub.leaflet.blocks.reply": (block) => {
       if (!document || preview) return null;
+      let submission = readSubmissionAudience(block.audience);
       return (
         <div className={className} {...blockProps}>
           <InteractionBlockFrame
@@ -503,6 +517,11 @@ export let Block = ({
                 buttonText={block.buttonText}
                 prompt={block.promptText || DEFAULT_REPLY_PROMPT_TEXT}
                 showThemes={block.showPublicationTheme !== false}
+                audience={submission.audience}
+                tierIds={submission.tierIds}
+                tierNames={blockTierNames(submission.tierIds)}
+                closesAt={block.closesAt}
+                publication={interactionPublication}
               />
             )}
           </InteractionBlockFrame>
@@ -511,6 +530,7 @@ export let Block = ({
     },
     "pub.leaflet.blocks.questions": (block) => {
       if (!document || preview) return null;
+      let submission = readSubmissionAudience(block.audience);
       return (
         <div className={className} {...blockProps}>
           <InteractionBlockFrame
@@ -523,22 +543,12 @@ export let Block = ({
                 block={block.key ?? null}
                 initialQuestions={questionData}
                 buttonText={block.buttonText}
-                audience={questionsAudience(block.audience)}
+                audience={submission.audience}
+                tierIds={submission.tierIds}
+                tierNames={blockTierNames(submission.tierIds)}
+                closesAt={block.closesAt}
                 showPending={!!block.showPending}
-                publication={
-                  document.publication
-                    ? {
-                        publicationUri: document.publication.uri,
-                        publicationUrl: document.normalizedPublication?.url,
-                        publicationName:
-                          document.normalizedPublication?.name ??
-                          document.publication.name,
-                        publicationDescription:
-                          document.normalizedPublication?.description,
-                        newsletterMode: document.publication.newsletterMode,
-                      }
-                    : undefined
-                }
+                publication={interactionPublication}
                 autoFocus={targeted}
               />
             )}

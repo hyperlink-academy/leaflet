@@ -6,7 +6,9 @@ import {
   handleMembershipSubscriptionEvent,
   handleMembershipInvoiceSucceeded,
   handleMembershipInvoiceFailed,
+  handleOneTimeInvoicePaid,
 } from "./handlers";
+import { isOneTimeInvoice } from "stripe/oneTime";
 
 // Every event raised on publishers' connected accounts: account status and
 // direct-charge membership billing. Configured in the Stripe dashboard to
@@ -47,9 +49,14 @@ export async function POST(req: NextRequest) {
     }
 
     case "invoice.payment_succeeded": {
-      const subId = subscriptionIdFromInvoice(event.data.object);
-      if (subId && stripeAccount)
-        await handleMembershipInvoiceSucceeded(subId, stripeAccount);
+      const invoice = event.data.object;
+      if (!stripeAccount) break;
+      if (isOneTimeInvoice(invoice)) {
+        await handleOneTimeInvoicePaid(invoice.id!, stripeAccount);
+        break;
+      }
+      const subId = subscriptionIdFromInvoice(invoice);
+      if (subId) await handleMembershipInvoiceSucceeded(subId, stripeAccount);
       break;
     }
 
@@ -66,5 +73,5 @@ export async function POST(req: NextRequest) {
 
 function subscriptionIdFromInvoice(invoice: Stripe.Invoice): string {
   const sub = invoice.parent?.subscription_details?.subscription;
-  return typeof sub === "string" ? sub : (sub?.id ?? "");
+  return typeof sub === "string" ? sub : sub?.id ?? "";
 }

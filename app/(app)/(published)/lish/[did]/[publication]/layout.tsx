@@ -5,6 +5,7 @@ import {
 } from "src/utils/normalizeRecords";
 import { getPublicationURL } from "src/utils/getPublicationURL";
 import { fetchPublicationForPage } from "./getPublicationForPage";
+import { publicationFavicon } from "./publicationFavicon";
 
 export default async function PublicationLayout(props: {
   children: React.ReactNode;
@@ -47,14 +48,7 @@ export async function generateMetadata(props: {
       "Untitled Publication",
     description: pubRecord?.description || rawRecord?.description || undefined,
     icons: {
-      icon: {
-        url:
-          process.env.NODE_ENV === "development"
-            ? `/lish/${did}/${publication_name}/icon`
-            : "/icon",
-        sizes: "32x32",
-        type: "image/png",
-      },
+      icon: publicationFavicon(publication),
       other: [
         {
           rel: "alternate",

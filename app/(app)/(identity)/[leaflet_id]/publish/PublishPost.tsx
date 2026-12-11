@@ -1,7 +1,13 @@
 "use client";
 import { publishToPublication } from "actions/publishToPublication";
 import { DotLoader } from "components/utils/DotLoader";
-import { useState, useRef, useCallback, type CSSProperties } from "react";
+import {
+  useState,
+  useRef,
+  useCallback,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useLocalStorageState } from "src/hooks/useLocalStorageState";
 import { clearDraftDoc } from "src/utils/prosemirror/draftPersistence";
 import {
@@ -32,6 +38,7 @@ import { EditorState } from "prosemirror-state";
 import { TagSelector } from "components/Tags";
 import { latestSendAt } from "src/emailPosts/types";
 import { PublishingTo } from "./PublishingTo";
+import { WiderReleaseDateOptions } from "./WiderReleaseDateOptions";
 import type { ReplyTarget } from "src/documentReplies";
 import { ReplyingTo } from "components/Pages/ReplyingTo";
 import {
@@ -50,6 +57,7 @@ import { DatePicker, TimePicker } from "components/DatePicker";
 import { Popover } from "components/Popover";
 import { useLocalizedDate } from "src/hooks/useLocalizedDate";
 import { useHasPageLoaded } from "components/InitialPageLoadProvider";
+import { useToaster } from "components/Toast";
 import { Separator } from "components/Layout";
 import { StandardSiteExternalEmbed } from "components/Blocks/BlueskyPostBlock/BskyEmbed";
 
@@ -153,6 +161,7 @@ const PublishPostForm = (
         : { bluesky: true, postToReaders: true, email: true, quiet: false },
     );
   let [isLoading, setIsLoading] = useState(false);
+  let toaster = useToaster();
   const nothingSelected =
     !shareState.bluesky &&
     !shareState.postToReaders &&
@@ -344,22 +353,44 @@ const PublishPostForm = (
       ? editorStateToFacetedText(editorStateRef.current)
       : [];
     if (shareState.bluesky && !shareState.quiet) {
-      let bskyResult = await publishPostToBsky({
-        facets: facets || [],
-        text: text || "",
-        url: post_url,
-        document_record: result.record,
-        rkey: result.rkey,
-        // For publications the post must be authored by the owner's PDS (where
-        // the record lives); standalone publishes leave this undefined.
-        ownerDid: props.publication_uri ? props.publicationOwnerDid : undefined,
-        langs: viewerPostLangs(),
-      });
-      if (!bskyResult.success && isOAuthSessionError(bskyResult.error)) {
-        setIsLoading(false);
-        setOauthError(bskyResult.error);
-        return;
+      // The post is already published by now, so a Bluesky failure is
+      // reported alongside the success screen rather than in place of it.
+      let bskyError: ReactNode = null;
+      try {
+        let bskyResult = await publishPostToBsky({
+          facets: facets || [],
+          text: text || "",
+          url: post_url,
+          document_record: result.record,
+          rkey: result.rkey,
+          // For publications the post must be authored by the owner's PDS (where
+          // the record lives); standalone publishes leave this undefined.
+          ownerDid: props.publication_uri
+            ? props.publicationOwnerDid
+            : undefined,
+          langs: viewerPostLangs(),
+        });
+        if (!bskyResult.success)
+          bskyError = (
+            <div className="flex flex-col gap-1">
+              <p>
+                Your post is published, but we couldn&apos;t share it to
+                Bluesky.
+              </p>
+              {isOAuthSessionError(bskyResult.error) && (
+                <OAuthErrorMessage
+                  error={bskyResult.error}
+                  viewerDid={props.viewerProfile.did}
+                />
+              )}
+            </div>
+          );
+      } catch (error) {
+        console.error(error);
+        bskyError =
+          "Your post is published, but we couldn't share it to Bluesky.";
       }
+      if (bskyError) toaster({ content: bskyError, type: "error" });
     }
     setIsLoading(false);
     // The post is out; drop the persisted publish draft so a later visit to
@@ -401,14 +432,20 @@ const PublishPostForm = (
 
               <hr className="border-border-light" />
 
-              <BackdateOptions
-                publishedAt={localPublishedAt}
-                setPublishedAt={setLocalPublishedAt}
-                canSchedule={canSchedule}
-                showScheduleUpsell={
-                  props.scheduling?.ineligibleReason === "not_pro"
-                }
-              />
+              <div className="flex flex-col gap-1">
+                <BackdateOptions
+                  publishedAt={localPublishedAt}
+                  setPublishedAt={setLocalPublishedAt}
+                  canSchedule={canSchedule}
+                  showScheduleUpsell={
+                    props.scheduling?.ineligibleReason === "not_pro"
+                  }
+                />
+                <WiderReleaseDateOptions
+                  firstPage={firstPage}
+                  publishedAt={localPublishedAt}
+                />
+              </div>
               <hr className="border-border-light" />
 
               <div className="flex justify-between  gap-4">

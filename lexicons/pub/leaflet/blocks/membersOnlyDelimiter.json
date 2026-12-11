@@ -10,20 +10,28 @@
       ],
       "properties": {
         "audience": {
-          "type": "string",
-          "knownValues": [
-            "subscribers",
-            "paid",
-            "tiers"
+          "type": "union",
+          "refs": [
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers"
           ],
-          "description": "Whether access is available to all subscribers, all paid members, or selected paid tiers."
+          "description": "Who can read past the delimiter."
         },
-        "tierIds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Paid tier ids that grant access when audience is tiers. An empty selection grants no membership access."
+        "widerReleaseAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When an early-access gate widens to widerReleaseAudience. Absent when the gate never widens."
+        },
+        "widerReleaseAudience": {
+          "type": "union",
+          "refs": [
+            "pub.leaflet.audience#public",
+            "pub.leaflet.audience#subscribers",
+            "pub.leaflet.audience#paid",
+            "pub.leaflet.audience#tiers"
+          ],
+          "description": "Who can read past the delimiter once widerReleaseAt passes, in addition to the original audience. public removes the gate entirely."
         }
       }
     }

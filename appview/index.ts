@@ -26,6 +26,7 @@ import {
   SiteStandardGraphSubscription,
   SiteStandardGraphRecommend,
 } from "lexicons/api";
+import type { PubLeafletBlocksReply } from "lexicons/api";
 import {
   AppBskyEmbedExternal,
   AppBskyEmbedRecordWithMedia,
@@ -36,7 +37,11 @@ import { AtUri } from "@atproto/syntax";
 import { writeFile, readFile } from "fs/promises";
 import { inngest } from "app/api/inngest/client";
 import { stripThemeWithoutType } from "src/utils/stripThemeWithoutType";
-import { pageHasMembersDelimiter } from "src/membership";
+import { isBlockedAccount } from "src/review/blocked";
+import {
+  pageContainsMembersDelimiter,
+  pageHasMembersDelimiter,
+} from "src/membership";
 import { MAIN_SITE_URL } from "src/utils/customDomain";
 import { tombstoneComment } from "src/comments/tombstoneComment";
 import {
@@ -46,14 +51,17 @@ import {
 import { broadcastDocumentEvent } from "src/documentEvents/broadcast";
 import { isDocumentOwner } from "src/utils/isDocumentOwner";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
-import { resolveInteractionBlock } from "src/utils/documentHasBlock";
 import {
-  canAskQuestion,
+  findDocumentBlocks,
+  resolveInteractionBlock,
+} from "src/utils/documentHasBlock";
+import {
   mirrorQuestionVisibility,
   questionsBlocksOf,
   questionVisibilityStates,
+  submissionAudienceError,
 } from "src/questionsBlocks";
-import { questionsAudience } from "src/questionsAudience";
+import { submissionsClosed } from "src/submissionsClose";
 import type { AppviewRevalidateEvent } from "app/api/appview_revalidate/route";
 
 const cursorFile = process.env.CURSOR_FILE || "/cursor/cursor";
@@ -226,7 +234,8 @@ async function isGatedLeafletManagedDoc(
   isPublicationDoc: boolean,
   firstPage: unknown,
 ): Promise<boolean> {
-  if (!isPublicationDoc || !pageHasMembersDelimiter(firstPage)) return false;
+  if (!isPublicationDoc || !pageContainsMembersDelimiter(firstPage))
+    return false;
   const [{ data: managed }, { data: existing }] = await Promise.all([
     supabase
       .from("leaflets_in_publications")
@@ -328,6 +337,16 @@ async function handleEvent(evt: Event) {
     evt.event == "account" ||
     evt.event === "identity" ||
     evt.event === "sync"
+  )
+    return;
+  // Deletes still go through, so a blocked account can take its own records
+  // down. Bluesky's own records are skipped: every post and profile edit on
+  // the network arrives here, and asking about each author would be a query
+  // per account.
+  if (
+    evt.event !== "delete" &&
+    !evt.collection.startsWith("app.bsky.") &&
+    (await isBlockedAccount(evt.did))
   )
     return;
   if (evt.collection !== "app.bsky.feed.post")
@@ -551,9 +570,37 @@ async function handleEvent(evt: Event) {
       // A repo may only submit its own documents as replies.
       if (documentUri.host !== evt.did) return;
       if (record.value.document === record.value.subject) return;
-      // Replies to (or with) documents we don't index fail the foreign keys
-      // and are dropped; a second submission of the same document fails the
-      // (subject, document) unique key.
+
+      let { data: subjectDoc } = await supabase
+        .from("documents")
+        .select("uri, data")
+        .eq("uri", record.value.subject)
+        .maybeSingle();
+      if (!subjectDoc) return;
+      let block = resolveInteractionBlock(
+        findDocumentBlocks<PubLeafletBlocksReply.Main>(
+          normalizeDocumentRecord(subjectDoc.data, subjectDoc.uri),
+          ids.PubLeafletBlocksReply,
+        ),
+        record.value.block,
+      );
+      if (!block) return;
+      if (evt.event === "create" && submissionsClosed(block.closesAt)) return;
+      try {
+        if (
+          await submissionAudienceError(
+            supabase,
+            record.value.subject,
+            evt.did,
+            block,
+          )
+        )
+          return;
+      } catch (e) {
+        console.log("Error checking reply audience:", e);
+        return;
+      }
+
       let { error } = await supabase.from("document_replies").upsert({
         uri: evt.uri.toString(),
         subject: record.value.subject,
@@ -655,17 +702,15 @@ async function handleEvent(evt: Event) {
         record.value.block,
       );
       if (!block) return;
-      // askQuestion checks the audience before writing, but a record written
-      // straight to a PDS skips it, and a block showing pending questions
-      // would publish it.
+      if (evt.event === "create" && submissionsClosed(block.closesAt)) return;
       try {
         if (
-          !(await canAskQuestion(
+          await submissionAudienceError(
             supabase,
             record.value.subject,
             evt.did,
-            questionsAudience(block.audience),
-          ))
+            block,
+          )
         )
           return;
       } catch (e) {

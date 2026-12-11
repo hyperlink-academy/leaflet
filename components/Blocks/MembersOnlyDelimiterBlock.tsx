@@ -5,16 +5,25 @@ import { BlockProps } from "./Block";
 import { useEntity, useReplicache } from "src/replicache";
 import { useEntitySetContext } from "components/EntitySetProvider";
 import { useLeafletPublicationData } from "components/PageSWRDataProvider";
+import { Popover } from "components/Popover";
+import { AudienceChecklist } from "components/Memberships/AudienceChecklist";
 import {
-  Menu,
-  CheckboxMenuItem,
-  MenuSeparator,
-  RadioMenuGroup,
-  RadioMenuItem,
-} from "components/Menu";
-import { formatPrice } from "components/Memberships/TierGrid";
-import type { GatePolicy } from "src/membership";
-import { v7 } from "uuid";
+  WIDER_RELEASE_DELAYS,
+  compareTiersByBillingAndPrice,
+  getDocumentWiderRelease,
+  isWiderReleaseDelay,
+  isWiderReleasePassed,
+  isWiderReleaseTimelinePast,
+  widerReleaseAudience,
+  type AudiencePolicy,
+  type GatePolicy,
+  type WiderReleaseDelay,
+} from "src/membership";
+import { ToggleGroup } from "components/ToggleGroup";
+import { useSetGatePolicy } from "components/Memberships/useSetGatePolicy";
+import { useSaveContentGateDefaults } from "components/Memberships/useSaveContentGateDefaults";
+import { getBasePublicationURL } from "src/utils/getPublicationURL";
+import { useIdentityData } from "components/IdentityProvider";
 
 export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
   let isSelected = useIsBlockSelected(props.entityID);
@@ -23,10 +32,18 @@ export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
 
   let audienceFact = useEntity(props.entityID, "block/members-only-audience");
   let tierFacts = useEntity(props.entityID, "block/members-only-tier");
+  let earlyAccess = isWiderReleaseDelay(
+    useEntity(props.entityID, "block/members-only-wider-release-timeline")?.data
+      .value,
+  );
 
-  let tiers = (pub?.publications?.publication_membership_tiers ?? [])
-    .filter((t) => t.active)
-    .sort((a, b) => a.monthly_price_cents - b.monthly_price_cents);
+  let membershipsEnabled =
+    !!pub?.publications?.publication_membership_settings?.enabled;
+  let tiers = membershipsEnabled
+    ? (pub?.publications?.publication_membership_tiers ?? [])
+        .filter((t) => t.active)
+        .sort(compareTiersByBillingAndPrice)
+    : [];
 
   let checkedIds = [
     ...new Set(
@@ -54,13 +71,13 @@ export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
       <hr className="grow min-w-4" />
       <div className="flex items-center gap-2 min-w-0 font-bold">
         <LockTiny className="shrink-0" />
-        <span className="w-max shrink-0">Unlocked for</span>
+        <span className="w-max shrink-0">
+          {earlyAccess ? "Early access for" : "Unlocked for"}
+        </span>
         {permissions.write ? (
           <TierSelector
             entityID={props.entityID}
             tiers={tiers}
-            audienceFact={audienceFact}
-            tierFacts={tierFacts}
             policy={policy}
           />
         ) : (
@@ -75,7 +92,8 @@ export const MembersOnlyDelimiterBlock = (props: BlockProps) => {
 type Tier = {
   id: string;
   name: string;
-  monthly_price_cents: number;
+  billing: string;
+  price_cents: number;
 };
 
 // With a single tier, "paid members" and "members of that tier" are the same
@@ -103,88 +121,97 @@ function gateSummary(policy: GatePolicy, tiers: Tier[]) {
 function TierSelector(props: {
   entityID: string;
   tiers: Tier[];
-  audienceFact: { id: string; data: { value: string } } | null | undefined;
-  tierFacts: { id: string; data: { value: string } }[];
   policy: GatePolicy;
 }) {
-  let { rep, undoManager } = useReplicache();
-  const checkedIds =
-    props.policy.audience === "tiers" ? props.policy.tierIds : [];
-
-  let setAudience = (audience: string) => {
-    if (!rep) return;
-    if (
-      audience !== "subscribers" &&
-      audience !== "paid" &&
-      audience !== "tiers"
-    )
-      return;
-    if (audience === "tiers" && props.tiers.length === 0) return;
-    undoManager.withUndoGroup(async () => {
-      await rep.mutate.assertFact({
-        id: props.audienceFact?.id ?? v7(),
-        entity: props.entityID,
-        attribute: "block/members-only-audience",
-        data: { type: "string", value: audience },
-      });
-      if (audience === "tiers") {
-        const activeTierIds = new Set(props.tiers.map((tier) => tier.id));
-        const selectedActiveTierIds = new Set(
-          props.tierFacts
-            .map((fact) => fact.data.value)
-            .filter((id) => activeTierIds.has(id)),
-        );
-        const mutations = props.tierFacts
-          .filter((fact) => !activeTierIds.has(fact.data.value))
-          .map((fact) => rep.mutate.retractFact({ factID: fact.id }));
-        if (selectedActiveTierIds.size === 0) {
-          mutations.push(
-            ...props.tiers.map((tier) =>
-              rep.mutate.assertFact({
-                id: v7(),
-                entity: props.entityID,
-                attribute: "block/members-only-tier",
-                data: { type: "string", value: tier.id },
-              }),
-            ),
-          );
-        }
-        await Promise.all(mutations);
-      }
-    });
+  let { rep } = useReplicache();
+  let { setAudience } = useSetGatePolicy(
+    props.entityID,
+    "block/members-only-audience",
+    "block/members-only-tier",
+  );
+  // Once the published post's wider release has passed, its early access
+  // can't be rescheduled; publish keeps the release as it was. Switching to
+  // Unlock Content still gates the post again.
+  let { data: pub, normalizedDocument } = useLeafletPublicationData();
+  let { identity } = useIdentityData();
+  let settingsUrl =
+    pub?.publications &&
+    !!identity?.atp_did &&
+    identity.atp_did === pub.publications.identity_did
+      ? `${getBasePublicationURL(pub.publications)}/dashboard/settings?tab=cta`
+      : null;
+  let publishedRelease = getDocumentWiderRelease(normalizedDocument);
+  let pastRelease =
+    isWiderReleasePassed(publishedRelease)
+      ? publishedRelease
+      : null;
+  let { markChanged, save: saveDefaults } = useSaveContentGateDefaults(
+    props.entityID,
+  );
+  let setPolicy = (policy: GatePolicy) => {
+    setAudience(
+      policy.audience,
+      policy.audience === "tiers" ? policy.tierIds : [],
+    );
+    markChanged();
   };
 
-  let toggleTier = (tier: Tier) => {
-    if (!rep) return;
-    let checked = checkedIds.includes(tier.id);
-    if (checked && checkedIds.length === 1) return;
-    let next = checked
-      ? checkedIds.filter((id) => id !== tier.id)
-      : [...checkedIds, tier.id];
-    undoManager.withUndoGroup(async () => {
-      if (!rep) return;
-      for (let fact of props.tierFacts) {
-        if (!next.includes(fact.data.value))
-          await rep.mutate.retractFact({ factID: fact.id });
-      }
-      for (let id of next) {
-        if (props.tierFacts.some((f) => f.data.value === id)) continue;
-        await rep.mutate.assertFact({
-          id: v7(),
-          entity: props.entityID,
-          attribute: "block/members-only-tier",
-          data: { type: "string", value: id },
-        });
-      }
+  let widerReleaseTimelineFact = useEntity(
+    props.entityID,
+    "block/members-only-wider-release-timeline",
+  );
+  let widerReleaseAudienceFact = useEntity(
+    props.entityID,
+    "block/members-only-wider-release-audience",
+  );
+  let widerReleaseTimeline = widerReleaseTimelineFact?.data.value;
+  let mode: "unlock" | "early-access" = isWiderReleaseDelay(
+    widerReleaseTimeline,
+  )
+    ? "early-access"
+    : "unlock";
+
+  let setWiderReleaseTimeline = (delay: WiderReleaseDelay) => {
+    rep?.mutate.assertFact({
+      entity: props.entityID,
+      attribute: "block/members-only-wider-release-timeline",
+      data: { type: "string", value: delay },
     });
+    markChanged();
   };
+
+  // Switching back to unlock keeps the wider-release audience fact, so
+  // returning to early access restores the earlier choice.
+  let setMode = (next: typeof mode) => {
+    if (!rep || next === mode) return;
+    if (next === "early-access") setWiderReleaseTimeline("week");
+    else if (widerReleaseTimelineFact) {
+      rep.mutate.retractFact({ factID: widerReleaseTimelineFact.id });
+      markChanged();
+    }
+  };
+
+  // With no paid tiers, subscribers are the only audience — unless an older
+  // gate is still set to paid members, which needs a way back.
+  let showGateChecklist =
+    props.tiers.length > 0 || props.policy.audience !== "subscribers";
+  let gateChecklist = (
+    <AudienceChecklist
+      tiers={props.tiers}
+      value={props.policy}
+      onChange={setPolicy}
+    />
+  );
 
   return (
-    <Menu
+    <Popover
       asChild
       side="top"
       align="center"
-      className="p-1! max-w-full w-xs min-w-0"
+      className="w-full sm:w-sm min-w-0 p-0!"
+      onOpenChange={(open) => {
+        if (!open) saveDefaults();
+      }}
       trigger={
         <button
           type="button"
@@ -200,71 +227,183 @@ function TierSelector(props: {
         </button>
       }
     >
-      <div className="text-tertiary text-sm font-bold px-2 pt-1">
-        Unlocked for…{" "}
-      </div>
-      <RadioMenuGroup value={props.policy.audience} onValueChange={setAudience}>
-        <RadioMenuItem
-          value="subscribers"
-          selected={props.policy.audience === "subscribers"}
-        >
-          <div className="flex flex-col min-w-0 leading-tight">
-            <span>All Subscribers</span>
-            <span className="text-tertiary text-xs font-normal">
-              All free and paid subscribers
-            </span>
+      <div className="flex flex-col gap-3 text-primary font-normal min-h-0 overflow-y-auto p-3">
+        <div className="font-bold">Gated Content Options</div>
+        <div className="flex flex-col gap-1">
+          <ToggleGroup
+            fullWidth
+            background="page"
+            className="-mx-1"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "unlock", label: "Unlock Content" },
+              { value: "early-access", label: "Early Access" },
+            ]}
+          />
+          <div className="text-sm text-tertiary leading-snug">
+            {mode === "unlock"
+              ? "Show gated content to only subscribers or members."
+              : "Show gated content to only subscribers or members as soon as you publish. After some time, release it to a wider audience."}
           </div>
-        </RadioMenuItem>
-
-        {(props.tiers.length > 0 || props.policy.audience === "paid") && (
-          <RadioMenuItem
-            value="paid"
-            selected={props.policy.audience === "paid"}
-          >
-            {paidLabel(props.tiers)}
-          </RadioMenuItem>
-        )}
-        {/* A post already gated to selected tiers keeps this option so the
-            current choice stays visible after the publication drops to one
-            tier. */}
-        {(props.tiers.length > 1 ||
-          (props.tiers.length === 1 && props.policy.audience === "tiers")) && (
-          <RadioMenuItem
-            value="tiers"
-            selected={props.policy.audience === "tiers"}
-            // Keep the menu open so the tier checkboxes it reveals can be used
-            onSelect={(e) => e.preventDefault()}
-          >
-            Selected Paid Tiers
-          </RadioMenuItem>
-        )}
-      </RadioMenuGroup>
-
-      {props.policy.audience === "tiers" && (
-        <div className="flex flex-col gap-0.5 py-1">
-          {props.tiers.map((tier) => (
-            <CheckboxMenuItem
-              compact
-              key={tier.id}
-              onSelect={(e) => {
-                e.preventDefault();
-                toggleTier(tier);
-              }}
-              checked={checkedIds.includes(tier.id)}
-              className="pl-2 py-0.5!"
-            >
-              <div className="flex flex-col min-w-0 leading-snug ">
-                <span className="truncate font-normal text-secondary">
-                  {tier.name}
-                </span>
-                <span className="text-tertiary text-xs font-normal">
-                  {formatPrice(tier.monthly_price_cents)}/month
-                </span>
-              </div>
-            </CheckboxMenuItem>
-          ))}
         </div>
-      )}
-    </Menu>
+        {mode === "unlock" ? (
+          showGateChecklist && (
+            <>
+              <hr />
+              <ChecklistSection label="Unlock this post for">
+                {gateChecklist}
+              </ChecklistSection>
+            </>
+          )
+        ) : pastRelease ? (
+          <>
+            <hr />
+            <div className="opaque-container px-3 py-2 text-secondary italic text-sm text-center justify-center">
+              This post was released to{" "}
+              {releaseAudienceLabel(pastRelease.audience, props.tiers)} on{" "}
+              {new Date(pastRelease.at).toLocaleDateString(undefined, {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
+              .
+            </div>
+          </>
+        ) : (
+          <>
+            <hr />
+
+            <label className="flex items-center justify-between gap-2">
+              <div className="font-bold">Early Access Timeframe</div>
+              <select
+                className="input-with-border text-primary py-0.5 shrink-0 text-center"
+                value={widerReleaseTimeline}
+                onChange={(e) => {
+                  if (isWiderReleaseDelay(e.target.value))
+                    setWiderReleaseTimeline(e.target.value);
+                }}
+              >
+                {WIDER_RELEASE_DELAYS.map((d) => (
+                  <option
+                    key={d.value}
+                    value={d.value}
+                    disabled={isWiderReleaseTimelinePast(
+                      normalizedDocument?.publishedAt,
+                      d.value,
+                    )}
+                  >
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <hr />
+
+            <ChecklistSection label="Early access for…">
+              {gateChecklist}
+            </ChecklistSection>
+            <hr />
+
+            <WiderReleaseChecklist
+              tiers={props.tiers}
+              policy={props.policy}
+              delayLabel={
+                WIDER_RELEASE_DELAYS.find(
+                  (d) => d.value === widerReleaseTimeline,
+                )?.label
+              }
+              widerRelease={
+                widerReleaseAudienceFact?.data.value ?? {
+                  audience: "public",
+                }
+              }
+              onChange={(value) => {
+                rep?.mutate.assertFact({
+                  entity: props.entityID,
+                  attribute: "block/members-only-wider-release-audience",
+                  data: { type: "audience-union", value },
+                });
+                markChanged();
+              }}
+            />
+          </>
+        )}
+        {settingsUrl && (
+          <>
+            <div className="flex flex-col gap-0.5">
+              <hr />
+              <hr />
+            </div>
+            <div className="text-sm text-secondary leading-snug">
+              Readers without access will see a subscription box in place of
+              the content. Go to{" "}
+              <a
+                href={settingsUrl}
+                target="_blank"
+                className="text-accent-contrast"
+              >
+                settings
+              </a>{" "}
+              to customize the box.
+            </div>
+          </>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
+function releaseAudienceLabel(audience: AudiencePolicy, tiers: Tier[]) {
+  if (audience.audience === "public") return "everyone";
+  if (audience.audience === "subscribers") return "all subscribers";
+  if (audience.audience === "paid") return "all paid members";
+  const names = tiers
+    .filter((t) => audience.tierIds.includes(t.id))
+    .map((t) => t.name);
+  return names.length > 0 ? names.join(", ") : "selected tiers";
+}
+
+function ChecklistSection(props: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="font-bold">{props.label}</div>
+      {props.children}
+    </div>
+  );
+}
+
+function WiderReleaseChecklist(props: {
+  tiers: Tier[];
+  policy: GatePolicy;
+  delayLabel: string | undefined;
+  // Replicache hands back fact values deeply readonly.
+  widerRelease: {
+    audience: AudiencePolicy["audience"];
+    tierIds?: readonly string[];
+  };
+  onChange: (value: AudiencePolicy) => void;
+}) {
+  let widerRelease: AudiencePolicy =
+    props.widerRelease.audience === "tiers"
+      ? {
+          audience: "tiers",
+          tierIds: (props.widerRelease.tierIds ?? []).filter((id) =>
+            props.tiers.some((t) => t.id === id),
+          ),
+        }
+      : { audience: props.widerRelease.audience };
+
+  return (
+    <ChecklistSection label={`After ${props.delayLabel}, release for…`}>
+      {/* The wider release adds to the early-access audience, so everyone
+          the gate already admits shows as included. */}
+      <AudienceChecklist
+        allowPublic
+        tiers={props.tiers}
+        value={widerReleaseAudience(props.policy, widerRelease)}
+        onChange={props.onChange}
+      />
+    </ChecklistSection>
   );
 }

@@ -6,7 +6,8 @@ import { useEntity, useReplicache } from "src/replicache";
 import * as Y from "yjs";
 import * as base64 from "base64-js";
 import { YJSFragmentToString } from "src/utils/yjsFragmentToString";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { stripParamsInPlace } from "src/utils/replaceWithoutParams";
 import { focusBlock } from "src/utils/focusBlock";
 import { useIsMobile } from "src/hooks/isMobile";
 import { useLeafletPublicationData } from "components/PageSWRDataProvider";
@@ -46,19 +47,19 @@ export function UpdateLeafletTitle(props: { entityID: string }) {
     }
   }, [title, pub]);
   let params = useSearchParams();
-  let focusFirstBlock = params.get("focusFirstBlock");
-  let router = useRouter();
+  let focusFirstBlock = params.has("focusFirstBlock");
   let isMobile = useIsMobile();
+  let focusedFirstBlock = useRef(false);
   useEffect(() => {
-    if (isMobile) return;
-    if (!firstBlock || focusFirstBlock === null) return;
+    if (isMobile || focusedFirstBlock.current) return;
+    if (!firstBlock || !focusFirstBlock) return;
+    focusedFirstBlock.current = true;
 
-    router.replace(location.pathname);
+    stripParamsInPlace(["focusFirstBlock"]);
     setTimeout(() => {
       focusBlock(firstBlock, { type: "start" });
-      //remove url param
     }, 100);
-  }, [focusFirstBlock, firstBlock, router, isMobile]);
+  }, [focusFirstBlock, firstBlock, isMobile]);
 
   return null;
 }

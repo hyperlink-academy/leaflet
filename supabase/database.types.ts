@@ -341,6 +341,27 @@ export type Database = {
           },
         ]
       }
+      document_links: {
+        Row: {
+          author_did: string
+          document: string
+          domain: string
+          url: string
+        }
+        Insert: {
+          author_did: string
+          document: string
+          domain: string
+          url: string
+        }
+        Update: {
+          author_did?: string
+          document?: string
+          domain?: string
+          url?: string
+        }
+        Relationships: []
+      }
       document_mentions_in_bsky: {
         Row: {
           document: string
@@ -1794,48 +1815,51 @@ export type Database = {
         Row: {
           active: boolean
           annual_price_cents: number | null
+          billing: string
           created_at: string
           currency: string
           description: string | null
           id: string
-          monthly_price_cents: number
           name: string
+          price_cents: number
           publication: string
           sort_order: number
           stripe_price_annual_id: string | null
-          stripe_price_monthly_id: string | null
+          stripe_price_id: string | null
           stripe_product_id: string | null
           updated_at: string
         }
         Insert: {
           active?: boolean
           annual_price_cents?: number | null
+          billing?: string
           created_at?: string
           currency?: string
           description?: string | null
           id?: string
-          monthly_price_cents: number
           name: string
+          price_cents: number
           publication: string
           sort_order?: number
           stripe_price_annual_id?: string | null
-          stripe_price_monthly_id?: string | null
+          stripe_price_id?: string | null
           stripe_product_id?: string | null
           updated_at?: string
         }
         Update: {
           active?: boolean
           annual_price_cents?: number | null
+          billing?: string
           created_at?: string
           currency?: string
           description?: string | null
           id?: string
-          monthly_price_cents?: number
           name?: string
+          price_cents?: number
           publication?: string
           sort_order?: number
           stripe_price_annual_id?: string | null
-          stripe_price_monthly_id?: string | null
+          stripe_price_id?: string | null
           stripe_product_id?: string | null
           updated_at?: string
         }
@@ -1863,6 +1887,7 @@ export type Database = {
           status: string | null
           stripe_account_id: string | null
           stripe_customer_id: string | null
+          stripe_invoice_id: string | null
           stripe_price_id: string | null
           stripe_subscription_id: string | null
           tier: string
@@ -1881,6 +1906,7 @@ export type Database = {
           status?: string | null
           stripe_account_id?: string | null
           stripe_customer_id?: string | null
+          stripe_invoice_id?: string | null
           stripe_price_id?: string | null
           stripe_subscription_id?: string | null
           tier: string
@@ -1899,6 +1925,7 @@ export type Database = {
           status?: string | null
           stripe_account_id?: string | null
           stripe_customer_id?: string | null
+          stripe_invoice_id?: string | null
           stripe_price_id?: string | null
           stripe_subscription_id?: string | null
           tier?: string
@@ -2125,6 +2152,10 @@ export type Database = {
       }
       publication_reviews: {
         Row: {
+          classified_at: string | null
+          classifier_category: string | null
+          classifier_reason: string | null
+          classifier_verdict: string | null
           publication: string
           queued_at: string
           reviewed_at: string | null
@@ -2132,6 +2163,10 @@ export type Database = {
           spam: boolean
         }
         Insert: {
+          classified_at?: string | null
+          classifier_category?: string | null
+          classifier_reason?: string | null
+          classifier_verdict?: string | null
           publication: string
           queued_at?: string
           reviewed_at?: string | null
@@ -2139,6 +2174,10 @@ export type Database = {
           spam?: boolean
         }
         Update: {
+          classified_at?: string | null
+          classifier_category?: string | null
+          classifier_reason?: string | null
+          classifier_verdict?: string | null
           publication?: string
           queued_at?: string
           reviewed_at?: string | null
@@ -2266,6 +2305,7 @@ export type Database = {
       }
       publications: {
         Row: {
+          defaults: Json
           draft_leaflet: string | null
           identity_did: string
           indexed_at: string
@@ -2274,6 +2314,7 @@ export type Database = {
           uri: string
         }
         Insert: {
+          defaults?: Json
           draft_leaflet?: string | null
           identity_did: string
           indexed_at?: string
@@ -2282,6 +2323,7 @@ export type Database = {
           uri: string
         }
         Update: {
+          defaults?: Json
           draft_leaflet?: string | null
           identity_did?: string
           indexed_at?: string
@@ -2406,6 +2448,107 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "documents"
             referencedColumns: ["uri"]
+          },
+        ]
+      }
+      review_events: {
+        Row: {
+          at: string
+          evidence: Json | null
+          id: number
+          kind: string
+          mode: string
+          name: string
+          run: string
+          subject_id: string
+          type: string
+          value: Json | null
+          version: number
+        }
+        Insert: {
+          at?: string
+          evidence?: Json | null
+          id?: never
+          kind: string
+          mode?: string
+          name: string
+          run: string
+          subject_id: string
+          type: string
+          value?: Json | null
+          version: number
+        }
+        Update: {
+          at?: string
+          evidence?: Json | null
+          id?: never
+          kind?: string
+          mode?: string
+          name?: string
+          run?: string
+          subject_id?: string
+          type?: string
+          value?: Json | null
+          version?: number
+        }
+        Relationships: []
+      }
+      review_subjects: {
+        Row: {
+          enforced_at: string | null
+          enforced_by: string | null
+          enforced_status: string | null
+          evaluated_at: string
+          first_seen: string | null
+          human_label: string | null
+          id: string
+          kind: string
+          label: Json
+          policy_version: number | null
+          proposed_by: string | null
+          proposed_status: string
+          reasons: Json
+          stats: Json
+        }
+        Insert: {
+          enforced_at?: string | null
+          enforced_by?: string | null
+          enforced_status?: string | null
+          evaluated_at?: string
+          first_seen?: string | null
+          human_label?: string | null
+          id: string
+          kind: string
+          label?: Json
+          policy_version?: number | null
+          proposed_by?: string | null
+          proposed_status?: string
+          reasons?: Json
+          stats?: Json
+        }
+        Update: {
+          enforced_at?: string | null
+          enforced_by?: string | null
+          enforced_status?: string | null
+          evaluated_at?: string
+          first_seen?: string | null
+          human_label?: string | null
+          id?: string
+          kind?: string
+          label?: Json
+          policy_version?: number | null
+          proposed_by?: string | null
+          proposed_status?: string
+          reasons?: Json
+          stats?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "review_subjects_enforced_by_fkey"
+            columns: ["enforced_by"]
+            isOneToOne: false
+            referencedRelation: "identities"
+            referencedColumns: ["id"]
           },
         ]
       }

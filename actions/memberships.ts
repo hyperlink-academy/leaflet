@@ -17,11 +17,26 @@ import { getPublicationURL } from "src/utils/getPublicationURL";
 import { subscribeToPublication } from "actions/publications/subscribeToPublication";
 import { requestPublicationEmailSubscription } from "actions/publications/subscribeEmail";
 import { Ok, Err, type Result } from "src/result";
+import { PLATFORM_FEE_BPS } from "stripe/connect";
+import {
+  applyPaidOneTimeInvoice,
+  chargeOneTimeInvoice,
+  retirePendingMembershipCharges,
+} from "stripe/oneTime";
+import {
+  isActiveMembership,
+  toTierBilling,
+  type MembershipCadence,
+  type TierBilling,
+} from "src/membership";
+import { trackUserEvent } from "src/activeUserAnalytics";
 
 type MembershipError =
   | "not_authenticated"
   | "not_found"
   | "tier_not_found"
+  | "already_on_plan"
+  | "no_card"
   | "stripe_error";
 
 async function loadOwnedMembership(identityId: string, membershipId: string) {
@@ -104,8 +119,22 @@ export async function changeMembershipToFree(args: {
   const identity = await getAuthIdentity();
   if (!identity) return Err("not_authenticated");
 
-  const cancelled = await setCancelAtPeriodEnd(args.membershipId, true);
-  if (!cancelled.ok) return cancelled;
+  // A one-time membership has no period to run out, so leaving it ends
+  // access now. Nothing is refunded.
+  const m = await loadOwnedMembership(identity.id, args.membershipId);
+  if (m?.cadence === "once") {
+    const { error } = await supabaseServerClient
+      .from("publication_memberships")
+      .update({ status: "canceled", updated_at: new Date().toISOString() })
+      .eq("id", m.id);
+    if (error) {
+      console.error("[memberships] one-time cancel failed:", error);
+      return Err("stripe_error");
+    }
+  } else {
+    const cancelled = await setCancelAtPeriodEnd(args.membershipId, true);
+    if (!cancelled.ok) return cancelled;
+  }
 
   const newsletterMode =
     args.newsletterMode ??
@@ -133,10 +162,240 @@ export async function changeMembershipToFree(args: {
 type ChangeArgs = {
   membershipId: string;
   tierId: string;
-  cadence: "month" | "year";
+  // Ignored when the target tier is one-time.
+  cadence: MembershipCadence;
 };
 
-async function resolveChangeTarget(identityId: string, args: ChangeArgs) {
+// Switching between a subscription and a one-time tier (or between one-time
+// tiers) charges the new plan in full, right away, with no credit for what
+// the reader already paid.
+export type CrossBillingSwitch =
+  | "to_one_time"
+  | "to_recurring"
+  | "one_time_to_one_time";
+
+async function loadCrossBillingChange(
+  identityId: string,
+  args: ChangeArgs,
+): Promise<Result<
+  {
+    m: NonNullable<Awaited<ReturnType<typeof loadOwnedMembership>>>;
+    tier: {
+      id: string;
+      price_cents: number;
+      annual_price_cents: number | null;
+      stripe_price_id: string | null;
+      stripe_price_annual_id: string | null;
+      billing: TierBilling;
+    };
+    switchKind: CrossBillingSwitch;
+    cadence: MembershipCadence;
+    priceId: string;
+    amountCents: number;
+  },
+  MembershipError
+> | null> {
+  const m = await loadOwnedMembership(identityId, args.membershipId);
+  if (!m?.stripe_account_id) return Err("not_found");
+  const { data: row } = await supabaseServerClient
+    .from("publication_membership_tiers")
+    .select(
+      "id, billing, price_cents, annual_price_cents, stripe_price_id, stripe_price_annual_id",
+    )
+    .eq("id", args.tierId)
+    .eq("publication", m.publication)
+    .eq("active", true)
+    .maybeSingle();
+  if (!row) return Err("tier_not_found");
+  const tier = { ...row, billing: toTierBilling(row.billing) };
+  const fromOneTime = m.cadence === "once";
+  if (!fromOneTime && tier.billing === "recurring") return null;
+  if (fromOneTime && tier.id === m.tier && isActiveMembership(m))
+    return Err("already_on_plan");
+
+  const cadence: MembershipCadence =
+    tier.billing === "one_time"
+      ? "once"
+      : args.cadence === "year" && tier.annual_price_cents != null
+        ? "year"
+        : "month";
+  const priceId =
+    cadence === "year" ? tier.stripe_price_annual_id : tier.stripe_price_id;
+  if (!priceId) return Err("tier_not_found");
+  return Ok({
+    m,
+    tier,
+    cadence,
+    priceId,
+    amountCents:
+      cadence === "year" ? tier.annual_price_cents! : tier.price_cents,
+    switchKind:
+      tier.billing === "recurring"
+        ? "to_recurring"
+        : fromOneTime
+          ? "one_time_to_one_time"
+          : "to_one_time",
+  });
+}
+
+async function provisionWalletCard(
+  identity: NonNullable<Awaited<ReturnType<typeof getAuthIdentity>>>,
+  stripeAccount: string,
+): Promise<Result<{ customerId: string; paymentMethodId: string }, "no_card">> {
+  const wallet = await getOrCreateWallet(identity);
+  if (!wallet.default_payment_method_id) return Err("no_card");
+  const customerId = await getOrCreateConnectedCustomer(
+    identity,
+    stripeAccount,
+  );
+  const paymentMethodId = await provisionCardOnAccount({
+    walletPmId: wallet.default_payment_method_id,
+    platformCustomerId: wallet.stripe_customer_id,
+    connectedCustomerId: customerId,
+    stripeAccount,
+  });
+  return Ok({ customerId, paymentMethodId });
+}
+
+async function applyCrossBillingChange(
+  identity: NonNullable<Awaited<ReturnType<typeof getAuthIdentity>>>,
+  change: Extract<
+    NonNullable<Awaited<ReturnType<typeof loadCrossBillingChange>>>,
+    { ok: true }
+  >["value"],
+): Promise<Result<MembershipChangeResult, MembershipError>> {
+  const { m, tier, cadence, priceId } = change;
+  const stripeAccount = m.stripe_account_id!;
+  const card = await provisionWalletCard(identity, stripeAccount);
+  if (!card.ok) return card;
+  const replaces = m.stripe_subscription_id ?? m.stripe_invoice_id ?? undefined;
+  const wasActive = isActiveMembership(m);
+
+  // An earlier switch attempt the reader never paid would otherwise stay
+  // payable from its hosted page after this one charges. Its id also makes
+  // this attempt's idempotency key new: a replay of the old key would be
+  // rejected, since each attempt clones a fresh payment method.
+  const [lastAttempt] = await retirePendingMembershipCharges({
+    stripeAccount,
+    customerId: card.value.customerId,
+    publication: m.publication,
+  });
+  const attemptKey = `${replaces ?? "none"}-${lastAttempt ?? "first"}`;
+
+  if (tier.billing === "one_time") {
+    const invoice = await chargeOneTimeInvoice({
+      stripeAccount,
+      customerId: card.value.customerId,
+      paymentMethodId: card.value.paymentMethodId,
+      priceId,
+      priceCents: tier.price_cents,
+      metadata: {
+        publication: m.publication,
+        tier_id: tier.id,
+        identity_id: identity.id,
+        replaces,
+      },
+      idempotencyKey: `membership-switch-${m.id}-${tier.id}-${attemptKey}`,
+    });
+    // Until it's paid, the reader stays on their current plan; paying on the
+    // hosted page completes the switch through the invoice webhook.
+    if (invoice.status !== "paid") {
+      if (!invoice.hosted_invoice_url) return Err("stripe_error");
+      return Ok({
+        immediate: false,
+        effectiveDate: null,
+        hostedInvoiceUrl: invoice.hosted_invoice_url,
+      });
+    }
+    const applied = await applyPaidOneTimeInvoice(invoice, stripeAccount);
+    if (applied?.activated)
+      trackUserEvent(identity, "join_membership", {
+        publication: m.publication,
+        tier: tier.id,
+        cadence,
+      });
+    return Ok({ immediate: true, effectiveDate: null, hostedInvoiceUrl: null });
+  }
+
+  // One-time → subscription. The row keeps the one-time purchase until the
+  // subscription is live; if the first charge needs the hosted page, the
+  // webhook's reconciliation hands the row over (it matches `replaces`).
+  const subscription = await getStripe().subscriptions.create(
+    {
+      customer: card.value.customerId,
+      items: [{ price: priceId }],
+      application_fee_percent: PLATFORM_FEE_BPS / 100,
+      default_payment_method: card.value.paymentMethodId,
+      payment_settings: { save_default_payment_method: "off" },
+      metadata: {
+        kind: "publication_membership",
+        publication: m.publication,
+        tier_id: tier.id,
+        identity_id: identity.id,
+        cadence,
+        ...(replaces ? { replaces } : {}),
+      },
+      expand: ["latest_invoice"],
+    },
+    {
+      stripeAccount,
+      idempotencyKey: `membership-switch-${m.id}-${tier.id}-${cadence}-${attemptKey}`,
+    },
+  );
+  if (subscription.status !== "active" && subscription.status !== "trialing") {
+    const invoice =
+      typeof subscription.latest_invoice === "object"
+        ? subscription.latest_invoice
+        : null;
+    if (!invoice?.hosted_invoice_url) return Err("stripe_error");
+    return Ok({
+      immediate: false,
+      effectiveDate: null,
+      hostedInvoiceUrl: invoice.hosted_invoice_url,
+    });
+  }
+  const periodEnd = subscription.items.data[0]?.current_period_end ?? 0;
+  const { error } = await supabaseServerClient
+    .from("publication_memberships")
+    .update({
+      tier: tier.id,
+      cadence,
+      stripe_customer_id: card.value.customerId,
+      stripe_subscription_id: subscription.id,
+      stripe_invoice_id: null,
+      stripe_price_id: priceId,
+      status: subscription.status,
+      current_period_end: periodEnd
+        ? new Date(periodEnd * 1000).toISOString()
+        : null,
+      cancel_at_period_end: false,
+      pending_tier: null,
+      pending_cadence: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", m.id);
+  // The subscription is billing either way; the webhook reconciles the row.
+  if (error) console.error("[memberships] switch row update failed:", error);
+  if (!wasActive)
+    trackUserEvent(identity, "join_membership", {
+      publication: m.publication,
+      tier: tier.id,
+      cadence,
+    });
+  return Ok({ immediate: true, effectiveDate: null, hostedInvoiceUrl: null });
+}
+
+type RecurringChangeArgs = ChangeArgs & { cadence: "month" | "year" };
+
+const recurringArgs = (args: ChangeArgs): RecurringChangeArgs => ({
+  ...args,
+  cadence: args.cadence === "year" ? "year" : "month",
+});
+
+async function resolveChangeTarget(
+  identityId: string,
+  args: RecurringChangeArgs,
+) {
   const m = await loadOwnedMembership(identityId, args.membershipId);
   if (!m?.stripe_subscription_id || !m.stripe_account_id)
     return Err("not_found" as const);
@@ -152,7 +411,7 @@ async function resolveChangeTarget(identityId: string, args: ChangeArgs) {
   const priceId =
     args.cadence === "year"
       ? tier.stripe_price_annual_id
-      : tier.stripe_price_monthly_id;
+      : tier.stripe_price_id;
   if (!priceId) return Err("tier_not_found" as const);
 
   const sub = await getStripe().subscriptions.retrieve(
@@ -184,6 +443,9 @@ type ChangeTarget = Extract<
 export type MembershipChangePreview = {
   // Charged now, prorated, vs. applied when the current period ends.
   immediate: boolean;
+  // Set for switches that involve a one-time tier: charged in full now, no
+  // proration or credit.
+  switchKind?: CrossBillingSwitch;
   // Prorated difference before any account credit; 0 means a same-price switch.
   totalCents: number;
   amountDueCents: number;
@@ -227,7 +489,21 @@ export async function previewMembershipChange(
   const identity = await getAuthIdentity();
   if (!identity) return Err("not_authenticated");
   try {
-    const resolved = await resolveChangeTarget(identity.id, args);
+    const cross = await loadCrossBillingChange(identity.id, args);
+    if (cross && !cross.ok) return cross;
+    if (cross)
+      return Ok({
+        immediate: true,
+        switchKind: cross.value.switchKind,
+        totalCents: cross.value.amountCents,
+        amountDueCents: cross.value.amountCents,
+        currency: "usd",
+        effectiveDate: null,
+      });
+    const resolved = await resolveChangeTarget(
+      identity.id,
+      recurringArgs(args),
+    );
     if (!resolved.ok) return resolved;
     return Ok(await previewChange(resolved.value));
   } catch (e) {
@@ -239,15 +515,23 @@ export async function previewMembershipChange(
 export type MembershipChangeResult = Pick<
   MembershipChangePreview,
   "immediate" | "effectiveDate"
->;
+> & {
+  // The new plan's first charge needs the reader on Stripe's hosted invoice
+  // page; they stay on their current plan until it's paid.
+  hostedInvoiceUrl?: string | null;
+};
 
 export async function changeMembership(
-  args: ChangeArgs,
+  changeArgs: ChangeArgs,
 ): Promise<Result<MembershipChangeResult, MembershipError>> {
   const identity = await getAuthIdentity();
   if (!identity) return Err("not_authenticated");
 
   try {
+    const cross = await loadCrossBillingChange(identity.id, changeArgs);
+    if (cross && !cross.ok) return cross;
+    if (cross) return await applyCrossBillingChange(identity, cross.value);
+    const args = recurringArgs(changeArgs);
     const resolved = await resolveChangeTarget(identity.id, args);
     if (!resolved.ok) return resolved;
     const t = resolved.value;
@@ -411,7 +695,9 @@ export type MyMembership = {
   publicationUrl: string;
   tierId: string;
   tierName: string | null;
-  monthlyPriceCents: number | null;
+  billing: TierBilling;
+  // Per month for a subscription tier; the one-time amount otherwise.
+  priceCents: number | null;
   annualPriceCents: number | null;
   cadence: string | null;
   status: string | null;
@@ -425,10 +711,10 @@ export type MyMembership = {
   } | null;
 };
 
-const MY_MEMBERSHIP_SELECT = `id, publication, tier, cadence, status, current_period_end, cancel_at_period_end, pending_cadence,
+const MY_MEMBERSHIP_SELECT = `id, publication, tier, cadence, status, current_period_end, cancel_at_period_end, pending_cadence, stripe_price_id,
   publications(uri, name, record),
-  publication_membership_tiers!publication_memberships_tier_publication_fkey(id, name, monthly_price_cents, annual_price_cents),
-  pending_tier_row:publication_membership_tiers!publication_memberships_pending_tier_fkey(id, name, monthly_price_cents, annual_price_cents)`;
+  publication_membership_tiers!publication_memberships_tier_publication_fkey(id, name, billing, price_cents, annual_price_cents, stripe_price_id),
+  pending_tier_row:publication_membership_tiers!publication_memberships_pending_tier_fkey(id, name, price_cents, annual_price_cents)`;
 
 const myMembershipQuery = () =>
   supabaseServerClient
@@ -443,6 +729,12 @@ function toMyMembership(row: MyMembershipRow): MyMembership {
   const pub = row.publications;
   const tier = row.publication_membership_tiers;
   const pending = row.pending_tier_row;
+  // A one-time tier can be repriced after it's bought, so its current price
+  // is only what this member paid while they still share a Stripe price.
+  const paidAtCurrentPrice =
+    row.cadence !== "once" ||
+    !row.stripe_price_id ||
+    row.stripe_price_id === tier?.stripe_price_id;
   return {
     id: row.id,
     publication: row.publication,
@@ -450,7 +742,8 @@ function toMyMembership(row: MyMembershipRow): MyMembership {
     publicationUrl: pub ? getPublicationURL(pub) : "",
     tierId: row.tier,
     tierName: tier?.name ?? null,
-    monthlyPriceCents: tier?.monthly_price_cents ?? null,
+    billing: row.cadence === "once" ? "one_time" : toTierBilling(tier?.billing),
+    priceCents: paidAtCurrentPrice ? (tier?.price_cents ?? null) : null,
     annualPriceCents: tier?.annual_price_cents ?? null,
     cadence: row.cadence,
     status: row.status,
@@ -463,7 +756,7 @@ function toMyMembership(row: MyMembershipRow): MyMembership {
           priceCents:
             row.pending_cadence === "year"
               ? pending.annual_price_cents
-              : pending.monthly_price_cents,
+              : pending.price_cents,
         }
       : null,
   };
