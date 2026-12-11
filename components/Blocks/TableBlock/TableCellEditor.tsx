@@ -25,7 +25,7 @@ import {
 } from "src/utils/paste/tableClipboard";
 import { autolink } from "../TextBlock/autolink-plugin";
 import { schema } from "../TextBlock/schema";
-import { inlineTextInputRules } from "../TextBlock/inlineTextInputRules";
+import { inlineInputRules } from "../TextBlock/inputRules";
 import {
   useStaleClient,
   stampDocSchemaVersion,
@@ -169,7 +169,7 @@ export function TableCellEditor(props: {
           ArrowUp: arrow("up", "ArrowUp"),
           ArrowDown: arrow("down", "ArrowDown"),
         }),
-        inlineTextInputRules(),
+        inlineInputRules(),
         keymap(baseKeymap),
         autolink({
           type: schema.marks.link,

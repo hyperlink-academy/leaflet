@@ -6,7 +6,7 @@ import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin } from "y-prosemirror";
 import { schema } from "components/Blocks/TextBlock/schema";
 import { formattingKeymap } from "src/utils/prosemirror/formattingKeymap";
-import { inlineTextInputRules } from "components/Blocks/TextBlock/inlineTextInputRules";
+import { inlineInputRules } from "components/Blocks/TextBlock/inputRules";
 import { highlightSelectionPlugin } from "components/Blocks/TextBlock/plugins";
 import {
   stripCommentMarks,
@@ -146,7 +146,7 @@ function EditableFootnote(props: {
           return true;
         },
       }),
-      inlineTextInputRules(),
+      inlineInputRules(),
       keymap(baseKeymap),
       highlightSelectionPlugin,
       autolink({
