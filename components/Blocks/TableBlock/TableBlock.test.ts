@@ -12,6 +12,10 @@ import { useUIState } from "src/useUIState";
 import { TableBlock } from "./index";
 
 let awareness: Awareness | undefined;
+const { setTableHeaderRow, assertFact } = vi.hoisted(() => ({
+  setTableHeaderRow: vi.fn(async () => {}),
+  assertFact: vi.fn(async () => {}),
+}));
 const block = {
   pageType: "doc",
   entityID: "table",
@@ -36,8 +40,13 @@ vi.mock("../Block", () => ({
   }) => h("div", null, children, isSelected ? extraOptions : null),
 }));
 vi.mock("../SettingsTriggerButton", () => ({
-  SettingsTriggerButton: (props: React.ComponentProps<"button">) =>
-    h("button", props),
+  BlockSettings: ({
+    label,
+    children,
+  }: {
+    label: string;
+    children: ReactNode;
+  }) => h("div", { "aria-label": `${label} Settings` }, children),
 }));
 vi.mock("components/EntitySetProvider", () => ({
   useEntitySetContext: () => ({ permissions: { write: true }, set: "set" }),
@@ -46,13 +55,17 @@ vi.mock("components/Menu", () => ({
   Menu: ({ trigger }: { trigger: ReactNode }) => trigger,
   MenuItem: () => null,
   MenuSeparator: () => null,
-  CheckboxMenuItem: () => null,
   RadioMenuGroup: () => null,
   RadioMenuItem: () => null,
 }));
 vi.mock("src/replicache", () => {
-  const rep = {};
-  return { useReplicache: () => ({ rep }) };
+  const rep = { mutate: { setTableHeaderRow, assertFact } };
+  return {
+    useReplicache: () => ({
+      rep,
+      undoManager: { withUndoGroup: (run: () => unknown) => run() },
+    }),
+  };
 });
 vi.mock("../TextBlock/RenderYJSFragment", () => ({
   RenderYJSFragment: () => null,
@@ -63,7 +76,6 @@ vi.mock("../TextBlock/useCollabText", () => ({
 vi.mock("src/yjsRealtime", () => ({
   useYjsRealtime: () => (awareness ? { awareness } : null),
 }));
-vi.mock("src/utils/copySelection", () => ({ copySelection: async () => {} }));
 vi.mock("./useTableSnapshot", () => {
   const cols = ["a", "b"];
   const rows = ["first", "second"];
@@ -123,7 +135,31 @@ test("the first pointer press edits its cell and Enter stays in the same column"
   try {
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
     await act(async () => root.render(h(TableBlock, block)));
-    expect(node.querySelector('[aria-label="Table options"]')).toBeNull();
+    expect(node.querySelector('[aria-label="Table Settings"]')).toBeNull();
+    const scrollport = node.querySelector<HTMLElement>(
+      "[data-table-scrollport]",
+    )!;
+    Object.defineProperties(scrollport, {
+      clientWidth: { value: 250 },
+      scrollWidth: { value: 500 },
+    });
+    const scrollTo = (offset: number) =>
+      act(async () => {
+        scrollport.scrollLeft = offset;
+        scrollport.dispatchEvent(new Event("scroll"));
+      });
+    const edges = () =>
+      Array.from(
+        node.querySelectorAll<HTMLElement>("[data-scroll-edge]"),
+        (edge) => edge.dataset.scrollEdge,
+      );
+    await scrollTo(0);
+    expect(edges()).toEqual(["right"]);
+    await scrollTo(125);
+    expect(edges()).toEqual(["left", "right"]);
+    await scrollTo(250);
+    expect(edges()).toEqual(["left"]);
+    await scrollTo(0);
     const table = node.querySelector("table")!;
     const [firstRowFirstCell, firstRowSecondCell] = node.querySelectorAll("th");
     Object.defineProperty(table, "offsetWidth", { value: 250 });
@@ -142,7 +178,31 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     expect(
       Array.from(table.querySelectorAll("col"), (col) => col.style.width),
     ).toEqual(["100px", "150px"]);
-    expect(node.querySelector('[aria-label="Table options"]')).not.toBeNull();
+    expect(node.querySelector('[aria-label="Table Settings"]')).not.toBeNull();
+    const settings = node.querySelector('[aria-label="Table Settings"]')!;
+    const toggles = Array.from(settings.querySelectorAll("button"));
+    expect(toggles.map((button) => button.textContent)).toEqual([
+      "Header row",
+      "Borders",
+      "Striped rows",
+    ]);
+    await act(async () => {
+      toggles.forEach((button) => button.click());
+    });
+    expect(setTableHeaderRow).toHaveBeenCalledWith({
+      table: "table",
+      enabled: false,
+    });
+    expect(assertFact).toHaveBeenCalledWith({
+      entity: "table",
+      attribute: "table/borders",
+      data: { type: "boolean", value: false },
+    });
+    expect(assertFact).toHaveBeenCalledWith({
+      entity: "table",
+      attribute: "table/style",
+      data: { type: "table-style-union", value: "striped" },
+    });
     const blockMouseDown = vi.fn();
     document.body.addEventListener("mousedown", blockMouseDown);
     const editor = document.activeElement!;

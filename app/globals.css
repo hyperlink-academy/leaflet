@@ -1544,7 +1544,8 @@ body > iframe[src*="js.stripe.com"] {
   @apply rounded-br-lg;
 }
 
-.leaflet-table[data-striped="true"] > tbody > tr:nth-child(even) > td {
+.leaflet-table[data-striped="true"] > tbody:not(thead + tbody) > tr:nth-child(odd) > td,
+.leaflet-table[data-striped="true"] > thead + tbody > tr:nth-child(even) > td {
   background-color: var(--color-bg-light);
 }
 

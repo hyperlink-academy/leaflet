@@ -1,4 +1,5 @@
 import { PubLeafletBlocksTable } from "lexicons/api";
+import { TableScrollArea } from "components/TableScrollArea";
 import { TextBlock } from "./TextBlock";
 
 export function PublishedTable(props: {
@@ -54,13 +55,7 @@ export function PublishedTable(props: {
   const first = props.block.rows[0];
   const body = header ? props.block.rows.slice(1) : props.block.rows;
   return (
-    <div
-      className="w-full min-w-0 overflow-x-auto"
-      data-table-block
-      tabIndex={0}
-      role="region"
-      aria-label="Table"
-    >
+    <TableScrollArea label="Table">
       <table
         className="leaflet-table w-full table-auto"
         data-bordered={props.block.borders !== false}
@@ -81,6 +76,6 @@ export function PublishedTable(props: {
           </tbody>
         )}
       </table>
-    </div>
+    </TableScrollArea>
   );
 }

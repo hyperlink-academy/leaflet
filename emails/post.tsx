@@ -1318,7 +1318,7 @@ const BlockRenderer = ({
                         ? "right"
                         : "left",
                   backgroundColor:
-                    header || (block.style === "striped" && key % 2 === 1)
+                    header || (block.style === "striped" && key % 2 === 0)
                       ? colors.borderLight
                       : undefined,
                 }}
@@ -1349,7 +1349,7 @@ const BlockRenderer = ({
           {header && <thead>{renderRow(header, -1, true)}</thead>}
           <tbody>
             {(header ? block.rows.slice(1) : block.rows).map((row, i) =>
-              renderRow(row, i),
+              renderRow(row, i + Number(!!header)),
             )}
           </tbody>
         </table>

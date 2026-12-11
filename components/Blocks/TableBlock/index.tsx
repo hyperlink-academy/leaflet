@@ -26,13 +26,16 @@ import {
 } from "src/replicache/table";
 import { scanIndex } from "src/replicache/utils";
 import { useTableSnapshot, type CellSnapshot } from "./useTableSnapshot";
-import { SettingsTriggerButton } from "../SettingsTriggerButton";
+import { BlockSettings } from "../SettingsTriggerButton";
+import { ToggleWithLabel } from "components/Toggle";
+import { TableScrollArea } from "components/TableScrollArea";
+import { MoreOptionsTiny } from "components/Icons/MoreOptionsTiny";
+import { MoreOptionsVerticalTiny } from "components/Icons/MoreOptionsVerticalTiny";
 import { focusBlock } from "src/utils/focusBlock";
 import { useEntitySetContext } from "components/EntitySetProvider";
 import { useUIState } from "src/useUIState";
 import { useToaster } from "components/Toast";
 import {
-  CheckboxMenuItem,
   Menu,
   MenuItem,
   MenuSeparator,
@@ -41,7 +44,6 @@ import {
 } from "components/Menu";
 import { focusPage } from "src/utils/focusPage";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
-import { copySelection } from "src/utils/copySelection";
 import type { TableGrid } from "src/utils/paste/tableClipboard";
 import {
   TableCellEditor,
@@ -128,10 +130,11 @@ function TableCell(props: {
     <Tag
       scope={props.header ? "col" : undefined}
       data-drop-edge={props.dropEdge}
-      className={`group/table-cell relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""} ${props.active ? "outline outline-accent-contrast outline-offset-[-2px]" : ""}`}
+      className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""}`}
       style={{
-        boxShadow:
-          !props.active && props.remoteHue !== undefined
+        boxShadow: props.active
+          ? "inset 0 0 0 2px var(--color-accent-contrast)"
+          : props.remoteHue !== undefined
             ? `inset 0 0 0 2px ${cursorColors(props.remoteHue).color}`
             : undefined,
         textAlign:
@@ -178,12 +181,12 @@ function TableCell(props: {
       }}
     >
       {props.columnHandle && (
-        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-start">
+        <div className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2">
           {props.columnHandle}
         </div>
       )}
       {props.rowHandle && (
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center">
+        <div className="pointer-events-none absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2">
           {props.rowHandle}
         </div>
       )}
@@ -201,13 +204,17 @@ function TableCell(props: {
           onPaste={props.paste}
           editorRef={props.editorRef}
         />
-      ) : text ? (
-        <CellText
-          value={text}
-          comments={props.editable ? props.cell?.comments : undefined}
-        />
       ) : (
-        <span aria-hidden>&nbsp;</span>
+        <div className="min-h-5">
+          {text ? (
+            <CellText
+              value={text}
+              comments={props.editable ? props.cell?.comments : undefined}
+            />
+          ) : (
+            <span aria-hidden>&nbsp;</span>
+          )}
+        </div>
       )}
     </Tag>
   );
@@ -561,10 +568,8 @@ export function TableBlock(
         entity={entity}
         label={`${isRow ? "Row" : "Column"} ${index + 1} options`}
         pinned={pinned}
-        visible={
-          entity === (isRow ? contextRow : contextColumn) ||
-          dragged?.axis === axis
-        }
+        visible={entity === (isRow ? contextRow : contextColumn)}
+        dragging={!!dragged}
       >
         <MenuItem disabled={pinned} onSelect={() => addBeside("before")}>
           {isRow ? "Add row above" : "Add column to the left"}
@@ -690,73 +695,37 @@ export function TableBlock(
       isSelected={selected && !props.preview}
       areYouSure={props.areYouSure}
       setAreYouSure={props.setAreYouSure}
-      className="min-w-0 p-0! border-transparent!"
+      className="min-w-0 overflow-visible! p-0! border-transparent!"
       extraOptions={
         editable &&
         rep && (
-          <Menu
-            align="end"
-            className={menuClass}
-            asChild
-            trigger={
-              <SettingsTriggerButton
-                type="button"
-                aria-label="Table options"
-                title="Table options"
-                onClick={(e) => e.stopPropagation()}
-              />
-            }
-          >
-            <div className="px-2 text-xs text-tertiary">Edit table</div>
-            <MenuItem
-              onSelect={() => void add("row", contextRow, contextColumn)}
-            >
-              Add row
-            </MenuItem>
-            <MenuItem onSelect={() => void add("column", contextColumn)}>
-              Add column
-            </MenuItem>
-            <MenuItem
-              onSelect={() =>
-                void copySelection(rep, [props]).catch(() =>
-                  toast({ type: "error", content: "Couldn’t copy table." }),
-                )
-              }
-            >
-              Copy table
-            </MenuItem>
-            <MenuSeparator />
-            <div className="px-2 text-xs text-tertiary">Style</div>
-            <CheckboxMenuItem
-              checked={header}
-              onSelect={(event) => {
-                event.preventDefault();
+          <BlockSettings label="Table">
+            <ToggleWithLabel
+              label="Header row"
+              toggle={header}
+              onToggle={() =>
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.setTableHeaderRow({ table, enabled: !header }),
-                );
-              }}
-            >
-              Header row
-            </CheckboxMenuItem>
-            <CheckboxMenuItem
-              checked={borders}
-              onSelect={(event) => {
-                event.preventDefault();
+                )
+              }
+            />
+            <ToggleWithLabel
+              label="Borders"
+              toggle={borders}
+              onToggle={() =>
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.assertFact({
                     entity: table,
                     attribute: "table/borders",
                     data: { type: "boolean", value: !borders },
                   }),
-                );
-              }}
-            >
-              Borders
-            </CheckboxMenuItem>
-            <CheckboxMenuItem
-              checked={striped}
-              onSelect={(event) => {
-                event.preventDefault();
+                )
+              }
+            />
+            <ToggleWithLabel
+              label="Striped rows"
+              toggle={striped}
+              onToggle={() =>
                 void undoManager.withUndoGroup(() =>
                   rep.mutate.assertFact({
                     entity: table,
@@ -766,17 +735,15 @@ export function TableBlock(
                       value: striped ? "default" : "striped",
                     },
                   }),
-                );
-              }}
-            >
-              Striped rows
-            </CheckboxMenuItem>
-          </Menu>
+                )
+              }
+            />
+          </BlockSettings>
         )
       }
     >
       <div
-        className="w-full min-w-0"
+        className="flow-root w-full min-w-0"
         ref={frame}
         tabIndex={editable ? 0 : undefined}
         data-table-block
@@ -816,16 +783,13 @@ export function TableBlock(
           }
         }}
       >
-        <div
-          className="w-full overflow-x-auto overscroll-x-contain"
-          onWheel={(e) => {
-            if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) e.stopPropagation();
-          }}
-        >
+        <TableScrollArea gripInset={editable}>
           <DndContext
             sensors={sensors}
             collisionDetection={(args) => {
-              const bounds = frame.current?.getBoundingClientRect();
+              const bounds = frame.current
+                ?.querySelector("[data-table-scrollport]")
+                ?.getBoundingClientRect();
               const pointer = args.pointerCoordinates;
               if (
                 pointer &&
@@ -884,7 +848,7 @@ export function TableBlock(
               )}
             </table>
           </DndContext>
-        </div>
+        </TableScrollArea>
       </div>
     </BlockLayout>
   );
@@ -974,11 +938,13 @@ function AxisHandle({
   label,
   pinned,
   visible,
+  dragging,
   children,
 }: AxisTarget & {
   label: string;
   pinned: boolean;
   visible: boolean;
+  dragging: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -1019,13 +985,17 @@ function AxisHandle({
             e.stopPropagation();
             setOpen(true);
           }}
-          className={`relative z-10 flex h-full max-h-8 w-8 items-center justify-center touch-none rounded text-secondary hover:text-primary sm:max-h-6 sm:w-6 pointer-coarse:max-h-8 pointer-coarse:w-8 ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${visible || open ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-fine:group-hover/table-cell:pointer-events-auto pointer-fine:group-hover/table-cell:opacity-100"}`}
+          className={`relative z-10 flex items-center justify-center touch-none text-secondary hover:text-primary ${axis === "row" ? "h-7 w-4" : "h-4 w-7"} ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${dragging && !drag.isDragging ? "invisible pointer-events-none" : visible || open || drag.isDragging ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
         >
           <span
             aria-hidden
-            className="pointer-events-none rounded border border-border-light bg-bg-page px-0.5 leading-none shadow-sm"
+            className="pointer-events-none rounded-full border border-border bg-bg-page px-0.5"
           >
-            ⠿
+            {axis === "row" ? (
+              <MoreOptionsVerticalTiny className="h-4 w-2" />
+            ) : (
+              <MoreOptionsTiny />
+            )}
           </span>
         </button>
       }

@@ -1,0 +1,85 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+export function TableScrollArea({
+  children,
+  gripInset = false,
+  label,
+}: {
+  children: ReactNode;
+  gripInset?: boolean;
+  label?: string;
+}) {
+  const scrollport = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false, bottom: 0 });
+
+  function measure() {
+    const element = scrollport.current;
+    if (!element) return;
+    const max = element.scrollWidth - element.clientWidth;
+    const style = getComputedStyle(element);
+    const offset =
+      style.direction === "rtl"
+        ? max + element.scrollLeft
+        : element.scrollLeft;
+    const left = offset > (Number.parseFloat(style.paddingLeft) || 0) + 1;
+    const right = max - offset > 1;
+    const bottom = element.offsetHeight - element.clientHeight;
+    setEdges((old) =>
+      old.left === left && old.right === right && old.bottom === bottom
+        ? old
+        : { left, right, bottom },
+    );
+  }
+
+  useLayoutEffect(() => {
+    const element = scrollport.current;
+    if (!element) return;
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const table = element.querySelector("table");
+    if (table) observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="relative flow-root w-full min-w-0">
+      <div
+        ref={scrollport}
+        data-table-scrollport=""
+        data-table-block={label ? "" : undefined}
+        // The compensated inset keeps the grips inside the scrollport and the grid aligned.
+        className={`overflow-x-auto overscroll-x-contain ${gripInset ? "-mt-2 -ml-2 pt-2 pl-2" : ""}`}
+        tabIndex={label ? 0 : undefined}
+        role={label ? "region" : undefined}
+        aria-label={label}
+        onScroll={measure}
+        onWheel={(event) => {
+          if (Math.abs(event.deltaX) > Math.abs(event.deltaY))
+            event.stopPropagation();
+        }}
+      >
+        {children}
+      </div>
+      {edges.left && (
+        <div
+          aria-hidden
+          data-scroll-edge="left"
+          className={`pointer-events-none absolute top-0 z-10 w-[3px] bg-tertiary print:hidden ${gripInset ? "-left-2" : "left-0"}`}
+          style={{ bottom: edges.bottom }}
+        />
+      )}
+      {edges.right && (
+        <div
+          aria-hidden
+          data-scroll-edge="right"
+          className="pointer-events-none absolute top-0 right-0 z-10 w-[3px] bg-tertiary print:hidden"
+          style={{ bottom: edges.bottom }}
+        />
+      )}
+    </div>
+  );
+}
