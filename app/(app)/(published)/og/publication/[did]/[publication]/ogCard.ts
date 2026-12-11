@@ -1,7 +1,10 @@
 import { ogScreenshotResponse } from "src/utils/screenshotPage";
 
-// The card page is laid out for, and screenshotted at, exactly this viewport.
-export const OG_CARD_SIZE = { width: 1200, height: 630 };
+
+export const OG_CARD_SIZE = { width: 1400, height: 733 };
+
+// The size the card is designed at, before scaling up to OG_CARD_SIZE.
+export const OG_CARD_LAYOUT = { width: 1200, height: 630 };
 
 // The og image for every publication page that isn't a post. Takes decoded
 // route params.

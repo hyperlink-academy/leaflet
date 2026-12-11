@@ -10,7 +10,7 @@ import {
   PublicationBackgroundProvider,
 } from "components/ThemeManager/PublicationThemeProvider";
 import { fetchPublicationForPage } from "app/(app)/(published)/lish/[did]/[publication]/getPublicationForPage";
-import { OG_CARD_SIZE } from "./ogCard";
+import { OG_CARD_LAYOUT, OG_CARD_SIZE } from "./ogCard";
 
 // Rendered only to be screenshotted by the publication's opengraph-image route.
 export const revalidate = 300;
@@ -74,27 +74,36 @@ export default async function PublicationOgCard(props: {
         className="overflow-hidden"
       >
         <div
-          className="flex items-center justify-center"
+          className="flex items-center justify-center overflow-hidden"
           style={{
             width: OG_CARD_SIZE.width,
             height: OG_CARD_SIZE.height,
           }}
         >
-          {wordmark ? (
-            <WordmarkCard
-              wordmark={wordmark}
-              name={name}
-              byline={byline}
-              containerBg={containerBg}
-            />
-          ) : (
-            <NameCard
-              name={name}
-              iconUrl={iconUrl}
-              byline={byline}
-              containerBg={containerBg}
-            />
-          )}
+          <div
+            className="flex shrink-0 items-center justify-center"
+            style={{
+              width: OG_CARD_LAYOUT.width,
+              height: OG_CARD_LAYOUT.height,
+              transform: `scale(${OG_CARD_SIZE.width / OG_CARD_LAYOUT.width})`,
+            }}
+          >
+            {wordmark ? (
+              <WordmarkCard
+                wordmark={wordmark}
+                name={name}
+                byline={byline}
+                containerBg={containerBg}
+              />
+            ) : (
+              <NameCard
+                name={name}
+                iconUrl={iconUrl}
+                byline={byline}
+                containerBg={containerBg}
+              />
+            )}
+          </div>
         </div>
       </PublicationBackgroundProvider>
     </PublicationThemeProvider>
