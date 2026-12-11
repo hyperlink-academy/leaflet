@@ -7,10 +7,12 @@ import {
 import type { CustomDomain } from "./DomainTab";
 import { AssignedDomainMenu } from "./AssignedDomainMenu";
 import { preconnect } from "react-dom";
+import { useDomainStatus } from "./useDomainStatus";
 
 export function PublicationDomain(props: { domain: CustomDomain }) {
   let { mutate: mutateIdentity } = useIdentityData();
   let domain = props.domain.domain;
+  let { pending } = useDomainStatus(domain);
   let url = `https://${domain}`;
   let pubName =
     props.domain.publication_domains[0]?.publications?.name ??
@@ -24,7 +26,11 @@ export function PublicationDomain(props: { domain: CustomDomain }) {
         onPointerDown={() => preconnect(url)}
         className="group hover:text-accent-contrast! hover:no-underline grow flex items-start gap-2 min-1-0 text-secondary"
       >
-        <div className="truncate font-bold">{domain}</div>
+        <div
+          className={`truncate ${pending ? "animate-pulse" : "font-bold"}`}
+        >
+          {domain}
+        </div>
         <div className="truncate italic text-tertiary group-hover:text-accent-contrast min-w-0">
           - {pubName}
         </div>
