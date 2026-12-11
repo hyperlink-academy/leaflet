@@ -1520,6 +1520,20 @@ body > iframe[src*="js.stripe.com"] {
   border-bottom: 1px solid var(--table-line);
 }
 
+@media (width < 640px) {
+  /* Give longer text more room without widening short cells or adding height. */
+  .leaflet-table [data-table-width-sample]::before {
+    content: attr(data-table-width-sample);
+    display: block;
+    visibility: hidden;
+    height: 0;
+    overflow: hidden;
+    white-space: pre;
+    width: max-content;
+    max-width: calc(8em - 1rem - 1px);
+  }
+}
+
 .leaflet-table tr > :first-child {
   border-left: 1px solid var(--table-line);
 }

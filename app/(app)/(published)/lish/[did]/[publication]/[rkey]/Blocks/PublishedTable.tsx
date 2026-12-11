@@ -1,5 +1,6 @@
 import { PubLeafletBlocksTable } from "lexicons/api";
 import { TableScrollArea } from "components/TableScrollArea";
+import { tableCellWidthSample } from "src/utils/tableCellWidthSample";
 import { TextBlock } from "./TextBlock";
 
 export function PublishedTable(props: {
@@ -39,6 +40,7 @@ export function PublishedTable(props: {
           scope={headerRow ? "col" : undefined}
           data-index={[...props.index, rowIndex, columnIndex].join(".")}
           data-page-id={props.pageId}
+          data-table-width-sample={tableCellWidthSample(value.plaintext)}
           className={`min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${
             alignment === "right"
               ? "text-right"

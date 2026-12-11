@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { EditorView } from "prosemirror-view";
 import { v7 } from "uuid";
@@ -29,6 +29,8 @@ import { useTableSnapshot, type CellSnapshot } from "./useTableSnapshot";
 import { BlockSettings } from "../SettingsTriggerButton";
 import { ToggleWithLabel } from "components/Toggle";
 import { TableScrollArea } from "components/TableScrollArea";
+import { tableCellWidthSample } from "src/utils/tableCellWidthSample";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 import { MoreOptionsTiny } from "components/Icons/MoreOptionsTiny";
 import { MoreOptionsVerticalTiny } from "components/Icons/MoreOptionsVerticalTiny";
 import { focusBlock } from "src/utils/focusBlock";
@@ -107,6 +109,10 @@ function TableCell(props: {
   paste: (grid: TableGrid | "too-large") => void;
 }) {
   const { id: cell, text, generation = "" } = props.cell ?? {};
+  const widthSample = useMemo(
+    () => (text ? tableCellWidthSample(yjsUpdateToPlaintext(text)) : undefined),
+    [text],
+  );
   const Tag = props.header ? "th" : "td";
   function sheetComment(event: React.MouseEvent) {
     if (
@@ -130,6 +136,7 @@ function TableCell(props: {
     <Tag
       scope={props.header ? "col" : undefined}
       data-drop-edge={props.dropEdge}
+      data-table-width-sample={widthSample}
       className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""}`}
       style={{
         boxShadow: props.active
