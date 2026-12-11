@@ -15,6 +15,7 @@ import { formattingKeymap } from "src/utils/prosemirror/formattingKeymap";
 import { positionAtEditorEdge } from "src/utils/prosemirror/positionAtEditorEdge";
 import { useUIState } from "src/useUIState";
 import {
+  commentIDs,
   stripCommentMarks,
   stripFootnoteRefs,
 } from "../TextBlock/stripCommentMarks";
@@ -34,19 +35,6 @@ import { useCollabText } from "../TextBlock/useCollabText";
 import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
 import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
-import type { Node } from "prosemirror-model";
-
-function commentIDs(doc: Node) {
-  const ids = new Set<string>();
-  doc.descendants((node) => {
-    for (const mark of node.marks) {
-      if (mark.type === schema.marks.comment)
-        for (const id of (mark.attrs.commentID as string).split(" "))
-          if (id) ids.add(id);
-    }
-  });
-  return ids;
-}
 
 export type Navigation =
   | "Tab"

@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef } from "react";
 import { pageOfParent, isBlockGroup } from "src/utils/blockGroups";
 import { EditorState, Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import type { Node } from "prosemirror-model";
 import { baseKeymap } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror";
@@ -29,7 +28,7 @@ import { useLinkPopoverStore } from "components/LinkPopover";
 import { useEditorCommentSheetStore } from "components/EditorComments/editorCommentStores";
 import { useEditorCommentPopoverStore } from "components/EditorComments/EditorCommentPopover";
 import { commentDraftPlugin } from "./commentDraftPlugin";
-import { stripCommentMarks } from "./stripCommentMarks";
+import { commentIDs, stripCommentMarks } from "./stripCommentMarks";
 import { useCollabText } from "./useCollabText";
 import { useIsLimited } from "./useIsLimited";
 import { cutWithFootnotes } from "./cutWithFootnotes";
@@ -338,25 +337,11 @@ export function useMountProsemirror({
 
           // Diff comment marks: deleting all the commented text deletes the
           // comment, like removing a footnote node deletes the footnote
-          let collectCommentIDs = (doc: Node, into: Set<string>) => {
-            doc.descendants((n) => {
-              for (let m of n.marks)
-                if (m.type.name === "comment")
-                  for (let id of ((m.attrs.commentID as string) || "").split(
-                    " ",
-                  )) {
-                    if (id) into.add(id);
-                  }
-            });
-          };
-          let oldComments = new Set<string>();
-          let newComments = new Set<string>();
-          collectCommentIDs(oldEditorState.doc, oldComments);
-          collectCommentIDs(newState.doc, newComments);
+          let newComments = commentIDs(newState.doc);
           // Resolving a thread strips its anchor mark locally, so this also
           // fires for a just-resolved comment on the resolver's own client;
           // deleteEditorComment is idempotent, so the redundant delete is harmless.
-          for (let id of oldComments) {
+          for (let id of commentIDs(oldEditorState.doc)) {
             if (!newComments.has(id)) {
               repRef.current?.mutate.deleteEditorComment({
                 commentEntityID: id,
