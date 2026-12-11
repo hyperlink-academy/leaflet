@@ -11,6 +11,10 @@ import { Block } from "components/Blocks/Block";
 import { parseBlocksToList, List } from "src/utils/parseBlocksToList";
 import { htmlToMarkdown } from "src/htmlMarkdownParsers";
 import { isUuid } from "src/utils/isUuid";
+import { readTable } from "src/replicache/table";
+import type { Fact } from "src/replicache";
+import type { Attribute } from "src/replicache/attributes";
+import { scanIndexLocal } from "src/replicache/utils";
 
 // --- Auth ---
 
@@ -371,6 +375,21 @@ async function renderBlockToHTML(
       let [value] = factsLookup(allFacts, b.entityID, "block/text");
       return renderYjsToHTML(value?.data.value, "blockquote", a ? { "data-alignment": a } : undefined);
     }
+    case "table": {
+      const scan = scanIndexLocal(allFacts as Fact<Attribute>[]);
+      const table = readTable(b.entityID, scan);
+      if (!table.rows.length || !table.columns.length) return "";
+      const rowHTML = table.rows.map((row, i) => {
+        const tag = i === 0 && table.header ? "th" : "td";
+        return `<tr>${table.columns.map((column, j) => {
+          const cell = table.cell(row, column);
+          const value = (cell && scan.eav(cell, "block/text")[0]?.data.value) || "";
+          const align = table.alignments[j];
+          return `<${tag}${align === "left" ? "" : ` align="${align}"`}>${renderYjsToHTML(value, "p")}</${tag}>`;
+        }).join("")}</tr>`;
+      });
+      return `<table>${table.header ? `<thead>${rowHTML.shift()}</thead>` : ""}<tbody>${rowHTML.join("")}</tbody></table>`;
+    }
     case "code": {
       let [code] = factsLookup(allFacts, b.entityID, "block/code");
       let [lang] = factsLookup(allFacts, b.entityID, "block/code-language");
@@ -474,6 +493,19 @@ async function blocksToHTML(
     }
   }
   return result;
+}
+
+// Fetch the two owned levels of a table in batches, alongside the top-level
+// block facts already fetched by the document endpoint.
+export async function getTableDescendantFacts(
+  tx: PgTransaction<any, any, any>,
+  allFacts: FactRow[],
+) {
+  const axes = allFacts.filter(f => f.attribute === "table/row" || f.attribute === "table/column");
+  if (!axes.length) return [];
+  const axisFacts = await getAllFactsForEntities(tx, [...new Set(axes.map(f => f.data.value as string))]);
+  const cells = axisFacts.filter(f => f.attribute === "table/row/cell");
+  return [...axisFacts, ...await getAllFactsForEntities(tx, [...new Set(cells.map(f => f.data.value as string))])];
 }
 
 // --- Blocks-to-markdown ---

@@ -15,7 +15,10 @@ import {
 } from "components/Blocks/TextBlock/commentDraftPlugin";
 import { useEditorStates } from "src/state/useEditorState";
 import { scanIndex } from "src/replicache/utils";
-import { useEditorCommentDraftStore, useEditorCommentSheetStore } from "./editorCommentStores";
+import {
+  useEditorCommentDraftStore,
+  useEditorCommentSheetStore,
+} from "./editorCommentStores";
 
 export function startEditorCommentDraft(
   view: EditorView,
@@ -61,8 +64,11 @@ export function startFocusedBlockCommentDraft(
   let editorState =
     useEditorStates.getState().editorStates[focusedBlock.entityID];
   if (!editorState?.view) return;
+  const owner =
+    editorState.view.dom.dataset.tableCellId ?? focusedBlock.entityID;
   let page = pageOfParent(focusedBlock.parent);
-  startEditorCommentDraft(editorState.view, focusedBlock.entityID, page);
+  startEditorCommentDraft(editorState.view, owner, page);
+  if (useEditorCommentDraftStore.getState().draft?.blockID !== owner) return;
   // Where there's no side column (mobile, canvas), draft in the sheet
   let isDesktop = window.matchMedia("(min-width: 1280px)").matches;
   if (!isDesktop || pageType === "canvas")
@@ -102,7 +108,7 @@ export async function submitEditorCommentDraft({
   if (!draft) return;
   let view = useEditorStates.getState().editorStates[draft.blockID]?.view;
   if (!view) return;
-  let range = getCommentDraftRange(view.state);
+  const range = getCommentDraftRange(view.state);
   if (!range) return;
 
   let commentEntityID = v7();
@@ -141,12 +147,6 @@ export async function submitEditorCommentDraft({
   }
   let position = generateKeyBetween(beforePosition, afterPosition);
 
-  // Clear the draft decoration in its own step-less transaction (no undo
-  // entry) before the mark transaction: the mark's pre-state is what undo
-  // restores, and clearing in the same transaction would bake the draft
-  // highlight into that snapshot, resurrecting it on undo.
-  view.dispatch(view.state.tr.setMeta(commentDraftKey, null));
-
   // The comment's facts and its anchor mark undo as one step. The mark
   // transaction is dispatched as a bulkOp so trackUndoRedo adds it to this
   // group instead of starting its own.
@@ -165,6 +165,20 @@ export async function submitEditorCommentDraft({
       content: base64.fromByteArray(Y.encodeStateAsUpdate(ydoc)),
     });
 
+    const mappedRange = !view.isDestroyed && getCommentDraftRange(view.state);
+    if (!mappedRange || useEditorCommentDraftStore.getState().draft !== draft) {
+      await rep.mutate.deleteEditorComment({
+        blockID: draft.blockID,
+        commentEntityID,
+      });
+      if (useEditorCommentDraftStore.getState().draft === draft)
+        useEditorCommentDraftStore.setState({ draft: null });
+      return;
+    }
+    // Keep the draft decoration through the async write so it maps through edits,
+    // then clear it separately so undo doesn't restore the draft highlight.
+    view.dispatch(view.state.tr.setMeta(commentDraftKey, null));
+
     // Same-type marks exclude each other, so a plain addMark over a range
     // that already carries a comment mark would replace it and corrupt that
     // comment's anchor. Instead each anchor mark holds a space-separated list
@@ -172,16 +186,24 @@ export async function submitEditorCommentDraft({
     // segment by segment.
     let markType = schema.marks.comment;
     let tr = view.state.tr;
-    view.state.doc.nodesBetween(range.from, range.to, (node, pos) => {
-      if (!node.isText) return;
-      let segFrom = Math.max(pos, range.from);
-      let segTo = Math.min(pos + node.nodeSize, range.to);
-      if (segFrom >= segTo) return;
-      let existing = node.marks.find((m) => m.type === markType);
-      let ids = existing ? markEditorCommentIDs(existing) : [];
-      if (!ids.includes(commentEntityID)) ids.push(commentEntityID);
-      tr.addMark(segFrom, segTo, markType.create({ commentID: ids.join(" ") }));
-    });
+    view.state.doc.nodesBetween(
+      mappedRange.from,
+      mappedRange.to,
+      (node, pos) => {
+        if (!node.isText) return;
+        let segFrom = Math.max(pos, mappedRange.from);
+        let segTo = Math.min(pos + node.nodeSize, mappedRange.to);
+        if (segFrom >= segTo) return;
+        let existing = node.marks.find((m) => m.type === markType);
+        let ids = existing ? markEditorCommentIDs(existing) : [];
+        if (!ids.includes(commentEntityID)) ids.push(commentEntityID);
+        tr.addMark(
+          segFrom,
+          segTo,
+          markType.create({ commentID: ids.join(" ") }),
+        );
+      },
+    );
     tr.setMeta("bulkOp", true);
     view.dispatch(tr);
   } finally {
@@ -200,7 +222,10 @@ export async function submitEditorCommentDraft({
 // so trackUndoRedo joins the open undo group, letting the mark edit and the
 // comment delete undo together. The edit syncs to peers over yjs; only the
 // resolver (whose block editor is mounted) needs to run it.
-export function removeEditorCommentMark(blockID: string, commentEntityID: string) {
+export function removeEditorCommentMark(
+  blockID: string,
+  commentEntityID: string,
+) {
   let view = useEditorStates.getState().editorStates[blockID]?.view;
   if (!view) return;
   let markType = schema.marks.comment;

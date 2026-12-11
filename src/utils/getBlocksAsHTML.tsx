@@ -1,6 +1,7 @@
 import { ReadTransaction, Replicache } from "replicache";
 import type { Fact, ReplicacheMutators } from "src/replicache";
-import { scanIndex } from "src/replicache/utils";
+import { scanIndex, scanIndexLocal } from "src/replicache/utils";
+import type { Attribute } from "src/replicache/attributes";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RenderYJSFragment } from "components/Blocks/TextBlock/RenderYJSFragment";
 import { Block } from "components/Blocks/Block";
@@ -8,6 +9,36 @@ import { List, parseBlocksToList } from "./parseBlocksToList";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
 import Katex from "katex";
 import { renderFootnoteDefHTML } from "./renderFootnoteDefHTML";
+import { loadTableFacts, readTable } from "src/replicache/table";
+import { DOMSerializer, Slice } from "prosemirror-model";
+import { yDocToProsemirror } from "y-prosemirror";
+import * as Y from "yjs";
+import { toByteArray } from "base64-js";
+import { schema } from "components/Blocks/TextBlock/schema";
+import {
+  stripCommentMarks,
+  stripFootnoteRefs,
+} from "components/Blocks/TextBlock/stripCommentMarks";
+
+function tableCellHTML(value: string) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, toByteArray(value));
+    if (!doc.getXmlFragment("prosemirror").length) return "";
+    const content = yDocToProsemirror(schema, doc).firstChild?.content;
+    if (!content) return "";
+    const slice = stripFootnoteRefs(
+      stripCommentMarks(new Slice(content, 0, 0)),
+    );
+    const container = document.createElement("div");
+    container.appendChild(
+      DOMSerializer.fromSchema(schema).serializeFragment(slice.content),
+    );
+    return container.innerHTML;
+  } finally {
+    doc.destroy();
+  }
+}
 
 // Definition HTML for each footnote the block owns, keyed by entity id, so the
 // copied refs carry their content instead of a bare entity reference — see
@@ -76,7 +107,10 @@ async function renderList(l: List, tx: ReadTransaction): Promise<string> {
 async function getAllFacts(
   tx: ReadTransaction,
   entity: string,
+  seen = new Set<string>(),
 ): Promise<Array<Fact<any>>> {
+  if (seen.has(entity)) return [];
+  seen.add(entity);
   let facts = await scanIndex(tx).eav(entity, "");
   let childFacts = (
     await Promise.all(
@@ -86,7 +120,7 @@ async function getAllFacts(
           f.data.type === "ordered-reference" ||
           f.data.type === "spatial-reference"
         ) {
-          return getAllFacts(tx, f.data.value);
+          return getAllFacts(tx, f.data.value, seen);
         }
         return [];
       }),
@@ -111,6 +145,47 @@ const BlockTypeToHTML: {
   signup: async () => null,
   "post-header": async () => null,
   drawing: async () => null,
+  table: async (b, tx) => {
+    const scan = scanIndex(tx);
+    const local = scanIndexLocal(
+      await loadTableFacts(b.entityID, (entity) =>
+        scan.eav<Attribute>(entity, "" as Attribute),
+      ),
+    );
+    const table = readTable(b.entityID, local);
+    const rendered = table.rows.map((row, i) => {
+      const RowCell = i === 0 && table.header ? "th" : "td";
+      return (
+        <tr key={row}>
+          {table.columns.map((column, j) => {
+            const cell = table.cell(row, column);
+            const text = cell && local.eav(cell, "block/text")[0]?.data.value;
+            const alignment = table.alignments[j];
+            return (
+              <RowCell
+                key={column}
+                scope={RowCell === "th" ? "col" : undefined}
+                align={alignment === "left" ? undefined : alignment}
+                dangerouslySetInnerHTML={{
+                  __html: text ? tableCellHTML(text) : "",
+                }}
+              />
+            );
+          })}
+        </tr>
+      );
+    });
+    return (
+      <table
+        data-leaflet-table="1"
+        data-style={table.striped ? "striped" : undefined}
+        data-borders={table.borders ? undefined : false}
+      >
+        {table.header && <thead>{rendered[0]}</thead>}
+        <tbody>{table.header ? rendered.slice(1) : rendered}</tbody>
+      </table>
+    );
+  },
   group: async (b, tx) => {
     let facts = await getAllFacts(tx, b.entityID);
     let html = await renderBlocks(

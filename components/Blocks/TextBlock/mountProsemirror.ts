@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef } from "react";
 import { pageOfParent, isBlockGroup } from "src/utils/blockGroups";
 import { EditorState, Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import type { Node } from "prosemirror-model";
 import { baseKeymap } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror";
@@ -30,10 +29,12 @@ import { useEditorCommentSheetStore } from "components/EditorComments/editorComm
 import { useEditorCommentPopoverStore } from "components/EditorComments/EditorCommentPopover";
 import { commentDraftPlugin } from "./commentDraftPlugin";
 import { searchHighlightPlugin } from "components/FindReplace/searchHighlightPlugin";
-import { stripCommentMarks } from "./stripCommentMarks";
+import { commentIDs, stripCommentMarks } from "./stripCommentMarks";
 import { useCollabText } from "./useCollabText";
 import { useIsLimited } from "./useIsLimited";
 import { cutWithFootnotes } from "./cutWithFootnotes";
+import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
+import { hasNativeTextSelection } from "src/utils/prosemirror/hasNativeTextSelection";
 
 // The comment anchor under an event's target and its comment IDs; null when
 // there is none. Anchors can carry several IDs since overlapping comments
@@ -90,6 +91,7 @@ export function useMountProsemirror({
       plugins: [
         ySyncPlugin(value),
         cursorPlugin,
+        revealCaretAfterKeyboard,
         keymap(km),
         inputrules(propsRef, repRef, undoManager, openMentionAutocomplete),
         keymap(baseKeymap),
@@ -117,11 +119,13 @@ export function useMountProsemirror({
           // click event rather than in handleClickOn: popup blockers trust
           // window.open from a click handler, and ProseMirror cancels its
           // click handling when the mouse moves >4px between down and up.
-          click: (_view, event) => {
+          click: (view, event) => {
             if (!(event.metaKey || event.ctrlKey)) {
               let target = commentAnchor(event);
               // Read-only viewers don't see comments, so anchors are inert
               if (target && propsRef.current.entity_set.permissions.write) {
+                if (event.detail > 1 || hasNativeTextSelection(view.dom))
+                  return false;
                 let { anchor, commentIDs } = target;
                 let isDesktop = window.matchMedia(
                   "(min-width: 1280px)",
@@ -338,25 +342,11 @@ export function useMountProsemirror({
 
           // Diff comment marks: deleting all the commented text deletes the
           // comment, like removing a footnote node deletes the footnote
-          let collectCommentIDs = (doc: Node, into: Set<string>) => {
-            doc.descendants((n) => {
-              for (let m of n.marks)
-                if (m.type.name === "comment")
-                  for (let id of ((m.attrs.commentID as string) || "").split(
-                    " ",
-                  )) {
-                    if (id) into.add(id);
-                  }
-            });
-          };
-          let oldComments = new Set<string>();
-          let newComments = new Set<string>();
-          collectCommentIDs(oldEditorState.doc, oldComments);
-          collectCommentIDs(newState.doc, newComments);
+          let newComments = commentIDs(newState.doc);
           // Resolving a thread strips its anchor mark locally, so this also
           // fires for a just-resolved comment on the resolver's own client;
           // deleteEditorComment is idempotent, so the redundant delete is harmless.
-          for (let id of oldComments) {
+          for (let id of commentIDs(oldEditorState.doc)) {
             if (!newComments.has(id)) {
               repRef.current?.mutate.deleteEditorComment({
                 commentEntityID: id,

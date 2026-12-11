@@ -11,19 +11,24 @@ import {
 type SelectionContext = {
   selection: Selection;
   range: Range;
-  // The element matched by `containerSelector` that the selection lives within.
   container: Element;
 };
 
-// A floating toolbar that tracks the live text selection. It listens to
-// `selectionchange`, shows itself when a non-empty selection falls inside an
-// element matching `containerSelector`, and positions itself next to the
-// selection (below for a forward selection, above for a backward one), clamped
-// to the viewport. `resolve` derives whatever data the buttons need from the
-// selection and can veto the popover by returning null; `children` renders the
-// buttons with that data. Extracted from the published-post quote/share
-// handler so the editor can reuse the same chrome for an in-text comment
-// action.
+function locateSelection(containerSelector: string): SelectionContext | null {
+  const selection = document.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.toString())
+    return null;
+
+  const range = selection.getRangeAt(0);
+  const ancestor = range.commonAncestorContainer;
+  const element =
+    ancestor.nodeType === Node.ELEMENT_NODE
+      ? (ancestor as Element)
+      : ancestor.parentElement;
+  const container = element?.closest(containerSelector);
+  return container ? { selection, range, container } : null;
+}
+
 export function SelectionActionPopover<T>(props: {
   containerSelector: string;
   resolve: (ctx: SelectionContext) => T | null;
@@ -31,127 +36,115 @@ export function SelectionActionPopover<T>(props: {
   id?: string;
   className?: string;
 }) {
-  let [state, setState] = useState<{
-    top: number;
-    // Horizontal point to center the popover on (the focus caret).
-    centerX: number;
-    data: T;
-  } | null>(null);
+  const [data, setData] = useState<T | null>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const resolve = useRef(props.resolve);
+  resolve.current = props.resolve;
+  const { containerSelector } = props;
 
-  // Kept in a ref so passing inline `resolve` callbacks doesn't re-subscribe
-  // the listener on every render.
-  let resolveRef = useRef(props.resolve);
-  resolveRef.current = props.resolve;
-
-  // Center on the actual rendered width — the popover's size depends on which
-  // buttons the consumer renders, so a fixed offset would mis-center it. Done
-  // in a layout effect (before paint) to avoid a visible jump.
-  let popoverRef = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    if (!state || !popoverRef.current) return;
-    let width = popoverRef.current.offsetWidth;
-    let left = Math.max(
-      8,
-      Math.min(state.centerX - width / 2, window.innerWidth - width - 8),
-    );
-    popoverRef.current.style.left = `${left}px`;
-  }, [state]);
-
-  let { containerSelector } = props;
   useEffect(() => {
-    // Locate the live selection if it falls inside a matching container.
-    const locate = (): SelectionContext | null => {
-      const selection = document.getSelection();
-      if (!selection || selection.rangeCount === 0 || !selection.toString())
-        return null;
-
-      const range = selection.getRangeAt(0);
-      const ancestor = range.commonAncestorContainer;
-      const element =
-        ancestor.nodeType === Node.ELEMENT_NODE
-          ? (ancestor as Element)
-          : ancestor.parentElement;
-      const container = element?.closest(containerSelector) ?? null;
-      if (!container) return null;
-      return { selection, range, container };
-    };
-
-    // Geometry only — viewport-relative, so re-running it on scroll re-pins the
-    // popover to the selection without re-resolving the (unchanged) data.
-    const measure = (selection: Selection, range: Range) => {
-      // Per-line rects, so we can anchor on the line the selection's focus sits
-      // on (the last line for a forward selection, the first for a backward
-      // one) rather than the multi-line bounding box — whose midpoint can land
-      // far from the text, e.g. at the screen edge on a select-all (ctrl+a).
-      const rects = range.getClientRects();
-      const backward = selection.direction === "backward";
-      const focusRect =
-        (backward ? rects[0] : rects[rects.length - 1]) ??
-        range.getBoundingClientRect();
-
-      // Anchor on the focus edge of that line (where the drag ended): the right
-      // edge for a forward selection, the left for a backward one. The actual
-      // left is resolved against the rendered width in the layout effect above.
-      const centerX = backward ? focusRect.left : focusRect.right;
-      // Backward selections end at the top, so float above; forward selections
-      // end at the bottom, so float below.
-      const top = backward ? focusRect.top - 28 : focusRect.bottom + 8;
-      return { top, centerX };
-    };
-
-    const handleSelectionChange = () => {
-      const ctx = locate();
-      if (!ctx) return setState(null);
-      const data = resolveRef.current(ctx);
-      if (data === null || data === undefined) return setState(null);
-      setState({ ...measure(ctx.selection, ctx.range), data });
-    };
-
-    // Keep a visible popover pinned to the selection as the page (or any nested
-    // scroll container) scrolls. The selection is unchanged, so we only
-    // re-measure and reuse the resolved data; throttled to a frame since scroll
-    // fires rapidly.
-    let frame = 0;
-    const reposition = () => {
-      frame = 0;
-      setState((prev) => {
-        if (!prev) return prev;
-        const ctx = locate();
-        if (!ctx) return prev;
-        return { ...prev, ...measure(ctx.selection, ctx.range) };
-      });
-    };
-    const handleScroll = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(reposition);
-    };
-
-    document.addEventListener("selectionchange", handleSelectionChange);
-    // Capture so scrolls on inner containers (which don't bubble) are caught.
-    window.addEventListener("scroll", handleScroll, true);
-    window.addEventListener("resize", handleScroll);
-    return () => {
-      document.removeEventListener("selectionchange", handleSelectionChange);
-      window.removeEventListener("scroll", handleScroll, true);
-      window.removeEventListener("resize", handleScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
+    function selectionChanged() {
+      const ctx = locateSelection(containerSelector);
+      const next = ctx ? resolve.current(ctx) ?? null : null;
+      setData(() => next);
+    }
+    document.addEventListener("selectionchange", selectionChanged);
+    return () =>
+      document.removeEventListener("selectionchange", selectionChanged);
   }, [containerSelector]);
 
-  if (!state) return null;
+  const open = data !== null;
+  useLayoutEffect(() => {
+    if (!open || !layer.current || !popover.current) return;
+    const origin = layer.current;
+    const box = popover.current;
+    const viewport = window.visualViewport;
+
+    function position() {
+      const ctx = locateSelection(containerSelector);
+      box.style.visibility = ctx ? "" : "hidden";
+      if (!ctx) return;
+
+      const { selection, range } = ctx;
+      const backward =
+        selection.direction === "backward" ||
+        (selection.direction === undefined &&
+          selection.focusNode === range.startContainer &&
+          selection.focusOffset === range.startOffset);
+      const rects = range.getClientRects();
+      const focus =
+        (backward ? rects[0] : rects[rects.length - 1]) ??
+        range.getBoundingClientRect();
+      // Measure both in client coordinates. Safari's fixed CSS origin can
+      // differ from the origin of Range rects when the visual viewport pans.
+      const fixed = origin.getBoundingClientRect();
+      const width = box.offsetWidth;
+      const height = box.offsetHeight;
+      const center = (backward ? focus.left : focus.right) - fixed.left;
+      const left = (viewport?.offsetLeft ?? 0) + 8;
+      const right = left - 16 + (viewport?.width ?? window.innerWidth);
+      const top = (viewport?.offsetTop ?? 0) + 8;
+      const bottom = top - 16 + (viewport?.height ?? window.innerHeight);
+      const above = focus.top - fixed.top - height - 8;
+      const below = focus.bottom - fixed.top + 8;
+      const preferred = backward
+        ? above >= top
+          ? above
+          : below
+        : below + height <= bottom
+          ? below
+          : above;
+      box.style.left = `${Math.max(left, Math.min(center - width / 2, right - width))}px`;
+      box.style.top = `${Math.max(top, Math.min(preferred, bottom - height))}px`;
+    }
+
+    let frame = 0;
+    function schedule() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        position();
+      });
+    }
+
+    position();
+    document.addEventListener("selectionchange", schedule);
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
+    viewport?.addEventListener("resize", schedule);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(position);
+    observer?.observe(box);
+    const layout = origin.closest(".viewportSizeLayout");
+    if (layout) observer?.observe(layout);
+    return () => {
+      document.removeEventListener("selectionchange", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
+      viewport?.removeEventListener("resize", schedule);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [containerSelector, open]);
+
+  if (data === null) return null;
   return (
-    <div
-      ref={popoverRef}
-      id={props.id}
-      className={
-        props.className ??
-        "z-20 accent-container border border-border-light text-accent-contrast px-1 flex gap-1 text-sm justify-center text-center items-center"
-      }
-      // left is a first guess; the layout effect re-centers it on the rendered
-      // width before paint.
-      style={{ position: "fixed", top: state.top, left: state.centerX }}
-    >
-      {props.children(state.data)}
+    <div ref={layer} className="pointer-events-none fixed top-0 left-0 z-20">
+      <div
+        ref={popover}
+        id={props.id}
+        className={`pointer-events-auto absolute w-max ${
+          props.className ??
+          "accent-container border border-border-light text-accent-contrast px-1 flex gap-1 text-sm justify-center text-center items-center"
+        }`}
+      >
+        {props.children(data)}
+      </div>
     </div>
   );
 }

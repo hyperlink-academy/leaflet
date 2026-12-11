@@ -4,7 +4,7 @@ export const LONG_PRESS_DELAY = 500;
 // Pointer travel during the hold beyond which it's a drag or a scroll, not a press.
 export const LONG_PRESS_TOLERANCE = 16;
 
-export const useLongPress = (cb: () => void, cancel?: boolean) => {
+export const useLongPress = (cb: () => void) => {
   let longPressTimer = useRef<number>(undefined);
   let isLongPress = useRef(false);
   let startPosition = useRef<{
@@ -33,15 +33,16 @@ export const useLongPress = (cb: () => void, cancel?: boolean) => {
 
   let onPointerDown = useCallback(
     (e: React.MouseEvent) => {
-      let el = e.target as HTMLElement;
-      if (el.tagName === "SELECT") return;
-      if (e.button === 2) {
+      end();
+      isLongPress.current = false;
+      let el = e.target as Element;
+      if (
+        e.button !== 0 ||
+        el.closest("select, [contenteditable], [data-table-block]")
+      )
         return;
-      }
       // Set the starting position
       startPosition.current = { x: e.clientX, y: e.clientY };
-
-      isLongPress.current = false;
 
       longPressTimer.current = window.setTimeout(() => {
         isLongPress.current = true;
@@ -84,21 +85,17 @@ export const useLongPress = (cb: () => void, cancel?: boolean) => {
     if (e.shiftKey) e.preventDefault();
   }, []);
 
-  useEffect(() => {
-    if (cancel) {
-      end();
-    }
-  }, [cancel, end]);
+  useEffect(() => end, [end]);
 
   return useMemo(
     () => ({
-      isLongPress: isLongPress,
       longPressHandlers: {
         onPointerDown,
         onPointerUp: end,
+        onPointerCancel: end,
         onClickCapture: click,
       },
     }),
-    [isLongPress, end, onPointerDown, click],
+    [end, onPointerDown, click],
   );
 };

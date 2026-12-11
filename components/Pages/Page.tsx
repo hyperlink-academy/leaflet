@@ -106,7 +106,11 @@ export function Page(props: {
           <PostFrameProvider value={frame}>
             <PageWrapper
               onClickAction={(e) => {
-                if (e.defaultPrevented) return;
+                if (
+                  e.defaultPrevented ||
+                  (e.target as Element).closest('[contenteditable="true"]')
+                )
+                  return;
                 if (rep) {
                   if (isFocused) return;
                   focusPage(props.entityID, rep);
