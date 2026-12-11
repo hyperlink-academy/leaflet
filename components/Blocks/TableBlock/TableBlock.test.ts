@@ -155,6 +155,13 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       );
     await scrollTo(0);
     expect(edges()).toEqual(["right"]);
+    expect(scrollport.className).not.toContain("clip-path");
+    await scrollTo(4);
+    expect(edges()).toEqual(["left", "right"]);
+    expect(scrollport.className).toContain("clip-path");
+    expect(
+      node.querySelector('[data-scroll-edge="left"]')?.classList,
+    ).toContain("left-0");
     await scrollTo(125);
     expect(edges()).toEqual(["left", "right"]);
     await scrollTo(250);

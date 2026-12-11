@@ -32,7 +32,6 @@ import { TableScrollArea } from "components/TableScrollArea";
 import { tableCellWidthSample } from "src/utils/tableCellWidthSample";
 import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 import { MoreOptionsTiny } from "components/Icons/MoreOptionsTiny";
-import { MoreOptionsVerticalTiny } from "components/Icons/MoreOptionsVerticalTiny";
 import { focusBlock } from "src/utils/focusBlock";
 import { useEntitySetContext } from "components/EntitySetProvider";
 import { useUIState } from "src/useUIState";
@@ -702,7 +701,7 @@ export function TableBlock(
       isSelected={selected && !props.preview}
       areYouSure={props.areYouSure}
       setAreYouSure={props.setAreYouSure}
-      className="min-w-0 overflow-visible! p-0! border-transparent!"
+      className="min-w-0 overflow-visible! p-0! border-transparent! outline-none!"
       extraOptions={
         editable &&
         rep && (
@@ -790,7 +789,10 @@ export function TableBlock(
           }
         }}
       >
-        <TableScrollArea gripInset={editable}>
+        <TableScrollArea
+          gripInset={editable}
+          selected={selected && !props.preview}
+        >
           <DndContext
             sensors={sensors}
             collisionDetection={(args) => {
@@ -992,17 +994,13 @@ function AxisHandle({
             e.stopPropagation();
             setOpen(true);
           }}
-          className={`relative z-10 flex items-center justify-center touch-none text-secondary hover:text-primary ${axis === "row" ? "h-7 w-4" : "h-4 w-7"} ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${dragging && !drag.isDragging ? "invisible pointer-events-none" : visible || open || drag.isDragging ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
+          className={`relative z-10 flex items-center justify-center touch-none text-secondary hover:text-primary ${axis === "row" ? "h-8 w-5" : "h-5 w-8"} ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${dragging && !drag.isDragging ? "invisible pointer-events-none" : visible || open || drag.isDragging ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
         >
           <span
             aria-hidden
-            className="pointer-events-none rounded-full border border-border bg-bg-page px-0.5"
+            className={`pointer-events-none shrink-0 rounded-full border border-border bg-bg-page px-1 py-0.5 ${axis === "row" ? "rotate-90" : ""}`}
           >
-            {axis === "row" ? (
-              <MoreOptionsVerticalTiny className="h-4 w-2" />
-            ) : (
-              <MoreOptionsTiny />
-            )}
+            <MoreOptionsTiny />
           </span>
         </button>
       }

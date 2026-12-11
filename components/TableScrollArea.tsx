@@ -5,10 +5,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 export function TableScrollArea({
   children,
   gripInset = false,
+  selected = false,
   label,
 }: {
   children: ReactNode;
   gripInset?: boolean;
+  selected?: boolean;
   label?: string;
 }) {
   const scrollport = useRef<HTMLDivElement>(null);
@@ -20,10 +22,8 @@ export function TableScrollArea({
     const max = element.scrollWidth - element.clientWidth;
     const style = getComputedStyle(element);
     const offset =
-      style.direction === "rtl"
-        ? max + element.scrollLeft
-        : element.scrollLeft;
-    const left = offset > (Number.parseFloat(style.paddingLeft) || 0) + 1;
+      style.direction === "rtl" ? max + element.scrollLeft : element.scrollLeft;
+    const left = offset > 1;
     const right = max - offset > 1;
     const bottom = element.offsetHeight - element.clientHeight;
     setEdges((old) =>
@@ -52,7 +52,7 @@ export function TableScrollArea({
         data-table-scrollport=""
         data-table-block={label ? "" : undefined}
         // The compensated inset keeps the grips inside the scrollport and the grid aligned.
-        className={`overflow-x-auto overscroll-x-contain ${gripInset ? "-mt-2 -ml-2 pt-2 pl-2" : ""}`}
+        className={`overflow-x-auto overscroll-x-contain ${gripInset ? "-mt-2.5 -ml-2.5 pt-2.5 pl-2.5" : ""} ${gripInset && edges.left ? "[clip-path:inset(0_0_0_0.625rem)]" : ""}`}
         tabIndex={label ? 0 : undefined}
         role={label ? "region" : undefined}
         aria-label={label}
@@ -64,11 +64,18 @@ export function TableScrollArea({
       >
         {children}
       </div>
+      {selected && (
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-0 top-0 rounded-lg border-2 border-border print:hidden ${edges.left ? "rounded-l-none!" : ""} ${edges.right ? "rounded-r-none!" : ""}`}
+          style={{ bottom: edges.bottom }}
+        />
+      )}
       {edges.left && (
         <div
           aria-hidden
           data-scroll-edge="left"
-          className={`pointer-events-none absolute top-0 z-10 w-[3px] bg-tertiary print:hidden ${gripInset ? "-left-2" : "left-0"}`}
+          className="pointer-events-none absolute top-0 left-0 z-10 w-[3px] bg-tertiary print:hidden"
           style={{ bottom: edges.bottom }}
         />
       )}

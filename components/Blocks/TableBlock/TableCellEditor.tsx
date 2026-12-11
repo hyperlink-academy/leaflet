@@ -32,6 +32,7 @@ import {
 } from "../TextBlock/schemaVersion";
 import { useCollabText } from "../TextBlock/useCollabText";
 import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
+import { revealCaretAfterKeyboard } from "./revealCaretAfterKeyboard";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 import type { Node } from "prosemirror-model";
 
@@ -287,7 +288,9 @@ export function TableCellEditor(props: {
       );
     }
     view.focus();
+    const stopRevealingCaret = revealCaretAfterKeyboard(view);
     return () => {
+      stopRevealingCaret?.();
       history.off("stack-item-added", record);
       // Global undo callbacks still own the history after the view unmounts.
       if (props.editorRef.current === view) props.editorRef.current = null;
