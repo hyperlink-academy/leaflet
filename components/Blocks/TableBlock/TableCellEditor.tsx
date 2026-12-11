@@ -4,16 +4,14 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { Slice } from "prosemirror-model";
 import { EditorView, type MarkViewConstructor } from "prosemirror-view";
-import { baseKeymap, toggleMark } from "prosemirror-commands";
+import { toggleMark } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin, ySyncPluginKey } from "y-prosemirror";
 import { UndoManager as YUndoManager, encodeStateAsUpdate } from "yjs";
 import { fromByteArray } from "base64-js";
 import { useReplicache } from "src/replicache";
 import { useEditorStates } from "src/state/useEditorState";
-import { formattingKeymap } from "src/utils/prosemirror/formattingKeymap";
 import { positionAtEditorEdge } from "src/utils/prosemirror/positionAtEditorEdge";
-import { useUIState } from "src/useUIState";
 import {
   commentIDs,
   stripCommentMarks,
@@ -24,9 +22,8 @@ import {
   tableCellDocument,
   type TableGrid,
 } from "src/utils/paste/tableClipboard";
-import { autolink } from "../TextBlock/autolink-plugin";
 import { schema } from "../TextBlock/schema";
-import { inlineInputRules } from "../TextBlock/inputRules";
+import { inlineEditorPlugins } from "../TextBlock/inlineEditorPlugins";
 import {
   useStaleClient,
   stampDocSchemaVersion,
@@ -138,32 +135,13 @@ export function TableCellEditor(props: {
           "Shift-Tab": () => latest.current.onNavigate("Shift-Tab"),
           Enter: () => latest.current.onNavigate("Enter"),
           Escape: () => latest.current.onNavigate("Escape"),
-          "Shift-Enter": (state, dispatch) => {
-            dispatch?.(
-              state.tr
-                .replaceSelectionWith(schema.nodes.hard_break.create())
-                .scrollIntoView(),
-            );
-            return true;
-          },
-          ...formattingKeymap(schema.marks),
-          "Ctrl-Meta-h": (...args) =>
-            toggleMark(schema.marks.highlight, {
-              color: useUIState.getState().lastUsedHighlight,
-            })(...args),
           "Mod-`": toggleMark(schema.marks.code),
           ArrowLeft: arrow("left", "ArrowLeft"),
           ArrowRight: arrow("right", "ArrowRight"),
           ArrowUp: arrow("up", "ArrowUp"),
           ArrowDown: arrow("down", "ArrowDown"),
         }),
-        inlineInputRules(),
-        keymap(baseKeymap),
-        autolink({
-          type: schema.marks.link,
-          shouldAutoLink: () => true,
-          defaultProtocol: "https",
-        }),
+        ...inlineEditorPlugins(),
       ],
     });
     const view = new EditorView(

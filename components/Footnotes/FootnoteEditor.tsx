@@ -1,12 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { baseKeymap, toggleMark } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { ySyncPlugin } from "y-prosemirror";
 import { schema } from "components/Blocks/TextBlock/schema";
-import { formattingKeymap } from "src/utils/prosemirror/formattingKeymap";
-import { inlineInputRules } from "components/Blocks/TextBlock/inputRules";
+import { inlineEditorPlugins } from "components/Blocks/TextBlock/inlineEditorPlugins";
 import { highlightSelectionPlugin } from "components/Blocks/TextBlock/plugins";
 import {
   stripCommentMarks,
@@ -15,7 +13,6 @@ import {
 import { useReplicache, useEntity } from "src/replicache";
 import { scanIndex } from "src/replicache/utils";
 import { focusBlock } from "src/utils/focusBlock";
-import { autolink } from "components/Blocks/TextBlock/autolink-plugin";
 import { betterIsUrl } from "src/utils/isURL";
 import { trackUndoRedo } from "components/Blocks/TextBlock/mountProsemirror";
 import { useCollabText } from "components/Blocks/TextBlock/useCollabText";
@@ -103,18 +100,6 @@ function EditableFootnote(props: {
       ySyncPlugin(value),
       cursorPlugin,
       keymap({
-        ...formattingKeymap(schema.marks),
-        "Ctrl-Meta-h": (...args) =>
-          toggleMark(schema.marks.highlight, {
-            color: useUIState.getState().lastUsedHighlight,
-          })(...args),
-        "Shift-Enter": (state, dispatch) => {
-          let hardBreak = schema.nodes.hard_break.create();
-          if (dispatch) {
-            dispatch(state.tr.replaceSelectionWith(hardBreak).scrollIntoView());
-          }
-          return true;
-        },
         Enter: (_state, _dispatch, view) => {
           view?.dom.blur();
           return true;
@@ -146,14 +131,8 @@ function EditableFootnote(props: {
           return true;
         },
       }),
-      inlineInputRules(),
-      keymap(baseKeymap),
+      ...inlineEditorPlugins(),
       highlightSelectionPlugin,
-      autolink({
-        type: schema.marks.link,
-        shouldAutoLink: () => true,
-        defaultProtocol: "https",
-      }),
     ];
 
     let state = EditorState.create({ schema, plugins });
