@@ -381,7 +381,6 @@ test("previews the dragged cells before a destination and clears the preview on 
     expect(preview()?.closest("[inert]")).toBeTruthy();
     expect(scrollport.contains(preview())).toBe(false);
     expect(dimmed()).toHaveLength(2);
-    expect(host.querySelector("[data-drop-edge]")).toBeNull();
 
     await act(async () => pointer(document, "pointercancel", 40, 135));
     expect(preview()).toBeNull();
@@ -398,7 +397,6 @@ test("previews the dragged cells before a destination and clears the preview on 
     expect(dimmed()).toHaveLength(2);
 
     await act(async () => pointer(document, "pointermove", 56, 50));
-    expect(host.querySelectorAll('[data-drop-edge="left"]')).toHaveLength(2);
     await act(async () => pointer(document, "pointerup", 56, 50));
     expect(editTableAxis).toHaveBeenCalledWith({
       table: "table",

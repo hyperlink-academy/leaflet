@@ -63,7 +63,6 @@ import {
   measureDropLine,
   tableAxisCells,
   TableDragPreview,
-  type DropEdge,
   type DropLine,
 } from "./TableDragPreview";
 import {
@@ -104,7 +103,6 @@ function TableCell(props: {
   header: boolean;
   active: boolean;
   alignment?: string;
-  dropEdge?: DropEdge;
   dragSource: boolean;
   remoteHue?: number;
   openComment: (id: string) => void;
@@ -142,7 +140,6 @@ function TableCell(props: {
   return (
     <Tag
       scope={props.header ? "col" : undefined}
-      data-drop-edge={props.dropEdge}
       data-table-drag-source={props.dragSource ? "" : undefined}
       data-table-width-sample={widthSample}
       className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-[var(--accent-light)]" : ""}`}
@@ -701,15 +698,6 @@ export function TableBlock(
       editable={editable}
       currentColumn={active?.row === row ? active.column : undefined}
       caret={active?.row === row ? active.caret : undefined}
-      dropEdge={
-        destination?.axis === "row" && destination.entity === row
-          ? dropEdge
-          : undefined
-      }
-      dropColumn={
-        destination?.axis === "column" ? destination.entity : undefined
-      }
-      columnDropEdge={destination?.axis === "column" ? dropEdge : undefined}
       editorRef={editorRef}
       openComment={(id) =>
         useEditorCommentSheetStore
@@ -965,10 +953,7 @@ function TableRow(props: {
   columns: readonly string[];
   alignments: readonly string[];
   header: boolean;
-  dropEdge?: DropEdge;
   dragSource?: true | string;
-  dropColumn?: string;
-  columnDropEdge?: DropEdge;
   editable: boolean;
   currentColumn?: string;
   caret?: Address["caret"];
@@ -1008,10 +993,6 @@ function TableRow(props: {
           label={`Row ${props.rowIndex + 1}, column ${i + 1}`}
           alignment={props.alignments[i]}
           dragSource={props.dragSource === true || props.dragSource === column}
-          dropEdge={
-            props.dropEdge ??
-            (column === props.dropColumn ? props.columnDropEdge : undefined)
-          }
           header={props.header}
           active={currentColumn === column}
           caret={currentColumn === column ? props.caret : undefined}

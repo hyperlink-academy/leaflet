@@ -1571,42 +1571,6 @@ body > iframe[src*="js.stripe.com"] {
   opacity: 0.3;
 }
 
-.leaflet-table [data-drop-edge]::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  z-index: 1;
-  background-color: rgb(var(--accent-contrast));
-}
-
-.leaflet-table [data-drop-edge="top"]::after,
-.leaflet-table [data-drop-edge="bottom"]::after {
-  inset-inline: -1px;
-  height: 2px;
-}
-
-.leaflet-table [data-drop-edge="left"]::after,
-.leaflet-table [data-drop-edge="right"]::after {
-  inset-block: -1px;
-  width: 2px;
-}
-
-.leaflet-table [data-drop-edge="top"]::after {
-  top: -1px;
-}
-
-.leaflet-table [data-drop-edge="bottom"]::after {
-  bottom: -1px;
-}
-
-.leaflet-table [data-drop-edge="left"]::after {
-  left: -1px;
-}
-
-.leaflet-table [data-drop-edge="right"]::after {
-  right: -1px;
-}
-
 body:has([data-table-axis-dragging]) * {
   cursor: grabbing !important;
 }
