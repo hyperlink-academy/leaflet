@@ -17,18 +17,26 @@ export function revalidatePublicationPaths(
   name: string | null | undefined,
   subpaths: string[] = [""],
 ) {
+  for (const path of publicationPaths(pubUri, name, subpaths))
+    revalidatePath(path);
+}
+
+function publicationPaths(
+  pubUri: string,
+  name: string | null | undefined,
+  subpaths: string[],
+): string[] {
   let aturi;
   try {
     aturi = new AtUri(pubUri);
   } catch {
-    return;
+    return [];
   }
   const bases = new Set([`/lish/${aturi.host}/${aturi.rkey}`]);
   // Raw, not encodeURIComponent'd: cache tags are derived from the DECODED
   // pathname, so "Le Bruit des bottes" must match with its spaces intact.
   if (name) bases.add(`/lish/${aturi.host}/${name}`);
-  for (const base of bases)
-    for (const sub of subpaths) revalidatePath(`${base}${sub}`);
+  return [...bases].flatMap((base) => subpaths.map((sub) => `${base}${sub}`));
 }
 
 function postSubpath(rkey: string, docPath: string | null | undefined) {
@@ -247,6 +255,16 @@ export async function revalidateAllPublicationPaths(
   pubUri: string,
   names: (string | null | undefined)[],
 ) {
+  for (const path of await allPublicationPaths(pubUri, names))
+    revalidatePath(path);
+}
+
+// The paths revalidateAllPublicationPaths drops. Read from the join rows, so
+// a caller about to delete them can collect the paths first.
+export async function allPublicationPaths(
+  pubUri: string,
+  names: (string | null | undefined)[],
+): Promise<string[]> {
   const [{ data: pages }, { data: docs }] = await Promise.all([
     supabaseServerClient
       .from("publication_pages")
@@ -279,9 +297,13 @@ export async function revalidateAllPublicationPaths(
     standalone.push(`/p/${docUri.host}/${docUri.rkey}`);
   }
   const subList = [...subpaths];
-  for (const name of new Set(names.filter(Boolean)))
-    revalidatePublicationPaths(pubUri, name, subList);
-  if (!names.filter(Boolean).length)
-    revalidatePublicationPaths(pubUri, null, subList);
-  for (const path of standalone) revalidatePath(path);
+  const named = [...new Set(names.filter(Boolean))];
+  return [
+    ...new Set([
+      ...(named.length ? named : [null]).flatMap((name) =>
+        publicationPaths(pubUri, name, subList),
+      ),
+      ...standalone,
+    ]),
+  ];
 }

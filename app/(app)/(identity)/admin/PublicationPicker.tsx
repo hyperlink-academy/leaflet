@@ -7,11 +7,13 @@ import { DotLoader } from "components/utils/DotLoader";
 import { useToaster } from "components/Toast";
 import {
   searchPublications,
+  type AdminPublicationSearch,
   type AdminPublicationSearchResult,
 } from "actions/admin/importSubscribers";
 
-// Search-and-select a publication by name, handle, DID, or at:// uri. Shared
-// by the admin import tools.
+// Search-and-select a publication by name, handle, DID, or at:// uri; a handle
+// or DID lists every publication that account owns. Shared by the admin import
+// tools.
 export function PublicationPicker(props: {
   publication: AdminPublicationSearchResult | null;
   onChange: (p: AdminPublicationSearchResult | null) => void;
@@ -19,9 +21,10 @@ export function PublicationPicker(props: {
   let toaster = useToaster();
   let [query, setQuery] = useState("");
   let [searching, setSearching] = useState(false);
-  let [results, setResults] = useState<AdminPublicationSearchResult[] | null>(
-    null,
-  );
+  let [results, setResults] = useState<{
+    query: string;
+    search: AdminPublicationSearch;
+  } | null>(null);
 
   let runSearch = async () => {
     let q = query.trim();
@@ -33,7 +36,7 @@ export function PublicationPicker(props: {
       toaster({ type: "error", content: "Search failed: " + res.error });
       return;
     }
-    setResults(res.value);
+    setResults({ query: q, search: res.value });
   };
 
   if (props.publication) {
@@ -76,20 +79,80 @@ export function PublicationPicker(props: {
           {searching ? <DotLoader /> : "Search"}
         </ButtonSecondary>
       </div>
-      {results?.length === 0 && (
+      {results && (
+        <SearchResults
+          query={results.query}
+          search={results.search}
+          onSelect={props.onChange}
+        />
+      )}
+    </div>
+  );
+}
+
+function SearchResults(props: {
+  query: string;
+  search: AdminPublicationSearch;
+  onSelect: (p: AdminPublicationSearchResult) => void;
+}) {
+  let { account, byName } = props.search;
+  let looksLikeAccount =
+    props.query.startsWith("did:") || /^@?[^\s@]+\.[^\s@]+$/.test(props.query);
+  return (
+    <div className="flex flex-col gap-3">
+      {account ? (
+        <div className="flex flex-col gap-2">
+          <div className="text-sm text-secondary">
+            Publications by{" "}
+            <span className="font-bold text-primary">
+              {account.handle ? `@${account.handle}` : account.did}
+            </span>
+          </div>
+          {account.publications.length === 0 ? (
+            <div className="text-tertiary text-sm">
+              This account has no publications.
+            </div>
+          ) : (
+            account.publications.map((pub) => (
+              <ResultRow key={pub.uri} pub={pub} onSelect={props.onSelect} />
+            ))
+          )}
+        </div>
+      ) : (
+        looksLikeAccount &&
+        byName.length === 0 && (
+          <div className="text-tertiary text-sm">
+            No account or publication found for {props.query}.
+          </div>
+        )
+      )}
+      {byName.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {account && (
+            <div className="text-sm text-secondary">Matching by name</div>
+          )}
+          {byName.map((pub) => (
+            <ResultRow key={pub.uri} pub={pub} onSelect={props.onSelect} />
+          ))}
+        </div>
+      )}
+      {!account && !looksLikeAccount && byName.length === 0 && (
         <div className="text-tertiary text-sm">No publications found.</div>
       )}
-      {results?.map((pub) => (
-        <div
-          key={pub.uri}
-          className="flex items-center gap-3 border border-border-light rounded-md px-3 py-2"
-        >
-          <PublicationLabel publication={pub} />
-          <ButtonPrimary compact onClick={() => props.onChange(pub)}>
-            Select
-          </ButtonPrimary>
-        </div>
-      ))}
+    </div>
+  );
+}
+
+function ResultRow(props: {
+  pub: AdminPublicationSearchResult;
+  onSelect: (p: AdminPublicationSearchResult) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 border border-border-light rounded-md px-3 py-2">
+      <PublicationLabel publication={props.pub} />
+      <ButtonPrimary compact onClick={() => props.onSelect(props.pub)}>
+        Select
+      </ButtonPrimary>
     </div>
   );
 }

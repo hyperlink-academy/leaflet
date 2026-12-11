@@ -2,7 +2,7 @@ import { supabaseServerClient } from "supabase/serverClient";
 import { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { BLOCKED_METADATA, blockedAmong } from "src/review/blocked";
-import { resolveDid } from "../resolveDid";
+import { resolveDidOrHandle } from "src/identity";
 import { DocumentPageRenderer } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/DocumentPageRenderer";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import { documentUriFilter } from "src/utils/uriHelpers";
@@ -25,7 +25,7 @@ export async function generateMetadata(props: {
   params: Promise<{ didOrHandle: string; rkey: string }>;
 }): Promise<Metadata> {
   let params = await props.params;
-  let did = await resolveDid(decodeURIComponent(params.didOrHandle));
+  let did = await resolveDidOrHandle(decodeURIComponent(params.didOrHandle));
   if (!did) return { title: "404" };
   if ((await blockedAmong([did])).has(did)) return BLOCKED_METADATA;
 
@@ -80,7 +80,7 @@ export default async function StandaloneDocumentPage(props: {
 }) {
   let params = await props.params;
   let didOrHandle = decodeURIComponent(params.didOrHandle);
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveDidOrHandle(didOrHandle);
   if (!did) notFound();
   // Canonicalize handle URLs onto the DID form so a document has one cache
   // entry here instead of one per handle spelling — publishing revalidates

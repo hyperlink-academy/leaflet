@@ -1,8 +1,7 @@
 import { SubscribePage } from "app/(app)/(published)/lish/[did]/[publication]/subscribe/SubscribePage";
 import { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { cache } from "react";
-import { idResolver } from "src/identity";
+import { resolveDidOrHandle } from "src/identity";
 import { supabaseServerClient } from "supabase/serverClient";
 import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
@@ -16,20 +15,6 @@ export async function generateStaticParams() {
   return [];
 }
 
-// The first path segment may be a DID or a handle — handles are resolved to
-// a DID before looking up the publication. Memoized per request: the metadata
-// and the page body resolve the same segment.
-const resolveDid = cache(async function resolveDid(
-  didOrHandle: string,
-): Promise<string | null> {
-  if (didOrHandle.startsWith("did:")) return didOrHandle;
-  try {
-    return (await idResolver.handle.resolve(didOrHandle)) ?? null;
-  } catch (e) {
-    return null;
-  }
-});
-
 export async function generateMetadata(props: {
   params: Promise<{ did: string; rkey: string }>;
 }): Promise<Metadata> {
@@ -37,7 +22,7 @@ export async function generateMetadata(props: {
   // subscribe pages.
   const robots = { index: false };
   const params = await props.params;
-  const did = await resolveDid(decodeURIComponent(params.did));
+  const did = await resolveDidOrHandle(decodeURIComponent(params.did));
   const rkey = decodeURIComponent(params.rkey);
   if (!did) return { title: "Publication 404", robots };
 
@@ -70,7 +55,7 @@ export default async function SubscribeByRkeyPage(props: {
   const params = await props.params;
   const rkey = decodeURIComponent(params.rkey);
   const didOrHandle = decodeURIComponent(params.did);
-  const did = await resolveDid(didOrHandle);
+  const did = await resolveDidOrHandle(didOrHandle);
   if (!did) notFound();
   // Canonicalize handle URLs onto the DID form so each publication has one
   // cache entry instead of one per handle spelling.
