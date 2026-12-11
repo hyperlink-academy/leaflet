@@ -16,7 +16,6 @@ import {
   buildTableGraph,
   tableCellFacts,
   tableCellID,
-  tableTextFactID,
   validTableSize,
   type TableGraphInput,
   type TableAxisInput,
@@ -538,7 +537,7 @@ const editTableAxis: Mutation<
       );
       await ctx.prefetch(
         [change.item.entityID, ...additions.map((item) => item.cell)],
-        [change.item.factID, ...additions.map((item) => item.facts[0].id)],
+        [change.item.factID, ...additions.map((item) => item.reference)],
       );
     }
     await ctx.createEntity({
@@ -577,7 +576,6 @@ const editTableAxis: Mutation<
       const [text] = await ctx.scanIndex.eav(original, "block/text");
       if (text)
         await ctx.assertFact({
-          id: tableTextFactID(cell),
           entity: cell,
           attribute: "block/text",
           data: { ...text.data, value: copyTableCellText(text.data.value) },
@@ -703,7 +701,7 @@ const pasteTableGrid: Mutation<
     ],
     [
       ...additions.map((item) => item.factID),
-      ...cellLookups.map((item) => item.facts[0].id),
+      ...cellLookups.map((item) => item.reference),
     ],
   );
   async function append(axis: TableAxisKind, items: TableAxis[]) {

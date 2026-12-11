@@ -19,10 +19,6 @@ export function tableCellID(row: string, column: string) {
   return v5(column, row);
 }
 
-export function tableTextFactID(cell: string) {
-  return v5("text:", cell);
-}
-
 // Copies and snapshots can re-key every entity, so the stored column
 // reference is authoritative. The derived ID is only used for missing cells.
 export function mapTableCells(
@@ -115,21 +111,21 @@ export type TableGraphInput = {
 
 export function tableCellFacts(row: string, column: string) {
   const cell = tableCellID(row, column);
+  const reference = v5("row-reference", cell);
   const facts = [
     {
-      id: v5("row-reference", cell),
+      id: reference,
       entity: row,
       attribute: "table/row/cell",
       data: { type: "ordered-reference", value: cell, position: "a0" },
     },
     {
-      id: v5("column-reference", cell),
       entity: cell,
       attribute: "table/cell/column",
       data: { type: "reference", value: column },
     },
   ] satisfies FactInput[];
-  return { cell, facts };
+  return { cell, reference, facts };
 }
 
 export function buildTableGraph(input: TableGraphInput) {
@@ -198,7 +194,6 @@ export function buildTableGraph(input: TableGraphInput) {
       const value = input.values?.[i]?.[j];
       if (value)
         facts.push({
-          id: tableTextFactID(cell),
           entity: cell,
           attribute: "block/text",
           data: { type: "text", value },
