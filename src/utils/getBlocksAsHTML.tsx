@@ -1,6 +1,7 @@
 import { ReadTransaction, Replicache } from "replicache";
 import type { Fact, ReplicacheMutators } from "src/replicache";
-import { scanIndex } from "src/replicache/utils";
+import { scanIndex, scanIndexLocal } from "src/replicache/utils";
+import type { Attribute } from "src/replicache/attributes";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RenderYJSFragment } from "components/Blocks/TextBlock/RenderYJSFragment";
 import { Block } from "components/Blocks/Block";
@@ -8,7 +9,7 @@ import { List, parseBlocksToList } from "./parseBlocksToList";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
 import Katex from "katex";
 import { renderFootnoteDefHTML } from "./renderFootnoteDefHTML";
-import { byTablePosition, mapTableCells } from "src/replicache/table";
+import { loadTableFacts, readTable } from "src/replicache/table";
 import { DOMSerializer, Slice } from "prosemirror-model";
 import { yDocToProsemirror } from "y-prosemirror";
 import * as Y from "yjs";
@@ -146,77 +147,42 @@ const BlockTypeToHTML: {
   drawing: async () => null,
   table: async (b, tx) => {
     const scan = scanIndex(tx);
-    const [rowFacts, columnFacts, [header], [style], [borders]] =
-      await Promise.all([
-        scan.eav(b.entityID, "table/row"),
-        scan.eav(b.entityID, "table/column"),
-        scan.eav(b.entityID, "table/header-row"),
-        scan.eav(b.entityID, "table/style"),
-        scan.eav(b.entityID, "table/borders"),
-      ]);
-    const rows = rowFacts.toSorted(byTablePosition);
-    const columns = await Promise.all(
-      columnFacts.toSorted(byTablePosition).map(async (f) => {
-        const [alignment] = await scan.eav(
-          f.data.value,
-          "table/column/alignment",
-        );
-        return { id: f.data.value, alignment: alignment?.data.value };
-      }),
+    const local = scanIndexLocal(
+      await loadTableFacts(b.entityID, (entity) =>
+        scan.eav<Attribute>(entity, "" as Attribute),
+      ),
     );
-    const hasHeader = !!header && header.data.value === rows[0]?.data.value;
-    const rendered = await Promise.all(
-      rows.map(async (row, i) => {
-        const RowCell = i === 0 && hasHeader ? "th" : "td";
-        const entries = await scan.eav(row.data.value, "table/row/cell");
-        const cellInfo = new Map(
-          await Promise.all(
-            entries.map(async (entry) => {
-              const id = entry.data.value;
-              const [[column], [text]] = await Promise.all([
-                scan.eav(id, "table/cell/column"),
-                scan.eav(id, "block/text"),
-              ]);
-              return [
-                id,
-                { column: column?.data.value, text: text?.data.value },
-              ] as const;
-            }),
-          ),
-        );
-        const cells = mapTableCells(entries, (id) => cellInfo.get(id)?.column);
-        return (
-          <tr key={row.id}>
-            {columns.map(({ id, alignment }) => {
-              const cell = cells.get(id);
-              const text = cell ? cellInfo.get(cell)?.text : undefined;
-              return (
-                <RowCell
-                  key={id}
-                  scope={RowCell === "th" ? "col" : undefined}
-                  align={
-                    alignment === "center" || alignment === "right"
-                      ? alignment
-                      : undefined
-                  }
-                  dangerouslySetInnerHTML={{
-                    __html: text ? tableCellHTML(text) : "",
-                  }}
-                />
-              );
-            })}
-          </tr>
-        );
-      }),
-    );
+    const table = readTable(b.entityID, local);
+    const rendered = table.rows.map((row, i) => {
+      const RowCell = i === 0 && table.header ? "th" : "td";
+      return (
+        <tr key={row}>
+          {table.columns.map((column, j) => {
+            const cell = table.cell(row, column);
+            const text = cell && local.eav(cell, "block/text")[0]?.data.value;
+            const alignment = table.alignments[j];
+            return (
+              <RowCell
+                key={column}
+                scope={RowCell === "th" ? "col" : undefined}
+                align={alignment === "left" ? undefined : alignment}
+                dangerouslySetInnerHTML={{
+                  __html: text ? tableCellHTML(text) : "",
+                }}
+              />
+            );
+          })}
+        </tr>
+      );
+    });
     return (
       <table
         data-leaflet-table="1"
-        data-style={style?.data.value}
-        data-borders={borders?.data.value}
+        data-style={table.striped ? "striped" : undefined}
+        data-borders={table.borders ? undefined : false}
       >
-        {hasHeader && <thead>{rendered[0]}</thead>}
-        <tbody>{hasHeader ? rendered.slice(1) : rendered}</tbody>
+        {table.header && <thead>{rendered[0]}</thead>}
+        <tbody>{table.header ? rendered.slice(1) : rendered}</tbody>
       </table>
     );
   },

@@ -48,11 +48,7 @@ import type { Fact } from "src/replicache";
 import type { Attribute } from "src/replicache/attributes";
 import { scanIndexLocal } from "src/replicache/utils";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
-import {
-  byTablePosition,
-  mapTableCells,
-  tableFactIndex,
-} from "src/replicache/table";
+import { readTable } from "src/replicache/table";
 import { isTextBlock } from "src/utils/isTextBlock";
 import { List, parseBlocksToList } from "src/utils/parseBlocksToList";
 import { Delta, YJSFragmentToString } from "src/utils/yjsFragmentToString";
@@ -165,12 +161,8 @@ export async function processBlocksToPages(opts: {
     return { plaintext, facets };
   };
 
-  const getBlockContent = (
-    b: string,
-    getValue = (entity: string) =>
-      scan.eav(entity, "block/text")[0]?.data.value,
-  ) => {
-    const value = getValue(b);
+  const getBlockContent = (b: string) => {
+    const value = scan.eav(b, "block/text")[0]?.data.value;
     if (!value) return ["", [] as PubLeafletRichtextFacet.Main[]] as const;
     const doc = new Y.Doc();
     const update = base64.toByteArray(value);
@@ -371,46 +363,23 @@ export async function processBlocksToPages(opts: {
       return block;
     },
     table: async (b) => {
-      const lookup = tableFactIndex(facts);
-      const rows = lookup(b.entityID, "table/row").toSorted(byTablePosition);
-      const columns = lookup(b.entityID, "table/column").toSorted(
-        byTablePosition,
-      );
-      if (!rows.length || !columns.length) return;
-      const [header] = lookup(b.entityID, "table/header-row");
-      const [style] = lookup(b.entityID, "table/style");
-      const [borders] = lookup(b.entityID, "table/borders");
-      const columnAlignments = columns.map((column) => {
-        const alignment = lookup(column.data.value, "table/column/alignment")[0]
-          ?.data.value;
-        return alignment === "right" || alignment === "center"
-          ? alignment
-          : "left";
-      });
+      const table = readTable(b.entityID, scan);
+      if (!table.rows.length || !table.columns.length) return;
       const block: $Typed<PubLeafletBlocksTable.Main> = {
         $type: "pub.leaflet.blocks.table",
-        rows: rows.map((row) => {
-          const cells = mapTableCells(
-            lookup(row.data.value, "table/row/cell"),
-            (cell) => lookup(cell, "table/cell/column")[0]?.data.value,
-          );
-          return {
-            cells: columns.map((column) => {
-              const cell = cells.get(column.data.value);
-              if (!cell) return { plaintext: "" };
-              const [plaintext, facets] = getBlockContent(
-                cell,
-                (entity) => lookup(entity, "block/text")[0]?.data.value,
-              );
-              return { plaintext, ...(facets.length > 0 && { facets }) };
-            }),
-          };
-        }),
-        ...(header?.data.value === rows[0]?.data.value && { headerRow: true }),
-        ...(style?.data.value === "striped" && { style: "striped" }),
-        ...(borders?.data.value === false && { borders: false }),
-        ...(columnAlignments.some((alignment) => alignment !== "left") && {
-          columnAlignments,
+        rows: table.rows.map((row) => ({
+          cells: table.columns.map((column) => {
+            const cell = table.cell(row, column);
+            if (!cell) return { plaintext: "" };
+            const [plaintext, facets] = getBlockContent(cell);
+            return { plaintext, ...(facets.length > 0 && { facets }) };
+          }),
+        })),
+        ...(table.header && { headerRow: true }),
+        ...(table.striped && { style: "striped" }),
+        ...(!table.borders && { borders: false }),
+        ...(table.alignments.some((alignment) => alignment !== "left") && {
+          columnAlignments: table.alignments,
         }),
       };
       return block;

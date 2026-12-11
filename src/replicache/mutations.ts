@@ -1,6 +1,7 @@
 import { DeepReadonly, Replicache, WriteTransaction } from "replicache";
 import type { Fact, ReplicacheMutators } from ".";
 import type { Attribute, Attributes, FilterAttributes } from "./attributes";
+import { byPosition } from "./utils";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { Database } from "supabase/database.types";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
@@ -19,27 +20,12 @@ import {
   validTableSize,
   type TableGraphInput,
   type TableAxisInput,
+  mapTableCells,
 } from "./table";
 import {
   isPageLinkDisplay,
   type PageLinkDisplay,
 } from "src/utils/pageLinkDisplay";
-
-// Siblings can share a position (concurrent inserts into one gap generate the
-// same key), and a comparator that never returns 0 then orders them by input
-// order — the client's index order and the server's row order differ, so a
-// move could pick different neighbours on each side. Break ties by id.
-export const byPosition = (
-  a: { id: string; data: { position: string } },
-  b: { id: string; data: { position: string } },
-) =>
-  a.data.position === b.data.position
-    ? a.id > b.id
-      ? 1
-      : -1
-    : a.data.position > b.data.position
-      ? 1
-      : -1;
 
 export type MutationContext = {
   permission_token_id: string;
@@ -363,19 +349,14 @@ async function createTableCell(
 }
 
 async function tableRowCells(row: string, ctx: MutationContext) {
-  const entries = (await ctx.scanIndex.eav(row, "table/row/cell")).toSorted(
-    byPosition,
-  );
-  const cells = new Map<string, string>();
-  for (const entry of entries) {
-    const [column] = await ctx.scanIndex.eav(
-      entry.data.value,
-      "table/cell/column",
+  const entries = await ctx.scanIndex.eav(row, "table/row/cell");
+  const columns = new Map<string, string | undefined>();
+  for (const { data } of entries)
+    columns.set(
+      data.value,
+      (await ctx.scanIndex.eav(data.value, "table/cell/column"))[0]?.data.value,
     );
-    if (column && !cells.has(column.data.value))
-      cells.set(column.data.value, entry.data.value);
-  }
-  return cells;
+  return mapTableCells(entries, (cell) => columns.get(cell));
 }
 
 async function createTableAxis(

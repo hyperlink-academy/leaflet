@@ -11,7 +11,10 @@ import { Block } from "components/Blocks/Block";
 import { parseBlocksToList, List } from "src/utils/parseBlocksToList";
 import { htmlToMarkdown } from "src/htmlMarkdownParsers";
 import { isUuid } from "src/utils/isUuid";
-import { byTablePosition, mapTableCells } from "src/replicache/table";
+import { readTable } from "src/replicache/table";
+import type { Fact } from "src/replicache";
+import type { Attribute } from "src/replicache/attributes";
+import { scanIndexLocal } from "src/replicache/utils";
 
 // --- Auth ---
 
@@ -373,25 +376,19 @@ async function renderBlockToHTML(
       return renderYjsToHTML(value?.data.value, "blockquote", a ? { "data-alignment": a } : undefined);
     }
     case "table": {
-      const rows = factsLookup(allFacts, b.entityID, "table/row").sort(byTablePosition);
-      const columns = factsLookup(allFacts, b.entityID, "table/column").sort(byTablePosition);
-      if (!rows.length || !columns.length) return "";
-      const [header] = factsLookup(allFacts, b.entityID, "table/header-row");
-      const textByCell = new Map(allFacts.filter(f => f.attribute === "block/text").map(f => [f.entity, f.data.value]));
-      const columnByCell = new Map(allFacts.filter(f => f.attribute === "table/cell/column").map(f => [f.entity, f.data.value]));
-      const alignments = columns.map(column => factsLookup(allFacts, column.data.value, "table/column/alignment")[0]?.data.value);
-      const rowHTML = rows.map((row, i) => {
-        const tag = i === 0 && header?.data.value === row.data.value ? "th" : "td";
-        const cells = mapTableCells(factsLookup(allFacts, row.data.value, "table/row/cell"), cell => columnByCell.get(cell));
-        return `<tr>${columns.map((column, j) => {
-          const cell = cells.get(column.data.value);
-          const value = cell ? textByCell.get(cell) : undefined;
-          const align = alignments[j];
-          return `<${tag}${align === "center" || align === "right" ? ` align="${align}"` : ""}>${renderYjsToHTML(value, "p")}</${tag}>`;
+      const scan = scanIndexLocal(allFacts as Fact<Attribute>[]);
+      const table = readTable(b.entityID, scan);
+      if (!table.rows.length || !table.columns.length) return "";
+      const rowHTML = table.rows.map((row, i) => {
+        const tag = i === 0 && table.header ? "th" : "td";
+        return `<tr>${table.columns.map((column, j) => {
+          const cell = table.cell(row, column);
+          const value = (cell && scan.eav(cell, "block/text")[0]?.data.value) || "";
+          const align = table.alignments[j];
+          return `<${tag}${align === "left" ? "" : ` align="${align}"`}>${renderYjsToHTML(value, "p")}</${tag}>`;
         }).join("")}</tr>`;
       });
-      const hasHeader = header?.data.value === rows[0].data.value;
-      return `<table>${hasHeader ? `<thead>${rowHTML.shift()}</thead>` : ""}<tbody>${rowHTML.join("")}</tbody></table>`;
+      return `<table>${table.header ? `<thead>${rowHTML.shift()}</thead>` : ""}<tbody>${rowHTML.join("")}</tbody></table>`;
     }
     case "code": {
       let [code] = factsLookup(allFacts, b.entityID, "block/code");

@@ -3,7 +3,7 @@ import * as driz from "drizzle-orm";
 import type { Fact } from ".";
 import { replicache_clients } from "drizzle/schema";
 import type { Attribute, FilterAttributes } from "./attributes";
-import { ReadTransaction, WriteTransaction } from "replicache";
+import { DeepReadonly, ReadTransaction, WriteTransaction } from "replicache";
 import { PgTransaction } from "drizzle-orm/pg-core";
 
 export function FactWithIndexes(f: Fact<Attribute>) {
@@ -64,13 +64,46 @@ export const scanIndex = (tx: ReadTransaction) => ({
   },
 });
 
-export const scanIndexLocal = (initialFacts: Fact<any>[]) => ({
-  eav<A extends Attribute>(entity: string, attribute: A) {
-    return initialFacts.filter(
-      (f) => f.entity === entity && f.attribute === attribute,
-    ) as SafeArray<Fact<A>>;
-  },
-});
+type LocalFact = DeepReadonly<Fact<Attribute>>;
+const localIndexes = new WeakMap<
+  readonly LocalFact[],
+  Map<string, LocalFact[]>
+>();
+export const scanIndexLocal = (initialFacts: readonly LocalFact[]) => {
+  let index = localIndexes.get(initialFacts);
+  if (!index) {
+    index = new Map();
+    for (const fact of initialFacts) {
+      const key = `${fact.entity}-${fact.attribute}`;
+      const bucket = index.get(key);
+      if (bucket) bucket.push(fact);
+      else index.set(key, [fact]);
+    }
+    localIndexes.set(initialFacts, index);
+  }
+  const facts = index;
+  return {
+    eav<A extends Attribute>(entity: string, attribute: A) {
+      return (facts.get(`${entity}-${attribute}`) ?? []) as SafeArray<Fact<A>>;
+    },
+  };
+};
+
+// Siblings can share a position (concurrent inserts into one gap generate the
+// same key), and a comparator that never returns 0 then orders them by input
+// order — the client's index order and the server's row order differ, so a
+// move could pick different neighbours on each side. Break ties by id.
+export const byPosition = (
+  a: { id: string; data: { position: string } },
+  b: { id: string; data: { position: string } },
+) =>
+  a.data.position === b.data.position
+    ? a.id > b.id
+      ? 1
+      : -1
+    : a.data.position > b.data.position
+      ? 1
+      : -1;
 
 // Base utility type for making types compatible with ReadonlyJSONObject
 export type AsReadonlyJSONObject<T> = T & {

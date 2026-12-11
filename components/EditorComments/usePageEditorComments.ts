@@ -5,7 +5,8 @@ import {
 import { getPageReadingOrder } from "src/replicache/getBlocks";
 import { useMirrorQuery } from "src/hooks/useMirrorQuery";
 import { useEntitySetContext } from "components/EntitySetProvider";
-import { byTablePosition, mapTableCells } from "src/replicache/table";
+import { readTable } from "src/replicache/table";
+import { byPosition } from "src/replicache/utils";
 
 export type EditorCommentInfo = {
   commentEntityID: string;
@@ -43,7 +44,7 @@ function computeComments(
   function addComments(blockID: string, cellLabel?: string) {
     let sortedComments = mirror
       .eav(blockID, "block/comment")
-      .toSorted(byTablePosition);
+      .toSorted(byPosition);
     for (let c of sortedComments) {
       comments.push({
         commentEntityID: c.data.value,
@@ -55,19 +56,10 @@ function computeComments(
   for (const block of sorted) {
     addComments(block.entityID);
     if (block.type !== "table") continue;
-    const rows = mirror
-      .eav(block.entityID, "table/row")
-      .toSorted(byTablePosition);
-    const columns = mirror
-      .eav(block.entityID, "table/column")
-      .toSorted(byTablePosition);
-    for (const [rowIndex, row] of rows.entries()) {
-      const cells = mapTableCells(
-        mirror.eav(row.data.value, "table/row/cell"),
-        (cell) => mirror.eav(cell, "table/cell/column")[0]?.data.value,
-      );
-      for (const [columnIndex, column] of columns.entries()) {
-        const cell = cells.get(column.data.value);
+    const table = readTable(block.entityID, mirror);
+    for (const [rowIndex, row] of table.rows.entries()) {
+      for (const [columnIndex, column] of table.columns.entries()) {
+        const cell = table.cell(row, column);
         if (cell)
           addComments(cell, `Row ${rowIndex + 1}, column ${columnIndex + 1}`);
       }

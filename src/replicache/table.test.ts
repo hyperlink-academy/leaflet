@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { v7 } from "uuid";
 import { mutations, type MutationContext } from "./mutations";
-import { byTablePosition, tableCellID } from "./table";
+import { tableCellID } from "./table";
+import { byPosition } from "./utils";
 import type { Fact } from ".";
 import type { Attribute } from "./attributes";
 import { createYjsText } from "src/utils/createYjsText";
@@ -442,7 +443,7 @@ describe("table mutations", () => {
     );
     expect(
       get(table, "table/column")
-        .sort(byTablePosition)
+        .sort(byPosition)
         .map((f) => f.data.value),
     ).toEqual(columns.map((c) => c.entityID).reverse());
     expect(get(first, "block/text")[0].data.value).toBe(content);
@@ -458,7 +459,7 @@ describe("table mutations", () => {
       },
       ctx,
     );
-    expect(get(table, "table/row").sort(byTablePosition)[0].data.value).toBe(
+    expect(get(table, "table/row").sort(byPosition)[0].data.value).toBe(
       rows[0].entityID,
     );
     await mutations.editTableAxis(

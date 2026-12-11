@@ -3,7 +3,9 @@ import { generateNKeysBetween } from "fractional-indexing";
 import type { FactInput } from "./mutations";
 import type { Attribute } from "./attributes";
 import type { Fact } from ".";
+import type { SyncScan } from "./getBlocks";
 import type { DeepReadonly } from "replicache";
+import { byPosition } from "./utils";
 
 export const MAX_TABLE_CELLS = 1_000;
 
@@ -24,11 +26,11 @@ export function tableTextFactID(cell: string) {
 // Copies and snapshots can re-key every entity, so the stored column
 // reference is authoritative. The derived ID is only used for missing cells.
 export function mapTableCells(
-  entries: readonly { id: string; data: { value: string } }[],
+  entries: Iterable<{ id: string; data: { value: string } }>,
   getColumn: (cell: string) => string | undefined,
 ) {
   const cells = new Map<string, string>();
-  for (const entry of entries.toSorted((a, b) =>
+  for (const entry of [...entries].toSorted((a, b) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
   )) {
     const cell = entry.data.value;
@@ -38,35 +40,65 @@ export function mapTableCells(
   return cells;
 }
 
-const tableFactIndexes = new WeakMap<
-  readonly DeepReadonly<Fact<Attribute>>[],
-  Map<string, DeepReadonly<Fact<Attribute>>[]>
->();
-export function tableFactIndex(
-  facts: readonly DeepReadonly<Fact<Attribute>>[],
-) {
-  let index = tableFactIndexes.get(facts);
-  if (!index) {
-    index = new Map();
-    for (const fact of facts) {
-      const key = `${fact.entity}/${fact.attribute}`;
-      const existing = index.get(key);
-      if (existing) existing.push(fact);
-      else index.set(key, [fact]);
-    }
-    tableFactIndexes.set(facts, index);
-  }
-  return <A extends Attribute>(entity: string, attribute: A) =>
-    (index.get(`${entity}/${attribute}`) ?? []) as DeepReadonly<Fact<A>>[];
+export function readTable(table: string, scan: SyncScan) {
+  const first = <A extends Attribute>(entity: string, attribute: A) =>
+    scan.eav(entity, attribute)[0]?.data;
+  const rows = scan
+    .eav(table, "table/row")
+    .toSorted(byPosition)
+    .map((f) => f.data.value);
+  const columns = scan
+    .eav(table, "table/column")
+    .toSorted(byPosition)
+    .map((f) => f.data.value);
+  const cells = new Map(
+    rows.map((row) => [
+      row,
+      mapTableCells(
+        scan.eav(row, "table/row/cell"),
+        (cell) => first(cell, "table/cell/column")?.value,
+      ),
+    ]),
+  );
+  return {
+    rows,
+    columns,
+    cell: (row: string, column: string) => cells.get(row)?.get(column),
+    header: !!rows[0] && first(table, "table/header-row")?.value === rows[0],
+    striped: first(table, "table/style")?.value === "striped",
+    borders: first(table, "table/borders")?.value !== false,
+    alignments: columns.map(
+      (column) => first(column, "table/column/alignment")?.value ?? "left",
+    ),
+  };
 }
 
-export function byTablePosition(
-  a: { id: string; data: { position: string } },
-  b: { id: string; data: { position: string } },
+// Every fact readTable can reach, read entity by entity, for callers holding
+// an async transaction rather than a synchronous fact source.
+export async function loadTableFacts(
+  table: string,
+  read: (entity: string) => Promise<readonly DeepReadonly<Fact<Attribute>>[]>,
 ) {
-  if (a.data.position !== b.data.position)
-    return a.data.position < b.data.position ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  const root = await read(table);
+  const axes = (
+    await Promise.all(
+      root.flatMap((f) =>
+        f.attribute === "table/row" || f.attribute === "table/column"
+          ? [read((f as Fact<"table/row">).data.value)]
+          : [],
+      ),
+    )
+  ).flat();
+  const cells = (
+    await Promise.all(
+      axes.flatMap((f) =>
+        f.attribute === "table/row/cell"
+          ? [read((f as Fact<"table/row/cell">).data.value)]
+          : [],
+      ),
+    )
+  ).flat();
+  return [...root, ...axes, ...cells];
 }
 
 export type TableAxisInput = { entityID: string; factID: string };

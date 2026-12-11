@@ -4,10 +4,11 @@ import { fromByteArray, toByteArray } from "base64-js";
 import type { Replicache } from "replicache";
 import type { ReplicacheMutators } from "src/replicache";
 import type { UndoManager } from "src/undoManager";
-import { scanIndex } from "src/replicache/utils";
+import { scanIndex, scanIndexLocal } from "src/replicache/utils";
+import type { Attribute } from "src/replicache/attributes";
 import {
-  byTablePosition,
-  mapTableCells,
+  loadTableFacts,
+  readTable,
   type TableAxisInput,
 } from "src/replicache/table";
 import type { FactInput } from "src/replicache/mutations";
@@ -58,38 +59,23 @@ export async function applyTableGridPaste(
     await rep.mutate.pasteTableGrid({ ...target, height, width });
     const cells = await rep.query(async (tx) => {
       const scan = scanIndex(tx);
-      const axis = async (attribute: "table/row" | "table/column") =>
-        (await scan.eav(args.table, attribute))
-          .toSorted(byTablePosition)
-          .map((f) => f.data.value);
-      const rows = await axis("table/row");
-      const columns = await axis("table/column");
+      const local = scanIndexLocal(
+        await loadTableFacts(args.table, (entity) =>
+          scan.eav<Attribute>(entity, "" as Attribute),
+        ),
+      );
+      const { rows, columns, cell } = readTable(args.table, local);
       const firstRow = rows.indexOf(args.row);
       const firstColumn = columns.indexOf(args.column);
       if (firstRow < 0 || firstColumn < 0) return [];
-      const found: { cell: string; current?: string; value: string }[] = [];
-      for (const [i, rowValues] of values.entries()) {
-        const row = rows[firstRow + i];
-        if (!row) break;
-        const entries = await scan.eav(row, "table/row/cell");
-        const cellColumns = new Map<string, string | undefined>();
-        for (const entry of entries)
-          cellColumns.set(
-            entry.data.value,
-            (await scan.eav(entry.data.value, "table/cell/column"))[0]?.data
-              .value,
-          );
-        const byColumn = mapTableCells(entries, (cell) =>
-          cellColumns.get(cell),
-        );
-        for (const [j, value] of rowValues.entries()) {
-          const cell = byColumn.get(columns[firstColumn + j]);
-          if (!cell) continue;
-          const [text] = await scan.eav(cell, "block/text");
-          found.push({ cell, current: text?.data.value, value });
-        }
-      }
-      return found;
+      return values.flatMap((rowValues, i) =>
+        rowValues.flatMap((value, j) => {
+          const id = cell(rows[firstRow + i], columns[firstColumn + j]);
+          if (!id) return [];
+          const current = local.eav(id, "block/text")[0]?.data.value;
+          return [{ cell: id, current, value }];
+        }),
+      );
     });
 
     const edits: { cell: string; doc: Y.Doc; history: Y.UndoManager }[] = [];
