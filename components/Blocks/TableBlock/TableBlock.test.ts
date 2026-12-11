@@ -164,9 +164,11 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     ).toContain("left-0");
     await scrollTo(125);
     expect(edges()).toEqual(["left", "right"]);
+    expect(scrollport.style.getPropertyValue("--table-scroll-x")).toBe("125px");
     await scrollTo(250);
     expect(edges()).toEqual(["left"]);
     await scrollTo(0);
+    expect(scrollport.style.getPropertyValue("--table-scroll-x")).toBe("0px");
     const table = node.querySelector("table")!;
     const [firstRowFirstCell, firstRowSecondCell] = node.querySelectorAll("th");
     Object.defineProperty(table, "offsetWidth", { value: 250 });

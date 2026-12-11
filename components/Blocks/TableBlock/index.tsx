@@ -138,9 +138,8 @@ function TableCell(props: {
       data-table-width-sample={widthSample}
       className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""}`}
       style={{
-        boxShadow: props.active
-          ? "inset 0 0 0 2px var(--color-accent-contrast)"
-          : props.remoteHue !== undefined
+        boxShadow:
+          !props.active && props.remoteHue !== undefined
             ? `inset 0 0 0 2px ${cursorColors(props.remoteHue).color}`
             : undefined,
         textAlign:
@@ -187,14 +186,20 @@ function TableCell(props: {
       }}
     >
       {props.columnHandle && (
-        <div className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2">
+        <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2">
           {props.columnHandle}
         </div>
       )}
       {props.rowHandle && (
-        <div className="pointer-events-none absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2">
+        <div className="pointer-events-none absolute top-1/2 left-[var(--table-scroll-x,0px)] z-10 -translate-y-1/2">
           {props.rowHandle}
         </div>
+      )}
+      {props.active && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-3 border-2 border-accent-contrast [border-radius:inherit]"
+        />
       )}
       {cell && props.active && props.editable ? (
         <TableCellEditor
@@ -702,6 +707,7 @@ export function TableBlock(
       areYouSure={props.areYouSure}
       setAreYouSure={props.setAreYouSure}
       className="min-w-0 overflow-visible! p-0! border-transparent! outline-none!"
+      optionsClassName="top-auto! bottom-[calc(100%-1px)]"
       extraOptions={
         editable &&
         rep && (
@@ -994,7 +1000,7 @@ function AxisHandle({
             e.stopPropagation();
             setOpen(true);
           }}
-          className={`relative z-10 flex items-center justify-center touch-none text-secondary hover:text-primary ${axis === "row" ? "h-8 w-5" : "h-5 w-8"} ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${dragging && !drag.isDragging ? "invisible pointer-events-none" : visible || open || drag.isDragging ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
+          className={`relative flex items-center justify-center touch-none text-secondary hover:text-primary ${axis === "row" ? "h-8 w-5" : "h-5 w-8"} ${pinned ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${dragging && !drag.isDragging ? "invisible pointer-events-none" : visible || open || drag.isDragging ? "pointer-events-auto" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
         >
           <span
             aria-hidden
