@@ -14,7 +14,6 @@ export type TableGrid = {
   alignments: Alignment[];
   borders?: boolean;
   style?: "striped";
-  normalized: boolean;
 };
 export type TableImport = TableGrid | "too-large" | null;
 
@@ -22,59 +21,17 @@ const cellParser = ProseMirrorParser.fromSchema(multiBlockSchema);
 const safeLink = (href: string) =>
   /^(?:https?:|mailto:|tel:|[/?#])/i.test(href) &&
   !/[\u0000-\u001f\u007f]/.test(href);
-const allowedInline = new Set([
-  "a",
-  "b",
-  "br",
-  "code",
-  "del",
-  "em",
-  "i",
-  "s",
-  "span",
-  "strike",
-  "strong",
-  "u",
-]);
 const ignored =
   "script,style,iframe,object,embed,svg,math,template,img,video,audio";
 
 export function tableCellDocument(container: HTMLElement) {
-  let normalized = !!container.querySelector(
-    `font,[color],[face],${ignored},.footnote-ref,.comment-anchor,p,div,ul,ol,blockquote`,
-  );
   container
     .querySelectorAll(ignored + ",.footnote-ref")
     .forEach((node) => node.remove());
   for (const element of Array.from(container.querySelectorAll("*"))) {
-    const semanticStyles = [
-      "font-weight",
-      "font-style",
-      "text-decoration",
-      "text-decoration-line",
-    ];
-    if (element instanceof HTMLElement) {
-      const style = element.style;
-      for (const property of Array.from(style)) {
-        if (semanticStyles.includes(property)) continue;
-        if (
-          !(
-            element.matches(".highlight[data-color]") &&
-            property === "background-color"
-          ) &&
-          !(element.matches("s,del") && property === "text-decoration-color") &&
-          !(element.matches("a[href]") && property === "cursor")
-        )
-          normalized = true;
-        style.removeProperty(property);
-      }
-    }
     if (element.matches(".comment-anchor")) element.removeAttribute("class");
     const href = element.getAttribute("href")?.trim();
-    if (href && !safeLink(href)) {
-      element.removeAttribute("href");
-      normalized = true;
-    }
+    if (href && !safeLink(href)) element.removeAttribute("href");
   }
   const inline: Node[] = [];
   cellParser.parse(container).forEach((block) => {
@@ -84,13 +41,10 @@ export function tableCellDocument(container: HTMLElement) {
         inline.push(schema.nodeFromJSON(node.toJSON()));
     });
   });
-  return {
-    document: schema.nodes.doc.create(
-      null,
-      schema.nodes.paragraph.create(null, inline),
-    ),
-    normalized,
-  };
+  return schema.nodes.doc.create(
+    null,
+    schema.nodes.paragraph.create(null, inline),
+  );
 }
 
 export function encodeTableCell(doc: Node) {
@@ -125,7 +79,6 @@ export function parseTableElement(table: HTMLTableElement): TableImport {
     if (rows[i].parentElement === rows[i + 1].parentElement)
       groupRemaining[i] += groupRemaining[i + 1];
   }
-  let normalized = false;
   let width = 0;
   for (const [i, row] of rows.entries()) {
     let x = 0;
@@ -136,11 +89,10 @@ export function parseTableElement(table: HTMLTableElement): TableImport {
       const span = cell.colSpan;
       width = Math.max(width, x + span);
       if (!validTableSize(rows.length, width)) return "too-large";
-      normalized ||= height !== 1 || span !== 1 || cell.rowSpan !== 1;
       for (let dy = 0; dy < height; dy++) {
         for (let dx = 0; dx < span; dx++) {
-          if (grid[i + dy][x + dx] !== undefined) normalized = true;
-          else grid[i + dy][x + dx] = dx || dy ? null : cell;
+          if (grid[i + dy][x + dx] === undefined)
+            grid[i + dy][x + dx] = dx || dy ? null : cell;
         }
       }
       x += span;
@@ -150,24 +102,12 @@ export function parseTableElement(table: HTMLTableElement): TableImport {
   const values = grid.map((row) =>
     Array.from({ length: width }, (_, i) => {
       const cell = row[i];
-      if (!cell) {
-        normalized ||= cell === undefined;
-        return "";
-      }
+      if (!cell) return "";
       const copy = cell.cloneNode(true) as HTMLTableCellElement;
-      if (copy.querySelector("table")) {
-        copy
-          .querySelectorAll("table")
-          .forEach((nested) => nested.replaceWith(nested.textContent ?? ""));
-        normalized = true;
-      }
-      const parsed = tableCellDocument(copy);
-      normalized ||=
-        parsed.normalized ||
-        Array.from(copy.querySelectorAll("*")).some(
-          (el) => !allowedInline.has(el.localName),
-        );
-      return encodeTableCell(parsed.document);
+      copy
+        .querySelectorAll("table")
+        .forEach((nested) => nested.replaceWith(nested.textContent ?? ""));
+      return encodeTableCell(tableCellDocument(copy));
     }),
   );
   const native = table.getAttribute("data-leaflet-table") === "1";
@@ -177,9 +117,6 @@ export function parseTableElement(table: HTMLTableElement): TableImport {
       Array.from(rows[0].cells).every(
         (cell) => cell.tagName === "TH" && cell.scope !== "row",
       ));
-  normalized ||= rows
-    .slice(header ? 1 : 0)
-    .some((row) => Array.from(row.cells).some((cell) => cell.tagName === "TH"));
   const alignments = Array.from({ length: width }, (_, i) => {
     const cell = grid.find((row) => row[i])?.[i];
     const value = cell?.getAttribute("align") || cell?.style.textAlign;
@@ -189,7 +126,6 @@ export function parseTableElement(table: HTMLTableElement): TableImport {
     values,
     header,
     alignments,
-    normalized,
     ...(native &&
       table.getAttribute("data-style") === "striped" && { style: "striped" }),
     ...(native &&
@@ -304,6 +240,5 @@ export function parseTableClipboard(
     ),
     alignments: [],
     header: false,
-    normalized: ragged,
   };
 }

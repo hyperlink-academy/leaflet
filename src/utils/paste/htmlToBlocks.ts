@@ -40,7 +40,6 @@ export type BuildResult = {
   blocks: BuiltBlock[];
   extraEntities: Array<{ entityID: string; permission_set: string }>;
   imageTasks: ImageRefetchTask[];
-  tableNormalized?: boolean;
   tableTooLarge?: boolean;
 };
 
@@ -54,7 +53,6 @@ function mergeInto(target: BuildResult, source: BuildResult) {
   target.blocks.push(...source.blocks);
   target.extraEntities.push(...source.extraEntities);
   target.imageTasks.push(...source.imageTasks);
-  if (source.tableNormalized) target.tableNormalized = true;
   if (source.tableTooLarge) target.tableTooLarge = true;
 }
 
@@ -131,7 +129,6 @@ function buildBlockFromHTML(
     result.extraEntities.push(
       ...graph.entities.map((entityID) => ({ entityID, permission_set })),
     );
-    if (grid.normalized) result.tableNormalized = true;
     return result;
   }
 

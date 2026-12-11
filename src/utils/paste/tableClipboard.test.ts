@@ -72,7 +72,7 @@ describe("table clipboard", () => {
 
   test("accepts a single TSV row only when the clipboard identifies it", () => {
     const result = parseTableClipboard("", "Name\tvalue", true);
-    expect(result).toMatchObject({ normalized: false });
+    expect(result).toBeTruthy();
     if (!result || result === "too-large") throw new Error("Expected a grid");
     expect(result.values.map((row) => row.map(plaintext))).toEqual([
       ["Name", "value"],
@@ -130,7 +130,6 @@ describe("table clipboard", () => {
       style: "striped",
       borders: false,
       alignments: ["left", "right"],
-      normalized: false,
     });
     if (!copied || copied === "too-large") throw new Error("Expected a grid");
     expect(plaintext(copied.values[1][0])).toBe("Bolt\nSteel");
@@ -142,7 +141,6 @@ describe("table clipboard", () => {
     );
     expect(result).toMatchObject({
       header: true,
-      normalized: false,
       alignments: ["left", "right"],
     });
     if (!result || result === "too-large") throw new Error("Expected a grid");
@@ -157,7 +155,7 @@ describe("table clipboard", () => {
       '<table><tr><th colspan="2">Title</th></tr><tr><td rowspan="2"><p>First</p><p><strong>Second</strong></p></td><td><a href="https://example.test">link</a></td></tr><tr><td>Last</td></tr></table>',
       "",
     );
-    expect(result).toMatchObject({ header: true, normalized: true });
+    expect(result).toMatchObject({ header: true });
     if (!result || result === "too-large") throw new Error("Expected a grid");
     expect(result.values.map((row) => row.map(plaintext))).toEqual([
       ["Title", ""],
@@ -179,7 +177,6 @@ describe("table clipboard", () => {
       header: true,
       style: "striped",
       borders: false,
-      normalized: false,
       alignments: ["left", "center"],
     });
     const markdown = htmlToMarkdown(html);

@@ -121,11 +121,6 @@ export const useHandlePaste = (
           type: "error",
           content: `Tables can have up to ${MAX_TABLE_CELLS.toLocaleString()} cells.`,
         });
-      const showNormalized = () =>
-        toast({
-          type: "info",
-          content: "Table pasted with formatting or layout adjusted.",
-        });
       if (grid) {
         e.preventDefault();
         if (grid === "too-large") {
@@ -161,7 +156,6 @@ export const useHandlePaste = (
           useUIState
             .getState()
             .focusAndSelectBlock({ entityID: table, parent: tableParent });
-          if (grid.normalized) showNormalized();
         })().catch(() =>
           toast({ type: "error", content: "Couldn’t paste table." }),
         );
@@ -270,7 +264,6 @@ export const useHandlePaste = (
               nextPosition: pasteNextPosition,
               prepareParent,
               showTooLarge,
-              showNormalized,
             }),
           );
         }
@@ -386,7 +379,6 @@ async function bulkPaste({
   nextPosition,
   prepareParent,
   showTooLarge,
-  showNormalized,
 }: {
   children: HTMLElement[];
   rep: Replicache<ReplicacheMutators>;
@@ -400,7 +392,6 @@ async function bulkPaste({
   // active block absorbs whole never needs it.
   prepareParent?: () => Promise<void>;
   showTooLarge: () => void;
-  showNormalized: () => void;
 }) {
   let result = buildBlocksFromElements(children, {
     parent: pasteParent,
@@ -410,7 +401,6 @@ async function bulkPaste({
     showTooLarge();
     return;
   }
-  if (result.tableNormalized) showNormalized();
   if (result.blocks.length === 0) return;
 
   // Determine if the first built block should reuse the active block.

@@ -611,11 +611,6 @@ export function TableBlock(
       extraRows: Array.from({ length: extraRows }, newAxis),
       extraColumns: Array.from({ length: extraColumns }, newAxis),
     });
-    if (grid.normalized)
-      toast({
-        type: "info",
-        content: "Table pasted with formatting or layout adjusted.",
-      });
   }
 
   const shift = (axis: Axis, entity: string, offset: number) => {

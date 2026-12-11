@@ -246,7 +246,7 @@ export function TableCellEditor(props: {
             }
           }
           const parsed = tableCellDocument(container);
-          const slice = new Slice(parsed.document.firstChild!.content, 0, 0);
+          const slice = new Slice(parsed.firstChild!.content, 0, 0);
           view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
           return true;
         },
