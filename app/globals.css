@@ -1563,6 +1563,10 @@ body > iframe[src*="js.stripe.com"] {
   background-color: var(--color-bg-light);
 }
 
+.leaflet-table [data-table-drag-source] [data-table-cell-content] {
+  opacity: 0.3;
+}
+
 .leaflet-table [data-drop-edge]::after {
   content: "";
   position: absolute;

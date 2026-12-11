@@ -12,9 +12,10 @@ import { useUIState } from "src/useUIState";
 import { TableBlock } from "./index";
 
 let awareness: Awareness | undefined;
-const { setTableHeaderRow, assertFact } = vi.hoisted(() => ({
+const { setTableHeaderRow, assertFact, editTableAxis } = vi.hoisted(() => ({
   setTableHeaderRow: vi.fn(async () => {}),
   assertFact: vi.fn(async () => {}),
+  editTableAxis: vi.fn(async () => {}),
 }));
 const block = {
   pageType: "doc",
@@ -59,7 +60,7 @@ vi.mock("components/Menu", () => ({
   RadioMenuItem: () => null,
 }));
 vi.mock("src/replicache", () => {
-  const rep = { mutate: { setTableHeaderRow, assertFact } };
+  const rep = { mutate: { setTableHeaderRow, assertFact, editTableAxis } };
   return {
     useReplicache: () => ({
       rep,
@@ -328,6 +329,95 @@ test("outlines a peer's inactive cell until the peer moves or leaves", async () 
     awareness = undefined;
     local.doc.destroy();
     peer.doc.destroy();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("previews the dragged cells before a destination and clears the preview on cancel or drop", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const preview = () => document.querySelector("[data-table-drag-preview]");
+  const dimmed = () => host.querySelectorAll("[data-table-drag-source]");
+  const pointer = (target: EventTarget, type: string, x: number, y: number) =>
+    target.dispatchEvent(
+      Object.assign(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }),
+        { isPrimary: true, pointerType: "touch" },
+      ),
+    );
+
+  try {
+    useUIState.getState().focusAndSelectBlock(block);
+    await act(async () => root.render(h(TableBlock, block)));
+    const table = host.querySelector("table")!;
+    const scrollport = host.querySelector("[data-table-scrollport]")!;
+    Object.defineProperty(table, "offsetWidth", { value: 260 });
+    table.getBoundingClientRect = () => new DOMRect(-60, 50, 260, 100);
+    scrollport.getBoundingClientRect = () => new DOMRect(40, 36, 160, 114);
+    for (const [rowIndex, row] of Array.from(table.rows).entries()) {
+      for (const [column, cell] of Array.from(row.cells).entries()) {
+        cell.getBoundingClientRect = () =>
+          new DOMRect(
+            column === 0 ? -60 : 100,
+            50 + rowIndex * 50,
+            column === 0 ? 160 : 100,
+            50,
+          );
+        cell.querySelector("[data-table-cell-content]")!.textContent =
+          `Cell ${rowIndex + 1}:${column + 1}`;
+      }
+    }
+
+    const rowGrip = host.querySelector('[aria-label="Row 2 options"]')!;
+    rowGrip.getBoundingClientRect = () => new DOMRect(30, 109, 20, 32);
+    await act(async () => pointer(rowGrip, "pointerdown", 40, 125));
+    expect(preview()).toBeNull();
+    await act(async () => pointer(document, "pointermove", 40, 135));
+    expect(preview()?.textContent).toBe("Cell 2:1Cell 2:2");
+    expect((preview()?.firstElementChild as HTMLElement).style.width).toBe(
+      "160px",
+    );
+    expect(preview()?.closest("[inert]")).toBeTruthy();
+    expect(scrollport.contains(preview())).toBe(false);
+    expect(dimmed()).toHaveLength(2);
+    expect(host.querySelector("[data-drop-edge]")).toBeNull();
+
+    await act(async () => pointer(document, "pointercancel", 40, 135));
+    expect(preview()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+    expect(editTableAxis).not.toHaveBeenCalled();
+
+    const firstColumn = host.querySelector('[aria-label="Column 1 options"]')!;
+    const secondColumn = host.querySelector('[aria-label="Column 2 options"]')!;
+    firstColumn.getBoundingClientRect = () => new DOMRect(40, 40, 32, 20);
+    secondColumn.getBoundingClientRect = () => new DOMRect(134, 40, 32, 20);
+    await act(async () => pointer(secondColumn, "pointerdown", 150, 50));
+    await act(async () => pointer(document, "pointermove", 139, 50));
+    expect(preview()?.textContent).toBe("Cell 1:2Cell 2:2");
+    expect(dimmed()).toHaveLength(2);
+
+    await act(async () => pointer(document, "pointermove", 56, 50));
+    expect(host.querySelectorAll('[data-drop-edge="left"]')).toHaveLength(2);
+    await act(async () => pointer(document, "pointerup", 56, 50));
+    expect(editTableAxis).toHaveBeenCalledWith({
+      table: "table",
+      permission_set: "set",
+      axis: "column",
+      change: { type: "move", entity: "b", target: "a" },
+    });
+    expect(preview()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

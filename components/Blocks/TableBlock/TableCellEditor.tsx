@@ -365,6 +365,7 @@ export function TableCellEditor(props: {
       {overlay}
       <div
         ref={mount}
+        data-table-cell-content
         className="tableCellEditor min-h-5 whitespace-pre-wrap outline-none [-webkit-touch-callout:default]"
       />
     </div>

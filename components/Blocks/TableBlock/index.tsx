@@ -60,6 +60,7 @@ import {
   type Navigation,
 } from "./TableCellEditor";
 import { useTablePresence } from "./useTablePresence";
+import { captureTableDragPreview, TableDragPreview } from "./TableDragPreview";
 import {
   useEditorCommentDraftStore,
   useEditorCommentSheetStore,
@@ -105,6 +106,7 @@ function TableCell(props: {
   active: boolean;
   alignment?: string;
   dropEdge?: DropEdge;
+  dragSource: boolean;
   remoteHue?: number;
   openComment: (id: string) => void;
   canvas: boolean;
@@ -142,6 +144,7 @@ function TableCell(props: {
     <Tag
       scope={props.header ? "col" : undefined}
       data-drop-edge={props.dropEdge}
+      data-table-drag-source={props.dragSource ? "" : undefined}
       data-table-width-sample={widthSample}
       className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-bg-light" : ""}`}
       style={{
@@ -228,7 +231,7 @@ function TableCell(props: {
           editorRef={props.editorRef}
         />
       ) : (
-        <div className="min-h-5">
+        <div className="min-h-5" data-table-cell-content>
           {text ? (
             <CellText
               value={text}
@@ -313,6 +316,8 @@ export function TableBlock(
     context && columns.includes(context.column) ? context.column : columns[0];
   const [dragged, setDragged] = useState<AxisTarget | null>(null);
   const [destination, setDestination] = useState<AxisTarget | null>(null);
+  const [dragPreview, setDragPreview] =
+    useState<ReturnType<typeof captureTableDragPreview>>(null);
   const dragEntries = dragged?.axis === "row" ? rows : columns;
   const dropEdge =
     dragged && destination && dragged.entity !== destination.entity
@@ -329,6 +334,7 @@ export function TableBlock(
   function clearDrag() {
     setDragged(null);
     setDestination(null);
+    setDragPreview(null);
   }
   const target = { table, permission_set: set };
 
@@ -701,6 +707,13 @@ export function TableBlock(
       columns={columns}
       alignments={alignments}
       header={headerRow}
+      dragSource={
+        dragPreview && dragged?.axis === "row" && dragged.entity === row
+          ? true
+          : dragPreview && dragged?.axis === "column"
+            ? dragged.entity
+            : undefined
+      }
       editable={editable}
       currentColumn={active?.row === row ? active.column : undefined}
       caret={active?.row === row ? active.caret : undefined}
@@ -864,9 +877,27 @@ export function TableBlock(
                 ),
               });
             }}
-            onDragStart={({ active }) =>
-              setDragged(active.data.current as AxisTarget)
-            }
+            onDragStart={({ active, activatorEvent }) => {
+              const source = active.data.current as AxisTarget | undefined;
+              if (!source) return;
+              setDragged(source);
+              const element = tableElement.current;
+              const origin = activatorEvent.target;
+              const grip =
+                origin instanceof Element
+                  ? origin.closest<HTMLElement>('[data-draggable="table-axis"]')
+                  : null;
+              if (!element || !grip) return;
+              const isRow = source.axis === "row";
+              const index = (isRow ? rows : columns).indexOf(source.entity);
+              if (index === -1) return;
+              const axisCells = isRow
+                ? Array.from(element.rows[index]?.cells ?? [])
+                : Array.from(element.rows, (row) =>
+                    row.cells.item(index),
+                  ).filter((cell) => cell !== null);
+              setDragPreview(captureTableDragPreview(axisCells, grip, element));
+            }}
             onDragOver={({ over }) =>
               setDestination((over?.data.current as AxisTarget) ?? null)
             }
@@ -902,6 +933,7 @@ export function TableBlock(
                 </tbody>
               )}
             </table>
+            {dragPreview && <TableDragPreview preview={dragPreview} />}
             {editable &&
               selected &&
               rowGripLayer &&
@@ -942,6 +974,7 @@ function TableRow(props: {
   alignments: readonly string[];
   header: boolean;
   dropEdge?: DropEdge;
+  dragSource?: true | string;
   dropColumn?: string;
   columnDropEdge?: DropEdge;
   editable: boolean;
@@ -987,6 +1020,7 @@ function TableRow(props: {
           columnHandle={props.columnHandle?.(column, i)}
           label={`Row ${props.rowIndex + 1}, column ${i + 1}`}
           alignment={props.alignments[i]}
+          dragSource={props.dragSource === true || props.dragSource === column}
           dropEdge={
             props.dropEdge ??
             (column === props.dropColumn ? props.columnDropEdge : undefined)
