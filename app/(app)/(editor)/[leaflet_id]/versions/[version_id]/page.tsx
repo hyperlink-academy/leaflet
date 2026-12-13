@@ -97,8 +97,11 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     getVersionData(leaflet_id, version_id),
     getVersionAccess(leaflet_id),
   ]);
-  if (!version || !access.enabled) return { title: "Version not found" };
+  let robots = { index: false, follow: false };
+  if (!version || !access.enabled)
+    return { title: "Version not found", robots };
   return {
     title: version.name ? `Version: ${version.name}` : "Saved version",
+    robots,
   };
 }
