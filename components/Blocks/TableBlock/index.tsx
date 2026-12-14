@@ -234,7 +234,9 @@ function TableCell(props: {
           e.preventDefault();
       }}
       onClick={(e) => {
-        const anchor = props.editable ? linkAt(e.target) : null;
+        // A tap on commented link text opens the thread, not the link.
+        const comment = sheetComment(e);
+        const anchor = props.editable && !comment ? linkAt(e.target) : null;
         if (anchor) {
           e.preventDefault();
           e.stopPropagation();
@@ -253,7 +255,6 @@ function TableCell(props: {
         }
         const editor = props.active ? props.editorRef.current?.dom : null;
         if (editor && (e.detail > 1 || hasNativeTextSelection(editor))) return;
-        const comment = sheetComment(e);
         if (comment) {
           e.preventDefault();
           e.stopPropagation();
@@ -521,6 +522,7 @@ export function TableBlock(
     axis: Axis,
     anchor?: string,
     placement: "after" | "before" | "duplicate" = "after",
+    focusColumn?: string,
   ) {
     if (!rep) return;
     if (
@@ -554,7 +556,9 @@ export function TableBlock(
             row: axis === "row" ? item.entityID : contextRow,
             column: axis === "column" ? item.entityID : contextColumn,
           }
-        : { axis, entity: item.entityID },
+        : focusColumn
+          ? { row: item.entityID, column: focusColumn }
+          : { axis, entity: item.entityID },
     );
   }
 
@@ -629,7 +633,7 @@ export function TableBlock(
     if (direction === "Enter") {
       const row = rows[activeRow + 1];
       if (row) activate({ row, column: columns[activeColumn] });
-      else void add("row");
+      else void add("row", undefined, "after", columns[activeColumn]);
       return true;
     }
     if (direction === "ArrowUp" || direction === "ArrowDown") {

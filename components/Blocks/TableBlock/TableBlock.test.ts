@@ -16,7 +16,8 @@ import { useUIState } from "src/useUIState";
 import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 import type { FactInput } from "src/replicache/mutations";
 import { TableBlock } from "./index";
-import { focusTableCell } from "./pendingFocus";
+import { focusTableCell, usePendingTableFocus } from "./pendingFocus";
+import { useEditorCommentSheetStore } from "components/EditorComments/editorCommentStores";
 import type { Navigation } from "./TableCellEditor";
 
 let awareness: Awareness | undefined;
@@ -255,6 +256,21 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     });
     expect(activeLabel()).toBe("Row 2, column 2");
     expect(table.querySelectorAll("col")).toHaveLength(2);
+    query.mockResolvedValueOnce(true);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(usePendingTableFocus.getState().table).toMatchObject({
+      column: "b",
+    });
+    focusTableCell("table", undefined);
+    editTableAxis.mockClear();
     query.mockResolvedValueOnce(false);
     await act(async () => {
       document.activeElement!.dispatchEvent(
@@ -510,6 +526,23 @@ test("opens the shared popover on a cell link, removes just that link, and follo
     });
     expect(open).toHaveBeenCalledWith(first, "_blank", "noopener,noreferrer");
     expect(host.querySelector("[data-table-cell-id]")).toBeNull();
+
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const openSheet = vi
+      .spyOn(useEditorCommentSheetStore.getState(), "openSheet")
+      .mockImplementation(() => {});
+    const commented = document.createElement("span");
+    commented.className = "comment-anchor";
+    commented.dataset.commentId = "thread";
+    inactiveLink.replaceWith(commented);
+    commented.appendChild(inactiveLink);
+    await act(async () => {
+      click(inactiveLink);
+    });
+    expect(openSheet).toHaveBeenCalledWith("page", "thread");
+    expect(useLinkPopoverStore.getState().anchorElement).toBeNull();
+    openSheet.mockRestore();
+    commented.replaceWith(inactiveLink);
 
     await act(async () => {
       inactiveLink.dispatchEvent(
