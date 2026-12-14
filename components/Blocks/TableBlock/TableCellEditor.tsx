@@ -11,6 +11,7 @@ import { UndoManager as YUndoManager, encodeStateAsUpdate } from "yjs";
 import { fromByteArray } from "base64-js";
 import { useReplicache } from "src/replicache";
 import { useEditorStates } from "src/state/useEditorState";
+import { betterIsUrl } from "src/utils/isURL";
 import { positionAtEditorEdge } from "src/utils/prosemirror/positionAtEditorEdge";
 import {
   commentIDs,
@@ -198,6 +199,12 @@ export function TableCellEditor(props: {
           const grid = parseTableClipboard(html, tsv || text, !!tsv);
           if (grid) {
             latest.current.onPaste(grid);
+            return true;
+          }
+          const { selection, tr } = view.state;
+          if (!selection.empty && safeLink(text) && betterIsUrl(text)) {
+            const link = schema.marks.link.create({ href: text });
+            view.dispatch(tr.addMark(selection.from, selection.to, link));
             return true;
           }
           if (!html && !text) return false;

@@ -428,3 +428,56 @@ test.each(["toolbar button", "Cmd-K"])(
     }
   },
 );
+
+test("pasting a URL over selected cell text keeps the text and adds a link", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const editorRef: { current: EditorView | null } = { current: null };
+  const cell = "paste-url-cell";
+  const href = "https://example.com/path";
+  const onPaste = vi.fn();
+  cellTexts.set(cell, createYjsText("Read more"));
+
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TableCellEditor, {
+          cell,
+          label: "Row 1, column 1",
+          editorRef,
+          onNavigate: () => false,
+          onPaste,
+        }),
+      ),
+    );
+    const view = editorRef.current!;
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        getData: (type: string) => (type === "text/plain" ? href : ""),
+      },
+    });
+    await act(async () => {
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.create(view.state.doc, 6, 10)),
+      );
+      view.dom.dispatchEvent(paste);
+    });
+
+    expect(paste.defaultPrevented).toBe(true);
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(view.state.doc.textContent).toBe("Read more");
+    expect(view.dom.querySelector("a")?.textContent).toBe("more");
+    expect(view.dom.querySelector("a")?.getAttribute("href")).toBe(href);
+
+    await act(async () => {
+      await undoManager.undo();
+    });
+    expect(view.dom.querySelector("a")).toBeNull();
+    expect(view.state.doc.textContent).toBe("Read more");
+  } finally {
+    await act(async () => root.unmount());
+    cellTexts.delete(cell);
+    host.remove();
+  }
+});
