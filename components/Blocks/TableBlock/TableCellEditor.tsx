@@ -39,6 +39,7 @@ export type Navigation =
   | "Shift-Tab"
   | "Enter"
   | "Escape"
+  | "Delete"
   | "ArrowLeft"
   | "ArrowRight"
   | "ArrowUp"
@@ -237,6 +238,21 @@ export function TableCellEditor(props: {
             (node) =>
               node.type.name === "hard_break" ? "\n" : node.attrs.text ?? "",
           );
+        },
+        handleKeyDown(view, event) {
+          if (
+            (event.key !== "Backspace" && event.key !== "Delete") ||
+            event.repeat ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            view.composing ||
+            !view.state.selection.empty ||
+            view.state.doc.firstChild?.content.size !== 0
+          )
+            return false;
+          return latest.current.onNavigate("Delete");
         },
       },
     );

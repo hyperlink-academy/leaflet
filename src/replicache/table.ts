@@ -1,5 +1,7 @@
 import { v5 } from "uuid";
 import { generateNKeysBetween } from "fractional-indexing";
+import { toByteArray } from "base64-js";
+import { applyUpdate, Doc, XmlElement, XmlText } from "yjs";
 import type { FactInput } from "./mutations";
 import type { Attribute } from "./attributes";
 import type { Fact } from ".";
@@ -11,6 +13,29 @@ export const MAX_TABLE_CELLS = 1_000;
 
 export function validTableSize(rows: number, columns: number) {
   return rows > 0 && columns > 0 && rows * columns <= MAX_TABLE_CELLS;
+}
+
+export function tableCellHasContent(value?: string | null) {
+  if (!value) return false;
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, toByteArray(value));
+    return doc
+      .getXmlFragment("prosemirror")
+      .toArray()
+      .some(
+        (node) =>
+          !(node instanceof XmlElement) ||
+          node.nodeName !== "paragraph" ||
+          node
+            .toArray()
+            .some((child) => !(child instanceof XmlText) || child.length > 0),
+      );
+  } catch {
+    return true;
+  } finally {
+    doc.destroy();
+  }
 }
 
 // The intersection is deterministic on both Replicache replicas. A missing

@@ -263,6 +263,26 @@ test("cell keyboard bindings navigate without splitting the document and undo te
     expect(view.state.doc.firstChild?.lastChild?.marks[0]?.type.name).toBe(
       "strong",
     );
+
+    const pressDelete = (key: string, repeat = false) =>
+      view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await act(async () => {
+      pressDelete("Backspace");
+      expect(visited).not.toContain("Delete");
+      view.dispatch(view.state.tr.delete(1, view.state.doc.content.size - 1));
+      pressDelete("Backspace", true);
+      expect(visited).not.toContain("Delete");
+      pressDelete("Backspace");
+      pressDelete("Delete");
+      expect(visited.slice(-2)).toEqual(["Delete", "Delete"]);
+    });
   } finally {
     await act(async () => root.unmount());
     container.remove();

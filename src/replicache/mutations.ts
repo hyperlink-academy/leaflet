@@ -15,6 +15,7 @@ import { copyTableCellText } from "src/utils/tableCellCommentText";
 import {
   buildTableGraph,
   tableCellFacts,
+  tableCellHasContent,
   tableCellID,
   validTableSize,
   type TableGraphInput,
@@ -377,9 +378,23 @@ async function createTableAxis(
   });
 }
 
-async function deleteTableRowEntity(row: string, ctx: MutationContext) {
-  for (const cell of await ctx.scanIndex.eav(row, "table/row/cell"))
-    await deleteTableCell(cell.data.value, ctx);
+async function deleteTableRowEntity(
+  row: string,
+  ctx: MutationContext,
+  onlyIfEmpty?: true,
+) {
+  const cells = await ctx.scanIndex.eav(row, "table/row/cell");
+  if (onlyIfEmpty) {
+    for (const cell of cells) {
+      const [text] = await ctx.scanIndex.eav(cell.data.value, "block/text");
+      if (
+        tableCellHasContent(text?.data.value) ||
+        (await ctx.scanIndex.eav(cell.data.value, "block/comment")).length
+      )
+        return;
+    }
+  }
+  for (const cell of cells) await deleteTableCell(cell.data.value, ctx);
   await ctx.deleteEntity(row);
 }
 
@@ -494,7 +509,7 @@ const editTableAxis: Mutation<
           after?: string;
           duplicate?: string;
         }
-      | { type: "delete"; entity: string }
+      | { type: "delete"; entity: string; onlyIfEmpty?: true }
       | { type: "move"; entity: string; target: string };
   }
 > = async (args, ctx) => {
@@ -604,7 +619,7 @@ const editTableAxis: Mutation<
 
   if (entries.length === 1) return;
   if (axis === "row") {
-    await deleteTableRowEntity(change.entity, ctx);
+    await deleteTableRowEntity(change.entity, ctx, change.onlyIfEmpty);
   } else {
     for (const row of other) {
       for (const entry of await ctx.scanIndex.eav(

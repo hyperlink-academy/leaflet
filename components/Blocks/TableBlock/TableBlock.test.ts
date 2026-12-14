@@ -251,6 +251,24 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     });
     expect(activeLabel()).toBe("Row 2, column 2");
     expect(table.querySelectorAll("col")).toHaveLength(2);
+    query.mockResolvedValueOnce(false);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Delete",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(editTableAxis).toHaveBeenCalledWith({
+      table: "table",
+      permission_set: "set",
+      axis: "row",
+      change: { type: "delete", entity: "second", onlyIfEmpty: true },
+    });
+    expect(activeLabel()).toBe("Row 1, column 2");
+    editTableAxis.mockClear();
     await act(async () => {
       document.activeElement!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

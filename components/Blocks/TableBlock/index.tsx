@@ -26,7 +26,11 @@ import { useStaleClient } from "../TextBlock/schemaVersion";
 import { flushPendingTextWrites } from "../TextBlock/useCollabText";
 import { BlockLayout, type BlockProps } from "../Block";
 import { useReplicache } from "src/replicache";
-import { MAX_TABLE_CELLS, validTableSize } from "src/replicache/table";
+import {
+  MAX_TABLE_CELLS,
+  tableCellHasContent,
+  validTableSize,
+} from "src/replicache/table";
 import { applyTableGridPaste } from "src/utils/paste/applyTableGridPaste";
 import { scanIndex } from "src/replicache/utils";
 import { useTableSnapshot, type CellSnapshot } from "./useTableSnapshot";
@@ -468,7 +472,7 @@ export function TableBlock(
       });
   }
 
-  async function remove(axis: Axis, entity: string) {
+  async function remove(axis: Axis, entity: string, onlyIfEmpty?: true) {
     if (!rep) return;
     const entries = axis === "row" ? rows : columns;
     const i = entries.indexOf(entity);
@@ -479,9 +483,21 @@ export function TableBlock(
       rep.mutate.editTableAxis({
         ...target,
         axis,
-        change: { type: "delete", entity },
+        change: { type: "delete", entity, ...(onlyIfEmpty && { onlyIfEmpty }) },
       }),
     );
+    if (onlyIfEmpty) {
+      const stillExists = await rep.query(async (tx) =>
+        (await scanIndex(tx).eav(table, "table/row")).some(
+          (fact) => fact.data.value === entity,
+        ),
+      );
+      if (
+        stillExists ||
+        useUIState.getState().focusedEntity?.entityID !== table
+      )
+        return;
+    }
     activate({
       row: axis === "row" ? replacement : contextRow,
       column: axis === "column" ? replacement : contextColumn,
@@ -506,6 +522,24 @@ export function TableBlock(
       return true;
     }
     if (activeRow < 0 || activeColumn < 0) return false;
+    if (direction === "Delete") {
+      const row = rows[activeRow];
+      if (
+        !rep ||
+        !loaded ||
+        rows.length <= 1 ||
+        columns.some((column, index) => {
+          const cell = cells[row]?.[column];
+          return (
+            cell?.comments ||
+            (index !== activeColumn && tableCellHasContent(cell?.text))
+          );
+        })
+      )
+        return false;
+      void remove("row", row, true);
+      return true;
+    }
     if (direction === "Enter") {
       const row = rows[activeRow + 1];
       if (row) activate({ row, column: columns[activeColumn] });
