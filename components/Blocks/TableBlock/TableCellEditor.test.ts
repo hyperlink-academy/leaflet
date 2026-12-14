@@ -6,6 +6,7 @@ import { TextSelection } from "prosemirror-state";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createUndoManager } from "src/undoManager";
 import { createYjsText } from "src/utils/createYjsText";
+import { encodeTableCell } from "src/utils/paste/tableClipboard";
 import { TableCellEditor, type Navigation } from "./TableCellEditor";
 import { schema } from "../TextBlock/schema";
 import {
@@ -322,15 +323,33 @@ test("cell keyboard bindings navigate without splitting the document and undo te
   }
 });
 
-test.each(["toolbar button", "Cmd-K"])(
-  "adds a cell link through the %s and can undo it",
+test.each(["toolbar button", "Cmd-K", "toolbar with adjacent links"])(
+  "applies a cell link through the %s and can undo it",
   async (entry) => {
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     const editorRef: { current: EditorView | null } = { current: null };
     const cell = `link-cell-${entry}`;
     const table = `link-table-${entry}`;
-    cellTexts.set(cell, createYjsText("Label"));
+    const adjacent = entry === "toolbar with adjacent links";
+    cellTexts.set(
+      cell,
+      adjacent
+        ? encodeTableCell(
+            schema.nodes.doc.create(
+              null,
+              schema.nodes.paragraph.create(null, [
+                schema.text("La", [
+                  schema.marks.link.create({ href: "https://first.test" }),
+                ]),
+                schema.text("bel", [
+                  schema.marks.link.create({ href: "https://second.test" }),
+                ]),
+              ]),
+            ),
+          )
+        : createYjsText("Label"),
+    );
     useUIState
       .getState()
       .focusAndSelectBlock({ entityID: table, parent: "page" });
@@ -356,10 +375,14 @@ test.each(["toolbar button", "Cmd-K"])(
       );
       const view = editorRef.current!;
       await act(async () => {
-        if (entry === "toolbar button") {
+        if (entry !== "Cmd-K") {
           view.dispatch(
             view.state.tr.setSelection(
-              TextSelection.create(view.state.doc, 1, 6),
+              TextSelection.create(
+                view.state.doc,
+                adjacent ? 4 : 1,
+                adjacent ? 4 : 6,
+              ),
             ),
           );
           host
@@ -402,11 +425,23 @@ test.each(["toolbar button", "Cmd-K"])(
           }),
         );
       });
-      expect(view.dom.querySelector("a")?.getAttribute("href")).toBe(
-        "https://example.com",
-      );
-      expect(view.dom.querySelector("a")?.textContent).toBe(
-        entry === "toolbar button" ? "Label" : "example.com",
+      const links = () =>
+        Array.from(view.dom.querySelectorAll("a"), (anchor) => [
+          anchor.textContent,
+          anchor.getAttribute("href"),
+        ]);
+      expect(links()).toEqual(
+        adjacent
+          ? [
+              ["La", "https://first.test"],
+              ["bel", "https://example.com"],
+            ]
+          : [
+              [
+                entry === "toolbar button" ? "Label" : "example.com",
+                "https://example.com",
+              ],
+            ],
       );
       expect(document.activeElement).toBe(view.dom);
 
@@ -418,7 +453,14 @@ test.each(["toolbar button", "Cmd-K"])(
       await act(async () => {
         await undoManager.undo();
       });
-      expect(view.dom.querySelector("a")).toBeNull();
+      expect(links()).toEqual(
+        adjacent
+          ? [
+              ["La", "https://first.test"],
+              ["bel", "https://second.test"],
+            ]
+          : [],
+      );
       expect(view.state.doc.textContent).toBe("Label");
     } finally {
       await act(async () => root.unmount());
