@@ -4,7 +4,7 @@ import { useUIState } from "src/useUIState";
 import { ToolbarButton } from ".";
 import { useEffect, useState } from "react";
 import { Separator } from "components/Layout";
-import { setEditorState, useEditorStates } from "src/state/useEditorState";
+import { useEditorStates } from "src/state/useEditorState";
 import { rangeHasMark } from "src/utils/prosemirror/rangeHasMark";
 import { findMarkRange } from "src/utils/prosemirror/findMarkRange";
 import { ensureProtocol } from "src/utils/ensureProtocol";
@@ -15,23 +15,30 @@ import { LinkSmall } from "components/Icons/LinkSmall";
 
 const linkSelectionState = (
   editor: EditorState | undefined,
+  allowInsert = false,
 ): { isLink: boolean; disabled: boolean } => {
   if (!editor) return { isLink: false, disabled: true };
   let isLink = false;
   let { to, from, $cursor } = editor.selection as TextSelection;
   if ($cursor) isLink = !!schema.marks.link.isInSet($cursor.marks());
   if (to !== from) isLink = !!rangeHasMark(editor, schema.marks.link, from, to);
-  return { isLink, disabled: editor.selection.empty && !isLink };
+  return {
+    isLink,
+    disabled: editor.selection.empty && !isLink && !allowInsert,
+  };
 };
 
 export function LinkButton(props: { setToolbarState: (s: "link") => void }) {
   let focusedBlockID = useUIState((s) => s.focusedEntity?.entityID);
-  let editorFor = (s: ReturnType<typeof useEditorStates.getState>) =>
-    focusedBlockID ? s.editorStates[focusedBlockID]?.editor : undefined;
-  let isLink = useEditorStates((s) => linkSelectionState(editorFor(s)).isLink);
-  let disabled = useEditorStates(
-    (s) => linkSelectionState(editorFor(s)).disabled,
-  );
+  const selectionFor = (s: ReturnType<typeof useEditorStates.getState>) => {
+    const entry = focusedBlockID ? s.editorStates[focusedBlockID] : undefined;
+    return linkSelectionState(
+      entry?.editor,
+      entry?.view?.dom.hasAttribute("data-table-cell-id"),
+    );
+  };
+  let isLink = useEditorStates((s) => selectionFor(s).isLink);
+  let disabled = useEditorStates((s) => selectionFor(s).disabled);
 
   return (
     <ToolbarButton
@@ -51,81 +58,44 @@ export function LinkButton(props: { setToolbarState: (s: "link") => void }) {
 }
 
 export function InlineLinkToolbar(props: { onClose: () => void }) {
-  let focusedBlock = useUIState((s) => s.focusedEntity);
-  let focusedEditor = useEditorStates((s) =>
-    focusedBlock ? s.editorStates[focusedBlock.entityID] : null,
+  const focusedID = useUIState((s) => s.focusedEntity?.entityID);
+  const focusedEditor = useEditorStates((s) =>
+    focusedID ? s.editorStates[focusedID] : undefined,
   );
+  const allowInsert =
+    focusedEditor?.view?.dom.hasAttribute("data-table-cell-id");
   let { undoManager } = useReplicache();
   useEffect(() => {
-    if (focusedEditor) {
-      let isLink;
-      let { to, from, $cursor } = focusedEditor.editor
-        .selection as TextSelection;
-      if ($cursor) isLink = !!schema.marks.link.isInSet($cursor.marks());
-      if (to !== from)
-        isLink = !!rangeHasMark(
-          focusedEditor.editor,
-          schema.marks.link,
-          from,
-          to,
-        );
-      if (isLink) return;
-    }
-    if (focusedEditor?.editor.selection.empty) props.onClose();
-  }, [focusedEditor, props]);
-  let content = "";
-  let start: number | null = null;
-  let end: number | null = null;
-  if (focusedEditor) {
-    let { to, from, $cursor } = focusedEditor.editor.selection as TextSelection;
-    if (to !== from) {
-      start = from;
-      end = to;
-    } else {
-      let markRange = findMarkRange(
-        focusedEditor.editor.doc,
-        schema.marks.link,
-        from,
-      );
-      start = markRange.start;
-      end = markRange.end;
-    }
-    if ($cursor) {
-      let link = $cursor.marks().find((f) => f.type === schema.marks.link);
-      if (link) {
-        content = link.attrs.href;
-      }
-    }
-  }
-  let [linkValue, setLinkValue] = useState(content);
+    if (
+      focusedEditor &&
+      linkSelectionState(focusedEditor.editor, allowInsert).disabled
+    )
+      props.onClose();
+  }, [focusedEditor, allowInsert, props]);
+  const cursor = (focusedEditor?.editor.selection as TextSelection | undefined)
+    ?.$cursor;
+  const [linkValue, setLinkValue] = useState(
+    schema.marks.link.isInSet(cursor?.marks() ?? [])?.attrs.href ?? "",
+  );
   let setLink = () => {
-    let href = ensureProtocol(linkValue);
-
-    let editor = focusedEditor?.editor;
-    if (!editor || start === null || !end || !focusedBlock) return;
-    let tr = editor.tr;
-    tr.addMark(start, end, schema.marks.link.create({ href }));
+    const value = linkValue.trim();
+    const view = focusedEditor?.view;
+    if (!value || !view || view.isDestroyed || !view.editable) return;
+    const { doc, schema, selection, tr } = view.state;
+    const link = schema.marks.link.create({ href: ensureProtocol(value) });
+    const { from, to } = selection;
+    const { start, end } =
+      selection.empty && link.type.isInSet(selection.$from.marks())
+        ? findMarkRange(doc, link.type, from)
+        : { start: from, end: to };
+    if (start === end) {
+      if (!allowInsert) return;
+      tr.insertText(value, start).addMark(start, start + value.length, link);
+    } else {
+      tr.addMark(start, end, link);
+    }
     tr.setSelection(TextSelection.create(tr.doc, tr.selection.to));
-
-    let oldState = editor;
-    let newState = editor.apply(tr);
-    undoManager.add({
-      undo: () => {
-        if (!focusedEditor?.view?.hasFocus()) focusedEditor?.view?.focus();
-        setEditorState(focusedBlock.entityID, {
-          editor: oldState,
-        });
-      },
-      redo: () => {
-        if (!focusedEditor?.view?.hasFocus()) focusedEditor?.view?.focus();
-        setEditorState(focusedBlock.entityID, {
-          editor: newState,
-        });
-      },
-    });
-    setEditorState(focusedBlock?.entityID, {
-      editor: newState,
-    });
+    undoManager.withUndoGroup(() => view.dispatch(tr));
     props.onClose();
   };
 
@@ -176,4 +146,3 @@ export function InlineLinkToolbar(props: { onClose: () => void }) {
     </div>
   );
 }
-

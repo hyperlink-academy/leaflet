@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorView } from "prosemirror-view";
+import { TextSelection } from "prosemirror-state";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createUndoManager } from "src/undoManager";
 import { createYjsText } from "src/utils/createYjsText";
@@ -12,6 +13,9 @@ import {
   startFocusedBlockCommentDraft,
 } from "components/EditorComments/editorCommentDraftActions";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
+import { FootnoteToolbar } from "components/Toolbar/FootnoteToolbarWrapper";
+import { useUIState } from "src/useUIState";
+import { flushPendingTextWrites } from "../TextBlock/useCollabText";
 
 const persisted = vi.hoisted(() => vi.fn(async (_args: unknown) => {}));
 const cellTexts = vi.hoisted(() => new Map<string, string>());
@@ -115,6 +119,35 @@ test("deleting the last marked character removes its thread in the same undo ste
 vi.mock("src/yjsRealtime", () => ({
   useYjsRealtime: () => null,
   YjsRealtimeConnection: class {},
+}));
+
+vi.mock("components/Toolbar", () => ({
+  ToolbarPageTypeProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+  ToolbarButton: ({
+    children,
+    onClick,
+    disabled,
+  }: {
+    children: React.ReactNode;
+    onClick: React.MouseEventHandler;
+    disabled: boolean;
+  }) =>
+    createElement(
+      "button",
+      { disabled, onMouseDown: onClick, "aria-label": "Inline Link" },
+      children,
+    ),
+}));
+vi.mock("components/Toolbar/TextToolbar", () => ({
+  TextMarkButtons: () => null,
+}));
+vi.mock("components/Toolbar/HighlightToolbar", () => ({
+  HighlightButton: () => null,
+  HighlightToolbar: () => null,
+}));
+vi.mock("components/Toolbar/EditorCommentButton", () => ({
+  EditorCommentButton: () => null,
 }));
 
 beforeEach(() => {
@@ -288,3 +321,110 @@ test("cell keyboard bindings navigate without splitting the document and undo te
     container.remove();
   }
 });
+
+test.each(["toolbar button", "Cmd-K"])(
+  "adds a cell link through the %s and can undo it",
+  async (entry) => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const editorRef: { current: EditorView | null } = { current: null };
+    const cell = `link-cell-${entry}`;
+    const table = `link-table-${entry}`;
+    cellTexts.set(cell, createYjsText("Label"));
+    useUIState
+      .getState()
+      .focusAndSelectBlock({ entityID: table, parent: "page" });
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            "div",
+            null,
+            createElement(TableCellEditor, {
+              cell,
+              table,
+              label: "Row 1, column 1",
+              editorRef,
+              onNavigate: () => false,
+              onPaste: () => {},
+            }),
+            createElement(FootnoteToolbar, { pageID: "page" }),
+          ),
+        ),
+      );
+      const view = editorRef.current!;
+      await act(async () => {
+        if (entry === "toolbar button") {
+          view.dispatch(
+            view.state.tr.setSelection(
+              TextSelection.create(view.state.doc, 1, 6),
+            ),
+          );
+          host
+            .querySelector("button[aria-label='Inline Link']")!
+            .dispatchEvent(
+              new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+            );
+        } else {
+          view.dispatch(
+            view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)),
+          );
+          view.dom.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "k",
+              metaKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }
+      });
+      const input = host.querySelector<HTMLInputElement>(
+        "input[placeholder='www.example.com']",
+      )!;
+      expect(input).toBe(document.activeElement);
+      await act(async () => {
+        const setValue = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!;
+        setValue.call(input, "example.com");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      expect(view.dom.querySelector("a")?.getAttribute("href")).toBe(
+        "https://example.com",
+      );
+      expect(view.dom.querySelector("a")?.textContent).toBe(
+        entry === "toolbar button" ? "Label" : "example.com",
+      );
+      expect(document.activeElement).toBe(view.dom);
+
+      await flushPendingTextWrites();
+      expect(persisted).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: cell, attribute: "block/text" }),
+      );
+
+      await act(async () => {
+        await undoManager.undo();
+      });
+      expect(view.dom.querySelector("a")).toBeNull();
+      expect(view.state.doc.textContent).toBe("Label");
+    } finally {
+      await act(async () => root.unmount());
+      cellTexts.delete(cell);
+      useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+      host.remove();
+    }
+  },
+);
