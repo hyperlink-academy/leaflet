@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { supabaseServerClient } from "supabase/serverClient";
 import { PublishPost } from "./PublishPost";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
@@ -11,6 +12,8 @@ import { scheduledPostIneligibleReason } from "src/scheduledPosts/eligibility";
 import type { ScheduledPost } from "src/scheduledPosts/types";
 import { loadReplyTargets } from "src/documentReplies";
 import { fallbackProfile } from "src/identity/fallbackProfile";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export const preferredRegion = ["sfo1"];
 export const dynamic = "force-dynamic";
