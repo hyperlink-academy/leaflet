@@ -182,6 +182,8 @@ export function parseTableClipboard(
   const parseBody = (markup: string) =>
     new DOMParser().parseFromString(markup, "text/html").body;
   const tableOnly = (body: HTMLElement) => {
+    // Spreadsheet clipboards can put stylesheet text beside the table.
+    normalizePastedHTML(body);
     const tables = body.querySelectorAll("table");
     const table = tables[0];
     if (
@@ -194,7 +196,6 @@ export function parseTableClipboard(
         (node) => !table.contains(node),
       )
     ) {
-      normalizePastedHTML(body);
       return parseTableElement(table);
     }
     return null;

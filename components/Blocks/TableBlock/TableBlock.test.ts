@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { EditorView } from "prosemirror-view";
 import { expect, test, vi } from "vitest";
 import { Doc } from "yjs";
 import {
@@ -9,12 +10,18 @@ import {
   encodeAwarenessUpdate,
 } from "y-protocols/awareness";
 import { useUIState } from "src/useUIState";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
+import type { FactInput } from "src/replicache/mutations";
 import { TableBlock } from "./index";
+import type { Navigation } from "./TableCellEditor";
 
 let awareness: Awareness | undefined;
-const { assertFact, editTableAxis } = vi.hoisted(() => ({
-  assertFact: vi.fn(async () => {}),
+let useRealCellEditor = false;
+const { assertFact, editTableAxis, pasteTableGrid, query } = vi.hoisted(() => ({
+  assertFact: vi.fn(async (_facts: FactInput | FactInput[]) => {}),
   editTableAxis: vi.fn(async () => {}),
+  pasteTableGrid: vi.fn(async () => {}),
+  query: vi.fn(),
 }));
 const block = {
   pageType: "doc",
@@ -59,22 +66,30 @@ vi.mock("components/Menu", () => ({
   RadioMenuItem: () => null,
 }));
 vi.mock("src/replicache", () => {
-  const rep = { mutate: { assertFact, editTableAxis } };
+  const rep = { mutate: { assertFact, editTableAxis, pasteTableGrid }, query };
+  const undoManager = {
+    withUndoGroup: (run: () => unknown) => run(),
+    add: () => {},
+    addGrouped: () => {},
+  };
   return {
-    useReplicache: () => ({
-      rep,
-      undoManager: { withUndoGroup: (run: () => unknown) => run() },
-    }),
+    useReplicache: () => ({ rep, undoManager }),
+    useEntity: () => null,
   };
 });
 vi.mock("../TextBlock/RenderYJSFragment", () => ({
   RenderYJSFragment: () => null,
 }));
-vi.mock("../TextBlock/useCollabText", () => ({
+vi.mock("../TextBlock/RemoteCursors", () => ({
+  RemoteCursors: () => null,
+}));
+vi.mock("../TextBlock/useCollabText", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../TextBlock/useCollabText")>()),
   flushPendingTextWrites: async () => {},
 }));
 vi.mock("src/yjsRealtime", () => ({
   useYjsRealtime: () => (awareness ? { awareness } : null),
+  YjsRealtimeConnection: class {},
 }));
 vi.mock("./useTableSnapshot", () => {
   const cols = ["a", "b"];
@@ -105,28 +120,27 @@ vi.mock("./useTableSnapshot", () => {
   };
   return { useTableSnapshot: () => snapshot };
 });
-vi.mock("./TableCellEditor", () => ({
-  TableCellEditor: ({
-    label,
-    onNavigate,
-    caret,
-  }: {
-    label: string;
-    onNavigate: (key: string) => boolean;
-    caret?: { type: string; left: number; top: number };
-  }) =>
-    h("div", {
-      tabIndex: 0,
-      "aria-label": label,
-      "data-caret": JSON.stringify(caret),
-      ref: (node: HTMLElement | null) => {
-        node?.focus();
-      },
-      onKeyDown: (event: KeyboardEvent) => {
-        if (onNavigate(event.key)) event.preventDefault();
-      },
-    }),
-}));
+vi.mock("./TableCellEditor", async (importOriginal) => {
+  const { TableCellEditor } =
+    await importOriginal<typeof import("./TableCellEditor")>();
+  return {
+    TableCellEditor: (props: React.ComponentProps<typeof TableCellEditor>) =>
+      useRealCellEditor
+        ? h(TableCellEditor, props)
+        : h("div", {
+            tabIndex: 0,
+            "aria-label": props.label,
+            "data-caret": JSON.stringify(props.caret),
+            ref: (node: HTMLElement | null) => {
+              node?.focus();
+            },
+            onKeyDown: (event: KeyboardEvent) => {
+              if (props.onNavigate(event.key as Navigation))
+                event.preventDefault();
+            },
+          }),
+  };
+});
 
 test("the first pointer press edits its cell and Enter stays in the same column", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -408,6 +422,133 @@ test("previews the dragged cells before a destination and clears the preview on 
     expect(dimmed()).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("pastes a partial Google Sheets range starting at the selected cell", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  useRealCellEditor = true;
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+  const position = vi
+    .spyOn(EditorView.prototype, "posAtCoords")
+    .mockReturnValue(null);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const rows = ["first", "second"];
+  const columns = ["a", "b"];
+  const facts: FactInput[] = [];
+  for (const [attribute, ids] of [
+    ["table/row", rows],
+    ["table/column", columns],
+  ] as const) {
+    ids.forEach((value, index) =>
+      facts.push({
+        id: `${attribute}-${index}`,
+        entity: "table",
+        attribute,
+        data: { type: "ordered-reference", value, position: `a${index}` },
+      }),
+    );
+  }
+  for (const row of rows) {
+    for (const column of columns) {
+      const cell = row + column;
+      facts.push(
+        {
+          id: row + column + "-ref",
+          entity: row,
+          attribute: "table/row/cell",
+          data: { type: "reference", value: cell },
+        },
+        {
+          entity: cell,
+          attribute: "table/cell/column",
+          data: { type: "reference", value: column },
+        },
+      );
+    }
+  }
+  query.mockImplementation((read) =>
+    read({
+      scan: ({ prefix }: { prefix: string }) => ({
+        toArray: async () =>
+          facts.filter((fact) =>
+            `${fact.entity}-${fact.attribute}`.startsWith(prefix),
+          ),
+      }),
+    }),
+  );
+
+  try {
+    assertFact.mockClear();
+    await act(async () => root.render(h(TableBlock, block)));
+    await act(async () => {
+      host
+        .querySelector("th:nth-child(2)")!
+        .dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        );
+    });
+    const editor = host.querySelector<HTMLElement>(
+      '[data-table-cell-id="firstb"]',
+    )!;
+    expect(document.activeElement).toBe(editor);
+    const clipboard = new Map([
+      [
+        "text/html",
+        `<google-sheets-html-origin>
+        <style type="text/css">td { white-space: nowrap; }</style>
+        <table><tbody>
+          <tr><td data-sheets-value='{"1":2,"2":"Apple"}'>Apple</td></tr>
+          <tr><td data-sheets-value='{"1":2,"2":"Pear"}'>Pear</td></tr>
+        </tbody></table>
+      </google-sheets-html-origin>`,
+      ],
+      ["text/plain", "Apple\nPear"],
+    ]);
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { getData: (type: string) => clipboard.get(type) ?? "" },
+    });
+
+    await act(async () => {
+      editor.dispatchEvent(paste);
+    });
+
+    expect(pasteTableGrid).toHaveBeenCalledWith(
+      expect.objectContaining({
+        table: "table",
+        row: "first",
+        column: "b",
+        height: 2,
+        width: 1,
+      }),
+    );
+    const [updates] = assertFact.mock.lastCall!;
+    expect(
+      Array.isArray(updates) &&
+        updates.map((fact) =>
+          fact.attribute === "block/text"
+            ? [fact.entity, yjsUpdateToPlaintext(fact.data.value)]
+            : null,
+        ),
+    ).toEqual([
+      ["firstb", "Apple"],
+      ["secondb", "Pear"],
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    useRealCellEditor = false;
+    position.mockRestore();
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+    Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    query.mockReset();
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
     host.remove();
     vi.unstubAllGlobals();
