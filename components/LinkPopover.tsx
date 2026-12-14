@@ -15,12 +15,12 @@ import { findMarkRange } from "src/utils/prosemirror/findMarkRange";
 
 type LinkPopoverState = {
   href: string | null;
-  anchorElement: HTMLElement | null;
+  anchorElement: HTMLAnchorElement | null;
   blockEntityID: string | null;
   pageID: string | null;
   open: (
     href: string,
-    anchor: HTMLElement,
+    anchor: HTMLAnchorElement,
     blockEntityID: string,
     pageID: string,
   ) => void;
@@ -164,11 +164,9 @@ export function LinkPopover(props: { pageID: string }) {
               className="text-tertiary hover:text-accent-contrast"
               onMouseDown={(e) => {
                 e.preventDefault();
-                window.open(
-                  ensureProtocol(linkValue),
-                  "_blank",
-                  "noopener,noreferrer",
-                );
+                const url = anchorElement?.href;
+                if (url && /^(?:https?:|mailto:|tel:)/i.test(url))
+                  window.open(url, "_blank", "noopener,noreferrer");
               }}
               title="Open link"
             >

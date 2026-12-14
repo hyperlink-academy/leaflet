@@ -244,7 +244,7 @@ function TableCell(props: {
           if (!href || !safeLink(href) || e.shiftKey) return;
           if (e.metaKey || e.ctrlKey) {
             useLinkPopoverStore.getState().close();
-            window.open(href, "_blank", "noopener,noreferrer");
+            window.open(anchor.href, "_blank", "noopener,noreferrer");
           } else if (
             e.detail <= 1 &&
             !hasNativeTextSelection(e.currentTarget)

@@ -1,13 +1,12 @@
-import { Mark, MarkType, Node } from "prosemirror-model";
+import type { Mark, Node } from "prosemirror-model";
 
 export function findMarkRange(
   doc: Node,
-  mark: Mark | MarkType,
+  mark: Mark,
   from: number,
   to?: number,
 ) {
-  const matches = (candidate: Mark) =>
-    mark instanceof Mark ? mark.eq(candidate) : candidate.type === mark;
+  const matches = (candidate: Mark) => mark.eq(candidate);
   let start = from;
   let end = to ?? from;
   let $start = doc.resolve(start);

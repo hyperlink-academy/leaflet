@@ -84,10 +84,12 @@ export function InlineLinkToolbar(props: { onClose: () => void }) {
     const { doc, schema, selection, tr } = view.state;
     const link = schema.marks.link.create({ href: ensureProtocol(value) });
     const { from, to } = selection;
-    const { start, end } =
-      selection.empty && link.type.isInSet(selection.$from.marks())
-        ? findMarkRange(doc, link.type, from)
-        : { start: from, end: to };
+    const currentLink = selection.empty
+      ? link.type.isInSet(selection.$from.marks())
+      : undefined;
+    const { start, end } = currentLink
+      ? findMarkRange(doc, currentLink, from)
+      : { start: from, end: to };
     if (start === end) {
       if (!allowInsert) return;
       tr.insertText(value, start).addMark(start, start + value.length, link);

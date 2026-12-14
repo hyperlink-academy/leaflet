@@ -269,7 +269,9 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     expect(usePendingTableFocus.getState().table).toMatchObject({
       column: "b",
     });
-    focusTableCell("table", undefined);
+    await act(async () => {
+      focusTableCell("table", undefined);
+    });
     editTableAxis.mockClear();
     query.mockResolvedValueOnce(false);
     await act(async () => {
@@ -389,6 +391,7 @@ test("outlines a peer's inactive cell until the peer moves or leaves", async () 
 
 test("previews the dragged cells before a destination and clears the preview on cancel or drop", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const preview = () => document.querySelector("[data-table-drag-preview]");
@@ -468,6 +471,9 @@ test("previews the dragged cells before a destination and clears the preview on 
     expect(dimmed()).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
+    // dnd-kit defers removing its document click blocker after a drag.
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
     host.remove();
     vi.unstubAllGlobals();
@@ -489,7 +495,8 @@ test("opens the shared popover on a cell link, removes just that link, and follo
     .spyOn(EditorView.prototype, "posAtCoords")
     .mockReturnValue(null);
   const open = vi.spyOn(window, "open").mockReturnValue(null);
-  const first = "https://first.test";
+  const first = "/docs#first";
+  const firstURL = new URL(first, document.baseURI).href;
   const second = "https://second.test";
   const doc = new Doc();
   const paragraph = new XmlElement("paragraph");
@@ -524,7 +531,11 @@ test("opens the shared popover on a cell link, removes just that link, and follo
     await act(async () => {
       expect(click(inactiveLink, { metaKey: true })).toBe(false);
     });
-    expect(open).toHaveBeenCalledWith(first, "_blank", "noopener,noreferrer");
+    expect(open).toHaveBeenCalledWith(
+      firstURL,
+      "_blank",
+      "noopener,noreferrer",
+    );
     expect(host.querySelector("[data-table-cell-id]")).toBeNull();
 
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -574,6 +585,11 @@ test("opens the shared popover on a cell link, removes just that link, and follo
         );
     });
     expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(
+      firstURL,
+      "_blank",
+      "noopener,noreferrer",
+    );
     expect(editor.textContent).toBe("FirstSecond");
     expect(
       Array.from(editor.querySelectorAll("a"), (a) => a.getAttribute("href")),
@@ -585,7 +601,7 @@ test("opens the shared popover on a cell link, removes just that link, and follo
       click(editor.querySelectorAll("a")[1], { ctrlKey: true });
     });
     expect(open).toHaveBeenLastCalledWith(
-      second,
+      new URL(second).href,
       "_blank",
       "noopener,noreferrer",
     );
