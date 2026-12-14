@@ -581,3 +581,107 @@ test("pastes a partial Google Sheets range starting at the selected cell", async
     vi.unstubAllGlobals();
   }
 });
+
+test("selects a rectangle by mouse or keyboard without sending cell commands to block selection", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const node = document.createElement("div");
+  document.body.appendChild(node);
+  const root = createRoot(node);
+  const globalKey = vi.fn();
+  window.addEventListener("keydown", globalKey);
+  const pointer = (
+    target: Element,
+    type: string,
+    options: MouseEventInit = {},
+  ) =>
+    target.dispatchEvent(
+      Object.assign(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          buttons: 1,
+          ...options,
+        }),
+        { pointerType: "mouse", isPrimary: true, pointerId: 1 },
+      ),
+    );
+  const key = (key: string, options: KeyboardEventInit = {}) =>
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      }),
+    );
+  const count = () =>
+    node.querySelectorAll("[data-table-cell-selected]").length;
+  try {
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    await act(async () => root.render(h(TableBlock, block)));
+    const [a, b, c, d] = node.querySelectorAll("th, td");
+    await act(async () => {
+      pointer(a, "pointerdown");
+      pointer(a, "pointermove");
+    });
+    expect(count()).toBe(0);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Row 1, column 1",
+    );
+
+    await act(async () => {
+      pointer(d, "pointermove");
+      pointer(d, "pointerup");
+      d.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+      );
+    });
+    expect(count()).toBe(4);
+    expect(document.activeElement?.hasAttribute("data-table-block")).toBe(true);
+    await act(async () => {
+      key("ArrowLeft", { shiftKey: true });
+    });
+    expect([...node.querySelectorAll("[data-table-cell-selected]")]).toEqual([
+      a,
+      c,
+    ]);
+    await act(async () => {
+      key("Escape");
+      key("F2");
+    });
+    expect(count()).toBe(0);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Row 2, column 1",
+    );
+
+    await act(async () => {
+      pointer(b, "pointerdown", { shiftKey: true });
+      pointer(b, "pointerup");
+    });
+    expect(count()).toBe(4);
+
+    query.mockResolvedValueOnce({ cells: [] });
+    editTableAxis.mockClear();
+    globalKey.mockClear();
+    await act(async () => {
+      expect(key("Delete")).toBe(false);
+    });
+    expect(globalKey).not.toHaveBeenCalled();
+    expect(editTableAxis).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pointer(d, "pointerdown");
+      pointer(d, "pointerup");
+    });
+    expect(count()).toBe(0);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Row 2, column 2",
+    );
+  } finally {
+    window.removeEventListener("keydown", globalKey);
+    await act(async () => root.unmount());
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    node.remove();
+    vi.unstubAllGlobals();
+  }
+});
