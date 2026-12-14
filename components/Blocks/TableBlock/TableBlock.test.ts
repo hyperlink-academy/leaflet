@@ -869,14 +869,15 @@ test.each([
     cellTexts.set(cell, createYjsText("text"));
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
-    const press = (target: HTMLElement) =>
-      target.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key,
-          shiftKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
+    const press = (view: EditorView) =>
+      view.someProp("handleKeyDown", (handleKeyDown) =>
+        handleKeyDown(
+          view,
+          new KeyboardEvent("keydown", {
+            key,
+            shiftKey: true,
+          }),
+        ),
       );
     const selectedCells = () => [
       ...host.querySelectorAll("[data-table-cell-selected]"),
@@ -893,7 +894,7 @@ test.each([
             TextSelection.create(view!.state.doc, 2, 3),
           ),
         );
-        expect(press(view!.dom)).toBe(true);
+        expect(press(view!)).toBeFalsy();
       });
       expect(selectedCells()).toEqual([]);
 
@@ -903,7 +904,7 @@ test.each([
             TextSelection.create(view!.state.doc, 2, edge),
           ),
         );
-        expect(press(view!.dom)).toBe(false);
+        expect(press(view!)).toBe(true);
       });
       const cells = host.querySelectorAll("th, td");
       expect(selectedCells()).toEqual(selected.map((index) => cells[index]));
