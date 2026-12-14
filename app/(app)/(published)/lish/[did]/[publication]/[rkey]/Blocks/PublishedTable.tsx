@@ -49,7 +49,9 @@ export function PublishedTable(props: {
                 : "text-left"
           } ${headerRow ? "bg-[var(--accent-light)] font-semibold" : ""}`}
         >
-          {cell(value, rowIndex, columnIndex)}
+          <div className="min-h-[max(1.25rem,1lh)]">
+            {cell(value, rowIndex, columnIndex)}
+          </div>
         </Tag>
       );
     });
