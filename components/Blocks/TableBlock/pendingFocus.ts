@@ -3,6 +3,7 @@ import type { CellCaret } from "./TableCellEditor";
 
 export type PendingTableFocus =
   | { row: string; column: string }
+  | { axis: "row" | "column"; entity: string }
   | Extract<CellCaret, { type: "top" | "bottom" }>;
 
 // A table, row or column created by a mutation isn't rendered yet when the

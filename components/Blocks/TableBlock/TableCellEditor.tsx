@@ -11,6 +11,7 @@ import { UndoManager as YUndoManager, encodeStateAsUpdate } from "yjs";
 import { fromByteArray } from "base64-js";
 import { useReplicache } from "src/replicache";
 import { useEditorStates } from "src/state/useEditorState";
+import { betterIsUrl } from "src/utils/isURL";
 import { positionAtEditorEdge } from "src/utils/prosemirror/positionAtEditorEdge";
 import {
   commentIDs,
@@ -32,6 +33,7 @@ import {
 import { useCollabText } from "../TextBlock/useCollabText";
 import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
 import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
+import { useLinkPopoverStore } from "components/LinkPopover";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 
 export type Navigation =
@@ -39,6 +41,7 @@ export type Navigation =
   | "Shift-Tab"
   | "Enter"
   | "Escape"
+  | "Delete"
   | "ArrowLeft"
   | "ArrowRight"
   | "ArrowUp"
@@ -199,6 +202,12 @@ export function TableCellEditor(props: {
             latest.current.onPaste(grid);
             return true;
           }
+          const { selection, tr } = view.state;
+          if (!selection.empty && safeLink(text) && betterIsUrl(text)) {
+            const link = schema.marks.link.create({ href: text });
+            view.dispatch(tr.addMark(selection.from, selection.to, link));
+            return true;
+          }
           if (!html && !text) return false;
           const container = document.createElement("div");
           if (html) {
@@ -217,18 +226,6 @@ export function TableCellEditor(props: {
           view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
           return true;
         },
-        handleDOMEvents: {
-          click(_view, event) {
-            if (!event.metaKey && !event.ctrlKey) return false;
-            const href = (event.target as Element | null)
-              ?.closest("a")
-              ?.getAttribute("href");
-            if (!href || !safeLink(href)) return false;
-            window.open(href, "_blank", "noopener,noreferrer");
-            event.preventDefault();
-            return true;
-          },
-        },
         clipboardTextSerializer(slice) {
           return slice.content.textBetween(
             0,
@@ -237,6 +234,21 @@ export function TableCellEditor(props: {
             (node) =>
               node.type.name === "hard_break" ? "\n" : node.attrs.text ?? "",
           );
+        },
+        handleKeyDown(view, event) {
+          if (
+            (event.key !== "Backspace" && event.key !== "Delete") ||
+            event.repeat ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            view.composing ||
+            !view.state.selection.empty ||
+            view.state.doc.firstChild?.content.size !== 0
+          )
+            return false;
+          return latest.current.onNavigate("Delete");
         },
       },
     );
@@ -286,6 +298,9 @@ export function TableCellEditor(props: {
           delete editorStates[props.table];
         return { editorStates };
       });
+      const popover = useLinkPopoverStore.getState();
+      if (popover.anchorElement && view.dom.contains(popover.anchorElement))
+        popover.close();
       view.destroy();
     };
   }, [

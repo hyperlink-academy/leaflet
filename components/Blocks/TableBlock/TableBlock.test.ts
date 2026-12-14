@@ -1,20 +1,34 @@
 // @vitest-environment jsdom
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { EditorView } from "prosemirror-view";
 import { expect, test, vi } from "vitest";
-import { Doc } from "yjs";
+import { Doc, XmlElement, XmlText, encodeStateAsUpdate } from "yjs";
+import { fromByteArray } from "base64-js";
+import { LinkPopover, useLinkPopoverStore } from "components/LinkPopover";
+import { createUndoManager } from "src/undoManager";
 import {
   applyAwarenessUpdate,
   Awareness,
   encodeAwarenessUpdate,
 } from "y-protocols/awareness";
 import { useUIState } from "src/useUIState";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
+import type { FactInput } from "src/replicache/mutations";
 import { TableBlock } from "./index";
+import { focusTableCell, usePendingTableFocus } from "./pendingFocus";
+import { useEditorCommentSheetStore } from "components/EditorComments/editorCommentStores";
+import type { Navigation } from "./TableCellEditor";
 
 let awareness: Awareness | undefined;
-const { assertFact, editTableAxis } = vi.hoisted(() => ({
-  assertFact: vi.fn(async () => {}),
+let useRealCellEditor = false;
+const cellTexts = new Map<string, string>();
+let tableUndo = createUndoManager();
+const { assertFact, editTableAxis, pasteTableGrid, query } = vi.hoisted(() => ({
+  assertFact: vi.fn(async (_facts: FactInput | FactInput[]) => {}),
   editTableAxis: vi.fn(async () => {}),
+  pasteTableGrid: vi.fn(async () => {}),
+  query: vi.fn(),
 }));
 const block = {
   pageType: "doc",
@@ -59,22 +73,28 @@ vi.mock("components/Menu", () => ({
   RadioMenuItem: () => null,
 }));
 vi.mock("src/replicache", () => {
-  const rep = { mutate: { assertFact, editTableAxis } };
+  const rep = { mutate: { assertFact, editTableAxis, pasteTableGrid }, query };
   return {
-    useReplicache: () => ({
-      rep,
-      undoManager: { withUndoGroup: (run: () => unknown) => run() },
-    }),
+    useReplicache: () => ({ rep, undoManager: tableUndo }),
+    useEntity: (entity: string) => {
+      const value = cellTexts.get(entity);
+      return value ? { data: { type: "text", value } } : null;
+    },
   };
 });
 vi.mock("../TextBlock/RenderYJSFragment", () => ({
   RenderYJSFragment: () => null,
 }));
-vi.mock("../TextBlock/useCollabText", () => ({
+vi.mock("../TextBlock/RemoteCursors", () => ({
+  RemoteCursors: () => null,
+}));
+vi.mock("../TextBlock/useCollabText", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../TextBlock/useCollabText")>()),
   flushPendingTextWrites: async () => {},
 }));
 vi.mock("src/yjsRealtime", () => ({
   useYjsRealtime: () => (awareness ? { awareness } : null),
+  YjsRealtimeConnection: class {},
 }));
 vi.mock("./useTableSnapshot", () => {
   const cols = ["a", "b"];
@@ -105,28 +125,27 @@ vi.mock("./useTableSnapshot", () => {
   };
   return { useTableSnapshot: () => snapshot };
 });
-vi.mock("./TableCellEditor", () => ({
-  TableCellEditor: ({
-    label,
-    onNavigate,
-    caret,
-  }: {
-    label: string;
-    onNavigate: (key: string) => boolean;
-    caret?: { type: string; left: number; top: number };
-  }) =>
-    h("div", {
-      tabIndex: 0,
-      "aria-label": label,
-      "data-caret": JSON.stringify(caret),
-      ref: (node: HTMLElement | null) => {
-        node?.focus();
-      },
-      onKeyDown: (event: KeyboardEvent) => {
-        if (onNavigate(event.key)) event.preventDefault();
-      },
-    }),
-}));
+vi.mock("./TableCellEditor", async (importOriginal) => {
+  const { TableCellEditor } =
+    await importOriginal<typeof import("./TableCellEditor")>();
+  return {
+    TableCellEditor: (props: React.ComponentProps<typeof TableCellEditor>) =>
+      useRealCellEditor
+        ? h(TableCellEditor, props)
+        : h("div", {
+            tabIndex: 0,
+            "aria-label": props.label,
+            "data-caret": JSON.stringify(props.caret),
+            ref: (node: HTMLElement | null) => {
+              node?.focus();
+            },
+            onKeyDown: (event: KeyboardEvent) => {
+              if (props.onNavigate(event.key as Navigation))
+                event.preventDefault();
+            },
+          }),
+  };
+});
 
 test("the first pointer press edits its cell and Enter stays in the same column", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -237,6 +256,41 @@ test("the first pointer press edits its cell and Enter stays in the same column"
     });
     expect(activeLabel()).toBe("Row 2, column 2");
     expect(table.querySelectorAll("col")).toHaveLength(2);
+    query.mockResolvedValueOnce(true);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(usePendingTableFocus.getState().table).toMatchObject({
+      column: "b",
+    });
+    await act(async () => {
+      focusTableCell("table", undefined);
+    });
+    editTableAxis.mockClear();
+    query.mockResolvedValueOnce(false);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Delete",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(editTableAxis).toHaveBeenCalledWith({
+      table: "table",
+      permission_set: "set",
+      axis: "row",
+      change: { type: "delete", entity: "second", onlyIfEmpty: true },
+    });
+    expect(activeLabel()).toBe("Row 1, column 2");
+    editTableAxis.mockClear();
     await act(async () => {
       document.activeElement!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
@@ -275,6 +329,14 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       left: 25,
       top: 45,
     });
+    await act(async () => {
+      focusTableCell("table", { axis: "row", entity: "second" });
+    });
+    expect(activeLabel()).toBe("Row 2, column 1");
+    await act(async () => {
+      focusTableCell("table", { axis: "column", entity: "b" });
+    });
+    expect(activeLabel()).toBe("Row 1, column 2");
   } finally {
     await act(async () => root.unmount());
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
@@ -329,6 +391,7 @@ test("outlines a peer's inactive cell until the peer moves or leaves", async () 
 
 test("previews the dragged cells before a destination and clears the preview on cancel or drop", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const preview = () => document.querySelector("[data-table-drag-preview]");
@@ -408,6 +471,277 @@ test("previews the dragged cells before a destination and clears the preview on 
     expect(dimmed()).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
+    // dnd-kit defers removing its document click blocker after a drag.
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("opens the shared popover on a cell link, removes just that link, and follows modifier-clicks", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  useRealCellEditor = true;
+  const position = vi
+    .spyOn(EditorView.prototype, "posAtCoords")
+    .mockReturnValue(null);
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const first = "/docs#first";
+  const firstURL = new URL(first, document.baseURI).href;
+  const second = "https://second.test";
+  const doc = new Doc();
+  const paragraph = new XmlElement("paragraph");
+  const text = new XmlText();
+  text.insert(0, "First", { link: { href: first } });
+  text.insert(5, "Second", { link: { href: second } });
+  paragraph.insert(0, [text]);
+  doc.getXmlFragment("prosemirror").insert(0, [paragraph]);
+  cellTexts.set("firsta", fromByteArray(encodeStateAsUpdate(doc)));
+
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const click = (anchor: Element, extra?: MouseEventInit) =>
+    anchor.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, ...extra }),
+    );
+  try {
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    await act(async () =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(TableBlock, block),
+          h(LinkPopover, { pageID: "page" }),
+        ),
+      ),
+    );
+    const content = host.querySelector("th [data-table-cell-content]")!;
+    content.innerHTML = `<a href="${first}">First</a><a href="${second}">Second</a>`;
+    const inactiveLink = content.querySelector("a")!;
+    await act(async () => {
+      expect(click(inactiveLink, { metaKey: true })).toBe(false);
+    });
+    expect(open).toHaveBeenCalledWith(
+      firstURL,
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(host.querySelector("[data-table-cell-id]")).toBeNull();
+
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const openSheet = vi
+      .spyOn(useEditorCommentSheetStore.getState(), "openSheet")
+      .mockImplementation(() => {});
+    const commented = document.createElement("span");
+    commented.className = "comment-anchor";
+    commented.dataset.commentId = "thread";
+    inactiveLink.replaceWith(commented);
+    commented.appendChild(inactiveLink);
+    await act(async () => {
+      click(inactiveLink);
+    });
+    expect(openSheet).toHaveBeenCalledWith("page", "thread");
+    expect(useLinkPopoverStore.getState().anchorElement).toBeNull();
+    openSheet.mockRestore();
+    commented.replaceWith(inactiveLink);
+
+    await act(async () => {
+      inactiveLink.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+      );
+      expect(inactiveLink.isConnected).toBe(true);
+      click(inactiveLink);
+    });
+    const editor = host.querySelector('[data-table-cell-id="firsta"]')!;
+    const popover = document.querySelector(".link-popover")!;
+    expect(useLinkPopoverStore.getState().anchorElement).toBe(
+      editor.querySelector("a"),
+    );
+    expect(popover.querySelector("input")?.value).toBe(first);
+    await act(async () => {
+      popover.querySelector("input")!.focus();
+    });
+    expect(editor.isConnected).toBe(true);
+    await act(async () => {
+      popover
+        .querySelector('[title="Open link"]')!
+        .dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+        );
+      popover
+        .querySelector('[title="Remove link"]')!
+        .dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+        );
+    });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(
+      firstURL,
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(editor.textContent).toBe("FirstSecond");
+    expect(
+      Array.from(editor.querySelectorAll("a"), (a) => a.getAttribute("href")),
+    ).toEqual([second]);
+
+    await act(async () => tableUndo.undo());
+    expect(editor.querySelectorAll("a")).toHaveLength(2);
+    await act(async () => {
+      click(editor.querySelectorAll("a")[1], { ctrlKey: true });
+    });
+    expect(open).toHaveBeenLastCalledWith(
+      new URL(second).href,
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(useLinkPopoverStore.getState().anchorElement).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    useLinkPopoverStore.getState().close();
+    useRealCellEditor = false;
+    position.mockRestore();
+    open.mockRestore();
+    cellTexts.clear();
+    tableUndo = createUndoManager();
+    doc.destroy();
+    useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("pastes a partial Google Sheets range starting at the selected cell", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  useRealCellEditor = true;
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+  const position = vi
+    .spyOn(EditorView.prototype, "posAtCoords")
+    .mockReturnValue(null);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const rows = ["first", "second"];
+  const columns = ["a", "b"];
+  const facts: FactInput[] = [];
+  for (const [attribute, ids] of [
+    ["table/row", rows],
+    ["table/column", columns],
+  ] as const) {
+    ids.forEach((value, index) =>
+      facts.push({
+        id: `${attribute}-${index}`,
+        entity: "table",
+        attribute,
+        data: { type: "ordered-reference", value, position: `a${index}` },
+      }),
+    );
+  }
+  for (const row of rows) {
+    for (const column of columns) {
+      const cell = row + column;
+      facts.push(
+        {
+          id: row + column + "-ref",
+          entity: row,
+          attribute: "table/row/cell",
+          data: { type: "reference", value: cell },
+        },
+        {
+          entity: cell,
+          attribute: "table/cell/column",
+          data: { type: "reference", value: column },
+        },
+      );
+    }
+  }
+  query.mockImplementation((read) =>
+    read({
+      scan: ({ prefix }: { prefix: string }) => ({
+        toArray: async () =>
+          facts.filter((fact) =>
+            `${fact.entity}-${fact.attribute}`.startsWith(prefix),
+          ),
+      }),
+    }),
+  );
+
+  try {
+    assertFact.mockClear();
+    await act(async () => root.render(h(TableBlock, block)));
+    await act(async () => {
+      host
+        .querySelector("th:nth-child(2)")!
+        .dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        );
+    });
+    const editor = host.querySelector<HTMLElement>(
+      '[data-table-cell-id="firstb"]',
+    )!;
+    expect(document.activeElement).toBe(editor);
+    const clipboard = new Map([
+      [
+        "text/html",
+        `<google-sheets-html-origin>
+        <style type="text/css">td { white-space: nowrap; }</style>
+        <table><tbody>
+          <tr><td data-sheets-value='{"1":2,"2":"Apple"}'>Apple</td></tr>
+          <tr><td data-sheets-value='{"1":2,"2":"Pear"}'>Pear</td></tr>
+        </tbody></table>
+      </google-sheets-html-origin>`,
+      ],
+      ["text/plain", "Apple\nPear"],
+    ]);
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { getData: (type: string) => clipboard.get(type) ?? "" },
+    });
+
+    await act(async () => {
+      editor.dispatchEvent(paste);
+    });
+
+    expect(pasteTableGrid).toHaveBeenCalledWith(
+      expect.objectContaining({
+        table: "table",
+        row: "first",
+        column: "b",
+        height: 2,
+        width: 1,
+      }),
+    );
+    const [updates] = assertFact.mock.lastCall!;
+    expect(
+      Array.isArray(updates) &&
+        updates.map((fact) =>
+          fact.attribute === "block/text"
+            ? [fact.entity, yjsUpdateToPlaintext(fact.data.value)]
+            : null,
+        ),
+    ).toEqual([
+      ["firstb", "Apple"],
+      ["secondb", "Pear"],
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    useRealCellEditor = false;
+    position.mockRestore();
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+    Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    query.mockReset();
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
     host.remove();
     vi.unstubAllGlobals();

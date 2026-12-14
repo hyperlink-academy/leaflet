@@ -477,6 +477,62 @@ describe("table mutations", () => {
     expect(get(parent, "card/block")).toHaveLength(0);
   });
 
+  test("keyboard row deletion is undoable and protects nonempty rows and the last row", async () => {
+    const { rep, undoManager, permissionSet } = testReplicache();
+    const target = { table: v7(), permission_set: permissionSet };
+    const empty = axis();
+    const filled = axis();
+    const columns = [axis(), axis()];
+    const rowIDs = () =>
+      rep.query(async (tx) =>
+        (await scanIndex(tx).eav(target.table, "table/row")).map(
+          (fact) => fact.data.value,
+        ),
+      );
+    const remove = (row: typeof empty) =>
+      undoManager.withUndoGroup(() =>
+        rep.mutate.editTableAxis({
+          ...target,
+          axis: "row",
+          change: { type: "delete", entity: row.entityID, onlyIfEmpty: true },
+        }),
+      );
+
+    try {
+      await rep.mutate.createTable({
+        ...target,
+        parent: v7(),
+        tableFactID: v7(),
+        position: "a0",
+        rows: [empty, filled],
+        columns,
+        values: [
+          [createYjsText(""), ""],
+          ["", createYjsText("Keep me")],
+        ],
+      });
+      await remove(filled);
+      expect(await rowIDs()).toHaveLength(2);
+      await remove(empty);
+      expect(await rowIDs()).toEqual([filled.entityID]);
+      await undoManager.undo();
+      expect(await rowIDs()).toHaveLength(2);
+      await undoManager.redo();
+      expect(await rowIDs()).toEqual([filled.entityID]);
+
+      const cell = tableCellID(filled.entityID, columns[1].entityID);
+      await rep.mutate.retractAttribute({
+        entity: cell,
+        attribute: "block/text",
+        ignoreUndo: true,
+      });
+      await remove(filled);
+      expect(await rowIDs()).toEqual([filled.entityID]);
+    } finally {
+      await rep.close();
+    }
+  });
+
   test("expands on paste, repairs a missing intersection, and enforces a minimum", async () => {
     const { ctx, get } = fixture();
     const table = v7();

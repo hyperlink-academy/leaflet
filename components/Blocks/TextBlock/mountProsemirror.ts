@@ -258,9 +258,7 @@ export function useMountProsemirror({
             // above — don't open the edit popover or let ProseMirror treat
             // it as a select-node click.
             if (_event.metaKey || _event.ctrlKey) return true;
-            let anchor = (_event.target as HTMLElement).closest(
-              "a",
-            ) as HTMLElement | null;
+            let anchor = (_event.target as Element).closest("a");
             if (anchor) {
               useLinkPopoverStore
                 .getState()

@@ -26,7 +26,11 @@ import { useStaleClient } from "../TextBlock/schemaVersion";
 import { flushPendingTextWrites } from "../TextBlock/useCollabText";
 import { BlockLayout, type BlockProps } from "../Block";
 import { useReplicache } from "src/replicache";
-import { MAX_TABLE_CELLS, validTableSize } from "src/replicache/table";
+import {
+  MAX_TABLE_CELLS,
+  tableCellHasContent,
+  validTableSize,
+} from "src/replicache/table";
 import { applyTableGridPaste } from "src/utils/paste/applyTableGridPaste";
 import { scanIndex } from "src/replicache/utils";
 import { useTableSnapshot, type CellSnapshot } from "./useTableSnapshot";
@@ -50,7 +54,8 @@ import {
 } from "components/Menu";
 import { focusPage } from "src/utils/focusPage";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
-import type { TableGrid } from "src/utils/paste/tableClipboard";
+import { safeLink, type TableGrid } from "src/utils/paste/tableClipboard";
+import { useLinkPopoverStore } from "components/LinkPopover";
 import {
   TableCellEditor,
   type CellCaret,
@@ -100,6 +105,7 @@ function TableCell(props: {
   caret?: Address["caret"];
   columnHandle?: React.ReactNode;
   label: string;
+  pageID: string;
   header: boolean;
   active: boolean;
   alignment?: string;
@@ -119,6 +125,54 @@ function TableCell(props: {
     [text],
   );
   const Tag = props.header ? "th" : "td";
+  function linkAt(target: EventTarget) {
+    return target instanceof Element
+      ? target.closest<HTMLAnchorElement>("a[href]:not(.mention)")
+      : null;
+  }
+
+  function openLinkPopover(
+    event: React.MouseEvent,
+    anchor: HTMLAnchorElement,
+    href: string,
+  ) {
+    if (!cell) return;
+    if (!props.active) {
+      const content = anchor.closest("[data-table-cell-content]");
+      if (!content) return;
+      // The static renderer can split a link at formatting boundaries. Map
+      // its text offset into the live editor instead of pairing anchor indices.
+      const textOffset = (root: Element, node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(root);
+        range.setEndBefore(node);
+        return range.toString().length;
+      };
+      const offset = textOffset(content, anchor);
+      flushSync(() =>
+        props.activate({
+          type: "point",
+          left: event.clientX,
+          top: event.clientY,
+        }),
+      );
+      const editor = props.editorRef.current?.dom;
+      if (!editor || editor.dataset.tableCellId !== cell) return;
+      const liveAnchor = Array.from(
+        editor.querySelectorAll<HTMLAnchorElement>("a[href]"),
+      ).find((link) => {
+        if (link.getAttribute("href") !== href) return false;
+        const start = textOffset(editor, link);
+        return (
+          offset >= start && offset < start + (link.textContent?.length ?? 0)
+        );
+      });
+      if (!liveAnchor) return;
+      anchor = liveAnchor;
+    }
+    useLinkPopoverStore.getState().open(href, anchor, cell, props.pageID);
+  }
+
   function sheetComment(event: React.MouseEvent) {
     if (
       !props.editable ||
@@ -161,6 +215,7 @@ function TableCell(props: {
           e.shiftKey ||
           props.active ||
           sheetComment(e) ||
+          linkAt(e.target) ||
           (e.target as Element).closest("button")
         )
           return;
@@ -179,9 +234,27 @@ function TableCell(props: {
           e.preventDefault();
       }}
       onClick={(e) => {
+        // A tap on commented link text opens the thread, not the link.
+        const comment = sheetComment(e);
+        const anchor = props.editable && !comment ? linkAt(e.target) : null;
+        if (anchor) {
+          e.preventDefault();
+          e.stopPropagation();
+          const href = anchor.getAttribute("href");
+          if (!href || !safeLink(href) || e.shiftKey) return;
+          if (e.metaKey || e.ctrlKey) {
+            useLinkPopoverStore.getState().close();
+            window.open(anchor.href, "_blank", "noopener,noreferrer");
+          } else if (
+            e.detail <= 1 &&
+            !hasNativeTextSelection(e.currentTarget)
+          ) {
+            openLinkPopover(e, anchor, href);
+          }
+          return;
+        }
         const editor = props.active ? props.editorRef.current?.dom : null;
         if (editor && (e.detail > 1 || hasNativeTextSelection(editor))) return;
-        const comment = sheetComment(e);
         if (comment) {
           e.preventDefault();
           e.stopPropagation();
@@ -392,6 +465,20 @@ export function TableBlock(
         columns.includes(pendingFocus.column)
       )
         address = pendingFocus;
+    } else if ("axis" in pendingFocus) {
+      const { axis, entity } = pendingFocus;
+      if (axis === "row" && rows.includes(entity)) {
+        const column =
+          columns.find(
+            (id) => !tableCellHasContent(cells[entity]?.[id]?.text),
+          ) ?? columns[0];
+        if (column) address = { row: entity, column };
+      } else if (axis === "column" && columns.includes(entity)) {
+        const row =
+          rows.find((id) => !tableCellHasContent(cells[id]?.[entity]?.text)) ??
+          rows[0];
+        if (row) address = { row, column: entity };
+      }
     } else {
       const last = pendingFocus.type === "bottom";
       const row = last ? rows.at(-1) : rows[0];
@@ -406,7 +493,7 @@ export function TableBlock(
     if (!address) return;
     focusTableCell(table, undefined);
     activate(address);
-  }, [pendingFocus, selected, editable, rep, rows, columns]);
+  }, [pendingFocus, selected, editable, rep, rows, columns, cells]);
 
   useEffect(() => {
     if (!selected || !editable) setActive(null);
@@ -434,8 +521,8 @@ export function TableBlock(
   async function add(
     axis: Axis,
     anchor?: string,
-    focusColumn = columns[0],
     placement: "after" | "before" | "duplicate" = "after",
+    focusColumn?: string,
   ) {
     if (!rep) return;
     if (
@@ -461,14 +548,21 @@ export function TableBlock(
         (fact) => fact.data.value === item.entityID,
       ),
     );
-    if (added)
-      focusTableCell(table, {
-        row: axis === "row" ? item.entityID : contextRow,
-        column: axis === "column" ? item.entityID : focusColumn,
-      });
+    if (!added) return;
+    focusTableCell(
+      table,
+      placement === "duplicate"
+        ? {
+            row: axis === "row" ? item.entityID : contextRow,
+            column: axis === "column" ? item.entityID : contextColumn,
+          }
+        : focusColumn
+          ? { row: item.entityID, column: focusColumn }
+          : { axis, entity: item.entityID },
+    );
   }
 
-  async function remove(axis: Axis, entity: string) {
+  async function remove(axis: Axis, entity: string, onlyIfEmpty?: true) {
     if (!rep) return;
     const entries = axis === "row" ? rows : columns;
     const i = entries.indexOf(entity);
@@ -479,9 +573,21 @@ export function TableBlock(
       rep.mutate.editTableAxis({
         ...target,
         axis,
-        change: { type: "delete", entity },
+        change: { type: "delete", entity, ...(onlyIfEmpty && { onlyIfEmpty }) },
       }),
     );
+    if (onlyIfEmpty) {
+      const stillExists = await rep.query(async (tx) =>
+        (await scanIndex(tx).eav(table, "table/row")).some(
+          (fact) => fact.data.value === entity,
+        ),
+      );
+      if (
+        stillExists ||
+        useUIState.getState().focusedEntity?.entityID !== table
+      )
+        return;
+    }
     activate({
       row: axis === "row" ? replacement : contextRow,
       column: axis === "column" ? replacement : contextColumn,
@@ -506,10 +612,28 @@ export function TableBlock(
       return true;
     }
     if (activeRow < 0 || activeColumn < 0) return false;
+    if (direction === "Delete") {
+      const row = rows[activeRow];
+      if (
+        !rep ||
+        !loaded ||
+        rows.length <= 1 ||
+        columns.some((column, index) => {
+          const cell = cells[row]?.[column];
+          return (
+            cell?.comments ||
+            (index !== activeColumn && tableCellHasContent(cell?.text))
+          );
+        })
+      )
+        return false;
+      void remove("row", row, true);
+      return true;
+    }
     if (direction === "Enter") {
       const row = rows[activeRow + 1];
       if (row) activate({ row, column: columns[activeColumn] });
-      else void add("row", undefined, columns[activeColumn]);
+      else void add("row", undefined, "after", columns[activeColumn]);
       return true;
     }
     if (direction === "ArrowUp" || direction === "ArrowDown") {
@@ -598,7 +722,7 @@ export function TableBlock(
     const entries = isRow ? rows : columns;
     const pinned = isRow && header && index === 0;
     const addBeside = (placement: "before" | "after" | "duplicate") =>
-      void add(axis, entity, contextColumn, placement);
+      void add(axis, entity, placement);
     return (
       <AxisHandle
         axis={axis}
@@ -681,6 +805,7 @@ export function TableBlock(
     <TableRow
       key={row}
       table={table}
+      pageID={pageOfParent(props.parent)}
       cells={cells[row] ?? {}}
       presence={presence}
       loaded={loaded}
@@ -791,6 +916,14 @@ export function TableBlock(
         }}
         onBlur={(e) => {
           const draft = useEditorCommentDraftStore.getState().draft;
+          const { anchorElement } = useLinkPopoverStore.getState();
+          if (
+            anchorElement &&
+            e.currentTarget.contains(anchorElement) &&
+            e.relatedTarget instanceof Element &&
+            e.relatedTarget.closest(".link-popover")
+          )
+            return;
           if (
             draft?.blockID &&
             draft.blockID === editorRef.current?.dom.dataset.tableCellId
@@ -946,6 +1079,7 @@ export function TableBlock(
 
 function TableRow(props: {
   table: string;
+  pageID: string;
   cells: Record<string, CellSnapshot>;
   presence?: ReadonlyMap<string, number>;
   loaded: boolean;
@@ -988,6 +1122,7 @@ function TableRow(props: {
         <TableCell
           key={column}
           table={props.table}
+          pageID={props.pageID}
           cell={cells[column]}
           remoteHue={cells[column] && props.presence?.get(cells[column].id)}
           columnHandle={props.columnHandle?.(column, i)}

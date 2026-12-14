@@ -37,6 +37,11 @@ describe("table clipboard", () => {
       "<pre>x\ty\nz\tw</pre>",
       "x\ty\nz\tw",
     ],
+    [
+      "a table accompanied by prose",
+      "<div><style>td { color: red; }</style><p>Intro</p><table><tr><td>A</td></tr></table></div>",
+      "Intro\nA",
+    ],
   ])("does not reinterpret %s as a table", (_, html, plain) => {
     expect(parseTableClipboard(html, plain)).toBeNull();
   });
