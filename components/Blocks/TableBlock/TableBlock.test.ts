@@ -2,6 +2,9 @@
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorView } from "prosemirror-view";
+import { TextSelection } from "prosemirror-state";
+import { useEditorStates } from "src/state/useEditorState";
+import { createYjsText } from "src/utils/createYjsText";
 import { expect, test, vi } from "vitest";
 import { Doc, XmlElement, XmlText, encodeStateAsUpdate } from "yjs";
 import { fromByteArray } from "base64-js";
@@ -851,3 +854,70 @@ test("selects a rectangle by mouse or keyboard without sending cell commands to 
     vi.unstubAllGlobals();
   }
 });
+
+test.each([
+  { key: "ArrowRight", row: "first", column: "a", edge: 5, selected: [0, 1] },
+  { key: "ArrowLeft", row: "first", column: "b", edge: 1, selected: [0, 1] },
+  { key: "ArrowUp", row: "second", column: "a", edge: 1, selected: [0, 2] },
+  { key: "ArrowDown", row: "first", column: "a", edge: 5, selected: [0, 2] },
+])(
+  "Shift+$key extends text selection until it reaches a cell edge",
+  async ({ key, row, column, edge, selected }) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    useRealCellEditor = true;
+    const cell = row + column;
+    cellTexts.set(cell, createYjsText("text"));
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const press = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const selectedCells = () => [
+      ...host.querySelectorAll("[data-table-cell-selected]"),
+    ];
+    try {
+      useUIState.getState().focusAndSelectBlock(block);
+      focusTableCell("table", { row, column });
+      await act(async () => root.render(h(TableBlock, block)));
+      const view = useEditorStates.getState().editorStates[cell]?.view;
+      expect(view?.dom).toBe(document.activeElement);
+      await act(async () => {
+        view!.dispatch(
+          view!.state.tr.setSelection(
+            TextSelection.create(view!.state.doc, 2, 3),
+          ),
+        );
+        expect(press(view!.dom)).toBe(true);
+      });
+      expect(selectedCells()).toEqual([]);
+
+      await act(async () => {
+        view!.dispatch(
+          view!.state.tr.setSelection(
+            TextSelection.create(view!.state.doc, 2, edge),
+          ),
+        );
+        expect(press(view!.dom)).toBe(false);
+      });
+      const cells = host.querySelectorAll("th, td");
+      expect(selectedCells()).toEqual(selected.map((index) => cells[index]));
+      expect(document.activeElement).toBe(
+        host.querySelector("[data-table-block]"),
+      );
+    } finally {
+      await act(async () => root.unmount());
+      focusTableCell("table", undefined);
+      useRealCellEditor = false;
+      cellTexts.delete(cell);
+      useUIState.setState({ focusedEntity: null, selectedBlocks: [] });
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  },
+);

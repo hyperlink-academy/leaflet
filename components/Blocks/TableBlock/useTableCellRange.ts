@@ -144,8 +144,8 @@ export function useTableCellRange({
     });
   }
 
-  function move(key: string, extend: boolean) {
-    const current = selection?.end ?? context;
+  function move(key: string, extend: boolean, fromEditor?: CellAddress) {
+    const current = fromEditor ?? selection?.end ?? context;
     const row = rows.indexOf(current.row);
     const column = columns.indexOf(current.column);
     if (row < 0 || column < 0) return;
@@ -164,6 +164,7 @@ export function useTableCellRange({
       ),
     );
     const end = { row: rows[nextRow], column: columns[nextColumn] };
+    if (fromEditor && sameCell(end, fromEditor)) return;
     select(extend ? selection?.anchor ?? current : end, end);
     table.current?.rows[nextRow]?.cells[nextColumn]?.scrollIntoView?.({
       block: "nearest",

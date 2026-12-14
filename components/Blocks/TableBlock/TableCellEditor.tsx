@@ -47,6 +47,8 @@ export type Navigation =
   | "ArrowUp"
   | "ArrowDown";
 
+export type NavigateCell = (direction: Navigation, extend?: boolean) => boolean;
+
 export type CellCaret =
   | "start"
   | "end"
@@ -59,7 +61,7 @@ export function TableCellEditor(props: {
   caret?: CellCaret;
   label: string;
   comments?: string;
-  onNavigate: (direction: Navigation) => boolean;
+  onNavigate: NavigateCell;
   onPaste: (grid: TableGrid | "too-large") => void;
   editorRef: React.RefObject<EditorView | null>;
 }) {
@@ -121,12 +123,24 @@ export function TableCellEditor(props: {
     };
     history.on("stack-item-added", record);
     const arrow =
-      (direction: "left" | "right" | "up" | "down", key: Navigation) =>
-      (state: EditorState, _dispatch: unknown, view?: EditorView) =>
-        !!view &&
-        state.selection.empty &&
-        view.endOfTextblock(direction, state) &&
-        latest.current.onNavigate(key);
+      (
+        direction: "left" | "right" | "up" | "down",
+        key: Navigation,
+        extend = false,
+      ) =>
+      (state: EditorState, _dispatch: unknown, view?: EditorView) => {
+        if (!view || (!extend && !state.selection.empty)) return false;
+        const { $head } = state.selection;
+        // A vertical step on the last visual line can still extend the
+        // text selection to the end of the cell.
+        const atEdge =
+          extend && direction === "up"
+            ? $head.parentOffset === 0
+            : extend && direction === "down"
+              ? $head.parentOffset === $head.parent.content.size
+              : view.endOfTextblock(direction, state);
+        return atEdge && latest.current.onNavigate(key, extend);
+      };
     const state = EditorState.create({
       schema,
       plugins: [
@@ -144,6 +158,10 @@ export function TableCellEditor(props: {
           ArrowRight: arrow("right", "ArrowRight"),
           ArrowUp: arrow("up", "ArrowUp"),
           ArrowDown: arrow("down", "ArrowDown"),
+          "Shift-ArrowLeft": arrow("left", "ArrowLeft", true),
+          "Shift-ArrowRight": arrow("right", "ArrowRight", true),
+          "Shift-ArrowUp": arrow("up", "ArrowUp", true),
+          "Shift-ArrowDown": arrow("down", "ArrowDown", true),
         }),
         ...inlineEditorPlugins(),
       ],

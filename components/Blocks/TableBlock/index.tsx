@@ -59,7 +59,7 @@ import { useLinkPopoverStore } from "components/LinkPopover";
 import {
   TableCellEditor,
   type CellCaret,
-  type Navigation,
+  type NavigateCell,
 } from "./TableCellEditor";
 import { focusTableCell, usePendingTableFocus } from "./pendingFocus";
 import { useTablePresence } from "./useTablePresence";
@@ -120,7 +120,7 @@ function TableCell(props: {
   editable: boolean;
   editorRef: React.RefObject<EditorView | null>;
   activate: (caret: CellCaret) => void;
-  navigate: (direction: Navigation) => boolean;
+  navigate: NavigateCell;
   paste: (grid: TableGrid | "too-large") => void;
 }) {
   const { id: cell, text } = props.cell ?? {};
@@ -661,13 +661,17 @@ export function TableBlock(
     );
   }
 
-  function navigate(direction: Navigation) {
+  const navigate: NavigateCell = (direction, extend) => {
     if (direction === "Escape") {
       setActive(null);
       frame.current?.focus();
       return true;
     }
     if (activeRow < 0 || activeColumn < 0) return false;
+    if (extend && active) {
+      cellRange.move(direction, true, active);
+      return true;
+    }
     if (direction === "Delete") {
       const row = rows[activeRow];
       if (
@@ -721,7 +725,7 @@ export function TableBlock(
       caret: direction === "ArrowLeft" ? "end" : "start",
     });
     return true;
-  }
+  };
 
   function exitToNeighbor(previous: boolean, left?: number) {
     const block = previous ? props.previousBlock : props.nextBlock;
@@ -1222,7 +1226,7 @@ function TableRow(props: {
   editorRef: React.RefObject<EditorView | null>;
   openComment: (id: string) => void;
   canvas: boolean;
-  navigate: (direction: Navigation) => boolean;
+  navigate: NavigateCell;
   paste: (grid: TableGrid | "too-large") => void;
   activate: (column: string, caret: CellCaret) => void;
   ensure: (column: string) => void;
