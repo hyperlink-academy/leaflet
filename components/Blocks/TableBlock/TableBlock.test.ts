@@ -13,6 +13,7 @@ import { useUIState } from "src/useUIState";
 import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 import type { FactInput } from "src/replicache/mutations";
 import { TableBlock } from "./index";
+import { focusTableCell } from "./pendingFocus";
 import type { Navigation } from "./TableCellEditor";
 
 let awareness: Awareness | undefined;
@@ -307,6 +308,14 @@ test("the first pointer press edits its cell and Enter stays in the same column"
       left: 25,
       top: 45,
     });
+    await act(async () => {
+      focusTableCell("table", { axis: "row", entity: "second" });
+    });
+    expect(activeLabel()).toBe("Row 2, column 1");
+    await act(async () => {
+      focusTableCell("table", { axis: "column", entity: "b" });
+    });
+    expect(activeLabel()).toBe("Row 1, column 2");
   } finally {
     await act(async () => root.unmount());
     useUIState.setState({ focusedEntity: null, selectedBlocks: [] });

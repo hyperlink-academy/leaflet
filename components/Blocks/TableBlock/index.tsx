@@ -396,6 +396,20 @@ export function TableBlock(
         columns.includes(pendingFocus.column)
       )
         address = pendingFocus;
+    } else if ("axis" in pendingFocus) {
+      const { axis, entity } = pendingFocus;
+      if (axis === "row" && rows.includes(entity)) {
+        const column =
+          columns.find(
+            (id) => !tableCellHasContent(cells[entity]?.[id]?.text),
+          ) ?? columns[0];
+        if (column) address = { row: entity, column };
+      } else if (axis === "column" && columns.includes(entity)) {
+        const row =
+          rows.find((id) => !tableCellHasContent(cells[id]?.[entity]?.text)) ??
+          rows[0];
+        if (row) address = { row, column: entity };
+      }
     } else {
       const last = pendingFocus.type === "bottom";
       const row = last ? rows.at(-1) : rows[0];
@@ -410,7 +424,7 @@ export function TableBlock(
     if (!address) return;
     focusTableCell(table, undefined);
     activate(address);
-  }, [pendingFocus, selected, editable, rep, rows, columns]);
+  }, [pendingFocus, selected, editable, rep, rows, columns, cells]);
 
   useEffect(() => {
     if (!selected || !editable) setActive(null);
@@ -438,7 +452,6 @@ export function TableBlock(
   async function add(
     axis: Axis,
     anchor?: string,
-    focusColumn = columns[0],
     placement: "after" | "before" | "duplicate" = "after",
   ) {
     if (!rep) return;
@@ -465,11 +478,16 @@ export function TableBlock(
         (fact) => fact.data.value === item.entityID,
       ),
     );
-    if (added)
-      focusTableCell(table, {
-        row: axis === "row" ? item.entityID : contextRow,
-        column: axis === "column" ? item.entityID : focusColumn,
-      });
+    if (!added) return;
+    focusTableCell(
+      table,
+      placement === "duplicate"
+        ? {
+            row: axis === "row" ? item.entityID : contextRow,
+            column: axis === "column" ? item.entityID : contextColumn,
+          }
+        : { axis, entity: item.entityID },
+    );
   }
 
   async function remove(axis: Axis, entity: string, onlyIfEmpty?: true) {
@@ -543,7 +561,7 @@ export function TableBlock(
     if (direction === "Enter") {
       const row = rows[activeRow + 1];
       if (row) activate({ row, column: columns[activeColumn] });
-      else void add("row", undefined, columns[activeColumn]);
+      else void add("row");
       return true;
     }
     if (direction === "ArrowUp" || direction === "ArrowDown") {
@@ -632,7 +650,7 @@ export function TableBlock(
     const entries = isRow ? rows : columns;
     const pinned = isRow && header && index === 0;
     const addBeside = (placement: "before" | "after" | "duplicate") =>
-      void add(axis, entity, contextColumn, placement);
+      void add(axis, entity, placement);
     return (
       <AxisHandle
         axis={axis}
