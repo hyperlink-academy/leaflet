@@ -34,6 +34,9 @@ export const migrate_user_to_standard = inngest.createFunction(
   {
     id: "migrate_user_to_standard",
     triggers: [events.userMigrateToStandard],
+    // Shared with delete_account, so a migration can't write records to a
+    // repo while its account is being deleted.
+    concurrency: { scope: "env", key: '"repo-" + event.data.did', limit: 1 },
   },
   async ({ event, step }) => {
     const { did } = event.data;

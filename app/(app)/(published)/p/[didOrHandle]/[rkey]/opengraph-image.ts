@@ -1,7 +1,7 @@
 import { ogScreenshotResponse } from "src/utils/screenshotPage";
 import { supabaseServerClient } from "supabase/serverClient";
 import { jsonToLex } from "@atproto/lexicon";
-import { resolveDid } from "../resolveDid";
+import { resolveDidOrHandle } from "src/identity";
 import { fetchAtprotoBlob } from "app/api/atproto_images/route";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import { documentUriFilter } from "src/utils/uriHelpers";
@@ -26,7 +26,7 @@ export default async function OpenGraphImage(props: {
 }) {
   let params = await props.params;
   // Falls back to the screenshot when a handle doesn't resolve.
-  let did = await resolveDid(decodeURIComponent(params.didOrHandle));
+  let did = await resolveDidOrHandle(decodeURIComponent(params.didOrHandle));
 
   if (did) {
     // Try to get the document's cover image

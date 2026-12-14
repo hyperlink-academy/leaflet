@@ -1,2 +1,2 @@
-export { idResolver } from "./idResolver";
+export { idResolver, resolveDidOrHandle } from "./idResolver";
 export { getProfiles, type Profile } from "./profileCache";
