@@ -1514,3 +1514,73 @@ body > iframe[src*="js.stripe.com"] {
     );
   }
 }
+
+.leaflet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  --table-line: transparent;
+}
+
+[data-canvas-content] .leaflet-table {
+  @apply rounded-lg bg-bg-page;
+}
+
+.leaflet-table[data-bordered="true"] {
+  --table-line: var(--color-border-light);
+}
+
+.leaflet-table tr > :is(td, th) {
+  border-right: 1px solid var(--table-line);
+  border-bottom: 1px solid var(--table-line);
+}
+
+@media (width < 640px) {
+  /* Give longer text more room without widening short cells or adding height. */
+  .leaflet-table [data-table-width-sample]::before {
+    content: attr(data-table-width-sample);
+    display: block;
+    visibility: hidden;
+    height: 0;
+    overflow: hidden;
+    white-space: pre;
+    width: max-content;
+    max-width: calc(8em - 1rem - 1px);
+  }
+}
+
+.leaflet-table tr > :first-child {
+  border-left: 1px solid var(--table-line);
+}
+
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > * {
+  border-top: 1px solid var(--table-line);
+}
+
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > :first-child {
+  @apply rounded-tl-lg;
+}
+
+.leaflet-table > :is(thead, tbody:not(thead + tbody)) > tr:first-child > :last-child {
+  @apply rounded-tr-lg;
+}
+
+.leaflet-table > :last-child > tr:last-child > :first-child {
+  @apply rounded-bl-lg;
+}
+
+.leaflet-table > :last-child > tr:last-child > :last-child {
+  @apply rounded-br-lg;
+}
+
+.leaflet-table[data-striped="true"] > tbody:not(thead + tbody) > tr:nth-child(odd) > td,
+.leaflet-table[data-striped="true"] > thead + tbody > tr:nth-child(even) > td {
+  background-color: var(--color-bg-light);
+}
+
+.leaflet-table [data-table-drag-source] [data-table-cell-content] {
+  opacity: 0.3;
+}
+
+body:has([data-table-axis-dragging]) * {
+  cursor: grabbing !important;
+}

@@ -30,7 +30,13 @@ type SideAnnotation =
       footnoteEntityID: string;
       blockID: string;
     }
-  | { kind: "comment"; id: string; commentEntityID: string; blockID: string }
+  | {
+      kind: "comment";
+      id: string;
+      commentEntityID: string;
+      blockID: string;
+      cellLabel?: string;
+    }
   | { kind: "draft"; id: string; blockID: string };
 
 // Footnotes and comments share one side column; comments render wider, in a
@@ -64,6 +70,7 @@ export function AnnotationSideColumn(props: {
           id: c.commentEntityID,
           commentEntityID: c.commentEntityID,
           blockID: c.blockID,
+          cellLabel: c.cellLabel,
         }) as const,
     ),
   ];
@@ -119,6 +126,7 @@ export function AnnotationSideColumn(props: {
           commentEntityID={item.commentEntityID}
           blockID={item.blockID}
           pageID={props.pageEntityID}
+          cellLabel={item.cellLabel}
         />
       );
     },

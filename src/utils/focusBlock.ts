@@ -7,6 +7,8 @@ import { useEditorStates } from "src/state/useEditorState";
 import { scrollIntoViewIfNeeded } from "./scrollIntoViewIfNeeded";
 import { getPosAtCoordinates } from "./getCoordinatesInTextarea";
 import { flushSync } from "react-dom";
+import { focusTableCell } from "components/Blocks/TableBlock/pendingFocus";
+import { positionAtEditorEdge } from "./prosemirror/positionAtEditorEdge";
 
 export function focusBlock(
   block: Pick<Block, "type" | "entityID" | "parent">,
@@ -20,6 +22,16 @@ export function focusBlock(
     document.getElementById(elementId.block(block.entityID).container),
     false,
   );
+  if (block.type === "table") {
+    if (position.type === "top" || position.type === "bottom")
+      focusTableCell(block.entityID, position);
+    else
+      document
+        .getElementById(elementId.block(block.entityID).container)
+        ?.querySelector<HTMLElement>("[data-table-block]")
+        ?.focus({ preventScroll: true });
+    return true;
+  }
   if (block.type === "math" || block.type === "code") {
     let el = document.getElementById(
       elementId.block(block.entityID).input,
@@ -78,7 +90,6 @@ function applyFocusToView(
   position: Position,
 ) {
   if (!nextBlock.view) return;
-  let nextBlockViewClientRect = nextBlock.view.dom.getBoundingClientRect();
   let tr = nextBlock.editor.tr;
   let pos: { pos: number } | null = null;
   switch (position.type) {
@@ -90,18 +101,9 @@ function applyFocusToView(
       pos = { pos: 1 };
       break;
     }
-    case "top": {
-      pos = nextBlock.view.posAtCoords({
-        top: nextBlockViewClientRect.top + 12,
-        left: Math.max(position.left, nextBlockViewClientRect.left),
-      });
-      break;
-    }
+    case "top":
     case "bottom": {
-      pos = nextBlock.view.posAtCoords({
-        top: nextBlockViewClientRect.bottom - 12,
-        left: Math.max(position.left, nextBlockViewClientRect.left),
-      });
+      pos = positionAtEditorEdge(nextBlock.view, position);
       break;
     }
     case "coord": {

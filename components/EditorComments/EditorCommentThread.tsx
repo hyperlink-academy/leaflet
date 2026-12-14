@@ -22,6 +22,7 @@ export function EditorCommentThread(props: {
   commentEntityID: string;
   blockID: string;
   pageID: string;
+  cellLabel?: string;
 }) {
   let rep = useReplicache();
   let entity_set = useEntitySetContext();
@@ -74,6 +75,9 @@ export function EditorCommentThread(props: {
       className="editor-comment-thread flex flex-col gap-4"
       data-editor-comment-thread={props.commentEntityID}
     >
+      {props.cellLabel && (
+        <div className="text-xs text-tertiary">{props.cellLabel}</div>
+      )}
       <EditorCommentMessage
         entityID={props.commentEntityID}
         onEditingChange={onMessageEditingChange}
@@ -88,7 +92,13 @@ export function EditorCommentThread(props: {
                 if (!rep.rep) return;
                 rep.undoManager.startGroup();
                 try {
-                  removeEditorCommentMark(props.blockID, props.commentEntityID);
+                  // Cell anchors are rendered only while the cell owns the thread.
+                  // This also works when that cell's editor isn't mounted.
+                  if (!props.cellLabel)
+                    removeEditorCommentMark(
+                      props.blockID,
+                      props.commentEntityID,
+                    );
                   await rep.rep.mutate.deleteEditorComment({
                     commentEntityID: props.commentEntityID,
                     blockID: props.blockID,

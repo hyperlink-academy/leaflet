@@ -21,7 +21,7 @@ import { isZoomedBlockRoot, useUIState } from "src/useUIState";
 import { setEditorState, useEditorStates } from "src/state/useEditorState";
 import { focusPage } from "src/utils/focusPage";
 import { v7 } from "uuid";
-import { byPosition } from "src/replicache/mutations";
+import { byPosition } from "src/replicache/utils";
 import { scanIndex } from "src/replicache/utils";
 import { indent, outdent } from "src/utils/list-operations";
 import { unfoldBlocks } from "src/utils/foldBlocks";

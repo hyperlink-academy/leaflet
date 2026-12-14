@@ -5,6 +5,10 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import * as base64 from "base64-js";
 import type { PermissionToken } from ".";
+import { mutations } from "./mutations";
+import { buildTableGraph, MAX_TABLE_CELLS, tableCellID } from "./table";
+import { createYjsText } from "src/utils/createYjsText";
+import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
 
 // These tests run against the local supabase stack (`supabase start`), like
 // the pull integration tests: server-side text merging is exercised through
@@ -136,6 +140,361 @@ async function runPush(
 }
 
 describe.skipIf(!dbAvailable)("server-side text merging", () => {
+  test("saves a table expanded to the cell cap, then deletes a column", async () => {
+    const { set, entity: parent, token, token_rights } = await seedEntity();
+    const table = randomUUID();
+    const axis = () => ({ entityID: randomUUID(), factID: randomUUID() });
+    const row = axis();
+    const column = axis();
+    const columns = 10;
+    const rows = MAX_TABLE_CELLS / columns;
+    const extraRows = Array.from({ length: rows - 1 }, axis);
+    const extraColumns = Array.from({ length: columns - 1 }, axis);
+    const last = tableCellID(
+      extraRows.at(-1)!.entityID,
+      extraColumns.at(-1)!.entityID,
+    );
+    const value = createYjsText("persisted");
+    const push = (
+      mutate: (
+        ctx: Parameters<typeof mutations.createTable>[1],
+      ) => Promise<void>,
+    ) =>
+      db.transaction(async (tx) => {
+        const { getContext, flush } = cachedServerMutationContext(
+          tx as any,
+          token,
+          token_rights,
+          null,
+          parent,
+        );
+        await mutate(getContext("table-client", 1));
+        await flush();
+      });
+    const target = { table, permission_set: set };
+    try {
+      await push((ctx) =>
+        mutations.createTable(
+          {
+            ...target,
+            parent,
+            tableFactID: randomUUID(),
+            position: "a0",
+            rows: [row],
+            columns: [column],
+          },
+          ctx,
+        ),
+      );
+      await push((ctx) =>
+        mutations.pasteTableGrid(
+          {
+            ...target,
+            row: row.entityID,
+            column: column.entityID,
+            height: rows,
+            width: columns,
+            extraRows,
+            extraColumns,
+          },
+          ctx,
+        ),
+      );
+      const rowIDs = [row, ...extraRows].map((r) => r.entityID);
+      const columnIDs = [column, ...extraColumns].map((c) => c.entityID);
+      await push((ctx) =>
+        mutations.assertFact(
+          rowIDs.flatMap((r) =>
+            columnIDs.map((c) => ({
+              entity: tableCellID(r, c),
+              attribute: "block/text" as const,
+              data: { type: "text" as const, value },
+            })),
+          ),
+          ctx,
+        ),
+      );
+      const cellCount = async () =>
+        Number(
+          (
+            await pool.query(
+              `select count(*) from facts where attribute = 'table/cell/column' and entity in (select id from entities where "set" = $1)`,
+              [set],
+            )
+          ).rows[0].count,
+        );
+      expect(await cellCount()).toBe(MAX_TABLE_CELLS);
+      expect(await factValue(last)).toBe(value);
+      await push((ctx) =>
+        mutations.editTableAxis(
+          {
+            ...target,
+            axis: "row",
+            change: { type: "add", item: axis() },
+          },
+          ctx,
+        ),
+      );
+      expect(await cellCount()).toBe(MAX_TABLE_CELLS);
+      await push((ctx) =>
+        mutations.editTableAxis(
+          {
+            ...target,
+            axis: "column",
+            change: { type: "delete", entity: extraColumns.at(-1)!.entityID },
+          },
+          ctx,
+        ),
+      );
+      expect(await cellCount()).toBe(MAX_TABLE_CELLS - rows);
+      expect(await factValue(last)).toBeUndefined();
+      // An editor flush that lands after its cell was deleted is dropped.
+      await push((ctx) =>
+        mutations.assertFact(
+          {
+            entity: last,
+            attribute: "block/text",
+            data: { type: "text", value: createYjsText("late flush") },
+          },
+          ctx,
+        ),
+      );
+      expect(await factValue(last)).toBeUndefined();
+    } finally {
+      await pool.query('delete from entities where "set" = $1', [set]);
+      await pool.query("delete from entity_sets where id = $1", [set]);
+    }
+  }, 30_000);
+
+  test("a paste and its undo are Yjs edits that survive the server merge", async () => {
+    const { set, entity: parent, token, token_rights } = await seedEntity();
+    const table = randomUUID();
+    const row = { entityID: randomUUID(), factID: randomUUID() };
+    const column = { entityID: randomUUID(), factID: randomUUID() };
+    const cell = tableCellID(row.entityID, column.entityID);
+    const before = createYjsText("before");
+    const push = (
+      clientID: string,
+      mutate: (
+        ctx: Parameters<typeof mutations.createTable>[1],
+      ) => Promise<void>,
+    ) =>
+      db.transaction(async (tx) => {
+        const { getContext, flush } = cachedServerMutationContext(
+          tx as any,
+          token,
+          token_rights,
+          null,
+          parent,
+        );
+        await mutate(getContext(clientID, 1));
+        await flush();
+      });
+    const write = (clientID: string, value: string) =>
+      push(clientID, (ctx) =>
+        mutations.assertFact(
+          {
+            entity: cell,
+            attribute: "block/text",
+            data: { type: "text", value },
+          },
+          ctx,
+        ),
+      );
+    const plaintext = async () =>
+      yjsUpdateToPlaintext((await factValue(cell))!);
+    try {
+      await push("author", (ctx) =>
+        mutations.createTable(
+          {
+            table,
+            permission_set: set,
+            parent,
+            tableFactID: randomUUID(),
+            position: "a0",
+            rows: [row],
+            columns: [column],
+            values: [[before]],
+          },
+          ctx,
+        ),
+      );
+      const origin = Symbol("paste");
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, base64.toByteArray(before));
+      const [paragraph] = doc
+        .getXmlFragment("prosemirror")
+        .toArray() as Y.XmlElement[];
+      const [text] = paragraph.toArray() as Y.XmlText[];
+      const undo = new Y.UndoManager(text, {
+        trackedOrigins: new Set([origin]),
+      });
+      doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, "pasted");
+      }, origin);
+      const encode = () => base64.fromByteArray(Y.encodeStateAsUpdate(doc));
+      await write("author", encode());
+      expect(await plaintext()).toBe("pasted");
+      await write("stale-peer", before);
+      expect(await plaintext()).toBe("pasted");
+      undo.undo();
+      await write("author", encode());
+      expect(await plaintext()).toBe("before");
+    } finally {
+      await pool.query('delete from entities where "set" = $1', [set]);
+      await pool.query("delete from entity_sets where id = $1", [set]);
+    }
+  });
+
+  test("inserts before an axis and duplicates current cell text and alignment", async () => {
+    const { set, entity: parent, token, token_rights } = await seedEntity();
+    const table = randomUUID();
+    const axis = () => ({ entityID: randomUUID(), factID: randomUUID() });
+    const row = axis();
+    const column = axis();
+    const first = axis();
+    const copiedRow = axis();
+    const copiedColumn = axis();
+    const value = createYjsText("copied");
+    const target = { table, permission_set: set };
+    try {
+      await db.transaction(async (tx) => {
+        const { getContext, flush } = cachedServerMutationContext(
+          tx as any,
+          token,
+          token_rights,
+          null,
+          parent,
+        );
+        const ctx = getContext("table-edit", 1);
+        await mutations.createTable(
+          {
+            ...target,
+            parent,
+            tableFactID: randomUUID(),
+            position: "a0",
+            rows: [row],
+            columns: [column],
+            values: [[value]],
+            header: false,
+          },
+          ctx,
+        );
+        await mutations.setTableColumnAlignment(
+          { table, column: column.entityID, alignment: "right" },
+          ctx,
+        );
+        await mutations.editTableAxis(
+          {
+            ...target,
+            axis: "row",
+            change: { type: "add", item: first, before: row.entityID },
+          },
+          ctx,
+        );
+        await mutations.editTableAxis(
+          {
+            ...target,
+            axis: "row",
+            change: { type: "add", item: copiedRow, duplicate: row.entityID },
+          },
+          ctx,
+        );
+        await mutations.editTableAxis(
+          {
+            ...target,
+            axis: "column",
+            change: {
+              type: "add",
+              item: copiedColumn,
+              duplicate: column.entityID,
+            },
+          },
+          ctx,
+        );
+        await flush();
+      });
+      const order = await pool.query(
+        `select data->>'value' as value from facts
+         where entity = $1 and attribute = 'table/row'
+         order by (data->>'position') collate "C"`,
+        [table],
+      );
+      expect(order.rows.map(({ value }) => value)).toEqual(
+        [first, row, copiedRow].map(({ entityID }) => entityID),
+      );
+      expect(
+        await factValue(tableCellID(copiedRow.entityID, column.entityID)),
+      ).toBe(value);
+      expect(
+        await factValue(tableCellID(copiedRow.entityID, copiedColumn.entityID)),
+      ).toBe(value);
+      expect(
+        await factValue(tableCellID(first.entityID, copiedColumn.entityID)),
+      ).toBeUndefined();
+      const alignment = await pool.query(
+        `select data->>'value' as value from facts
+         where entity = $1 and attribute = 'table/column/alignment'`,
+        [copiedColumn.entityID],
+      );
+      expect(alignment.rows[0]?.value).toBe("right");
+    } finally {
+      await pool.query('delete from entities where "set" = $1', [set]);
+      await pool.query("delete from entity_sets where id = $1", [set]);
+    }
+  });
+
+  test("flushes a bulk write whose facts exceed one statement's bind limit", async () => {
+    const { set, entity: table, token, token_rights } = await seedEntity();
+    const axis = () => ({ entityID: randomUUID(), factID: randomUUID() });
+    const rows = Array.from({ length: 500 }, axis);
+    const columns = Array.from({ length: 10 }, axis);
+    const value = createYjsText("saved");
+    // Exercise the shared fact writer independently of the 1,000-cell
+    // editor cap. Five bind parameters per fact would overflow one insert.
+    const graph = buildTableGraph({
+      table,
+      rows,
+      columns,
+      values: rows.map(() => columns.map(() => value)),
+    });
+    expect(graph.facts.length * 5).toBeGreaterThan(65_535);
+    try {
+      await db.transaction(async (tx) => {
+        const { getContext, flush } = cachedServerMutationContext(
+          tx as any,
+          token,
+          token_rights,
+          null,
+          table,
+        );
+        const ctx = getContext("bulk-write", 1);
+        await mutations.createEntity(
+          graph.entities.map((entityID) => ({
+            entityID,
+            permission_set: set,
+          })),
+          ctx,
+        );
+        await mutations.assertFact(graph.facts, ctx);
+        await flush();
+      });
+      expect(
+        await factValue(
+          tableCellID(rows.at(-1)!.entityID, columns.at(-1)!.entityID),
+        ),
+      ).toBe(value);
+      const count = await pool.query(
+        `select count(*) from facts where attribute = 'table/cell/column' and entity in (select id from entities where "set" = $1)`,
+        [set],
+      );
+      expect(Number(count.rows[0].count)).toBe(5_000);
+    } finally {
+      await pool.query('delete from entities where "set" = $1', [set]);
+      await pool.query("delete from entity_sets where id = $1", [set]);
+    }
+  }, 30_000);
   test("a stale full-state write cannot delete newer content", async () => {
     let { entity, token, token_rights } = await seedEntity();
     let [early, final] = history("early state. ", "hours of work. ");
@@ -161,9 +520,7 @@ describe.skipIf(!dbAvailable)("server-side text merging", () => {
     let { entity, token, token_rights } = await seedEntity();
     let [v1, v2] = history("one ", "two ");
 
-    await runPush(token, token_rights, [
-      { clientID: "a", value: v2, entity },
-    ]);
+    await runPush(token, token_rights, [{ clientID: "a", value: v2, entity }]);
 
     // A second client diverges from v1 (never saw "two") and adds its own text.
     let doc = new Y.Doc();

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { create } from "zustand";
-import { ArrowRightTiny } from "components/Icons/ArrowRightTiny";
 import { AnchoredPopover } from "components/AnchoredPopover";
 import { useEntity } from "src/replicache";
 import { useRecordFromDid } from "src/utils/useRecordFromDid";
@@ -17,6 +16,7 @@ type EditorCommentPopoverState = {
   // popover shows the first one that still exists
   commentIDs: string[] | null;
   anchorElement: HTMLElement | null;
+  anchorScope: HTMLElement | null;
   pageID: string | null;
   open: (commentIDs: string[], anchor: HTMLElement, pageID: string) => void;
   close: () => void;
@@ -26,10 +26,24 @@ export const useEditorCommentPopoverStore = create<EditorCommentPopoverState>(
   (set) => ({
     commentIDs: null,
     anchorElement: null,
+    anchorScope: null,
     pageID: null,
     open: (commentIDs, anchor, pageID) =>
-      set({ commentIDs, anchorElement: anchor, pageID }),
-    close: () => set({ commentIDs: null, anchorElement: null, pageID: null }),
+      set({
+        commentIDs,
+        anchorElement: anchor,
+        anchorScope: anchor.closest(
+          "pre[data-entityid], [data-table-block], .pageScrollWrapper",
+        ),
+        pageID,
+      }),
+    close: () =>
+      set({
+        commentIDs: null,
+        anchorElement: null,
+        anchorScope: null,
+        pageID: null,
+      }),
   }),
 );
 
@@ -40,6 +54,7 @@ export function EditorCommentPopover() {
   let {
     commentIDs,
     anchorElement,
+    anchorScope,
     pageID: openedFromPage,
     close,
   } = useEditorCommentPopoverStore();
@@ -59,67 +74,33 @@ export function EditorCommentPopover() {
     [content?.data.value],
   );
 
-  // The popover stays open while the tap also places the cursor in the
-  // block: focusing scrolls the caret into view and (on mobile) opens the
-  // keyboard, so rather than closing on scroll/resize, follow the anchor
-  // (dismissOnScroll={false} below). ProseMirror can also re-render the span
-  // (e.g. while typing), so re-find it by comment ID when the stored element
-  // is detached.
-  let [anchorRect, setAnchorRect] = useState<DOMRect | undefined>();
-  useEffect(() => {
-    if (!isOpen || !anchorElement || !commentIDs) {
-      setAnchorRect(undefined);
-      return;
-    }
-    let update = () => {
-      let el: HTMLElement | null = anchorElement;
-      if (!el!.isConnected) {
-        el = document.querySelector(
-          `.comment-anchor[data-comment-id~="${commentIDs![0]}"]`,
-        );
-        if (!el) {
-          close();
-          return;
-        }
-      }
-      setAnchorRect(el.getBoundingClientRect());
-    };
-    update();
+  const getAnchor = useCallback(() => {
+    if (anchorElement?.isConnected) return anchorElement;
+    return (
+      anchorScope?.querySelector<HTMLElement>(
+        `.comment-anchor[data-comment-id~="${CSS.escape(commentIDs?.[0] ?? "")}"]`,
+      ) ?? null
+    );
+  }, [anchorElement, anchorScope, commentIDs]);
 
-    let scrollWrapper = anchorElement.closest(".pageScrollWrapper");
-    scrollWrapper?.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("scroll", update);
-    // Typing in the block reflows the text and moves the anchor
-    let mutationObserver = new MutationObserver(update);
-    if (scrollWrapper)
-      mutationObserver.observe(scrollWrapper, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-      });
-    return () => {
-      scrollWrapper?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
-      mutationObserver.disconnect();
-    };
-  }, [isOpen, anchorElement, commentIDs, close]);
+  useEffect(() => {
+    if (!isOpen || !anchorScope) return;
+    const observer = new MutationObserver(() => {
+      if (!getAnchor()) close();
+    });
+    observer.observe(anchorScope, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [isOpen, anchorScope, getAnchor, close]);
 
   if (!comment) return null;
   let commentEntityID = comment.commentEntityID;
-  // Measure directly on the first render; the effect above takes over and
-  // keeps the rect in sync afterwards
-  let rect = anchorRect ?? anchorElement?.getBoundingClientRect();
 
   return (
     <AnchoredPopover
       open={isOpen}
       anchorElement={anchorElement}
       onClose={close}
-      rect={rect}
+      getAnchor={getAnchor}
       dismissOnScroll={false}
       dismissOnFocusOutside={false}
       className="editor-comment-popover "

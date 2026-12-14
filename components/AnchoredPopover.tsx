@@ -15,15 +15,11 @@ export function AnchoredPopover(props: {
   open: boolean;
   anchorElement: HTMLElement | null;
   onClose: () => void;
-  // Position override. By default the popover is pinned to anchorElement's
-  // bounding rect measured once. Callers that need the popover to follow a
-  // moving anchor (e.g. the comment popover, which stays open while the block
-  // scrolls/reflows) own the measurement and pass the live rect here, paired
-  // with dismissOnScroll={false}.
-  rect?: DOMRect;
+  // Resolve the live anchor when its editor can move or replace it.
+  getAnchor?: () => HTMLElement | null;
   // When true (default) the popover closes on scroll/resize, since the
   // measured rect would otherwise leave it stranded where the anchor used to
-  // be. Set false when the caller supplies a live rect that follows the anchor.
+  // be. Set false when the caller supplies a live anchor.
   dismissOnScroll?: boolean;
   // When true (default) any outside interaction dismisses the popover. Set
   // false to ignore focus-shift dismissals — e.g. when the opening tap also
@@ -42,7 +38,7 @@ export function AnchoredPopover(props: {
     open,
     anchorElement,
     onClose,
-    rect: rectProp,
+    getAnchor,
     dismissOnScroll = true,
     dismissOnFocusOutside = true,
     className,
@@ -68,25 +64,28 @@ export function AnchoredPopover(props: {
     () => anchorElement?.getBoundingClientRect(),
     [anchorElement],
   );
-  let anchorRect = rectProp ?? measuredRect;
+  const virtualRef = useMemo(
+    () => ({
+      current: {
+        contextElement: anchorElement ?? undefined,
+        getBoundingClientRect: () =>
+          getAnchor?.()?.getBoundingClientRect() ??
+          measuredRect ??
+          new DOMRect(),
+      },
+    }),
+    [anchorElement, getAnchor, measuredRect],
+  );
 
   return (
     <RadixPopover.Root open={open}>
-      <RadixPopover.Anchor
-        style={{
-          position: "fixed",
-          top: anchorRect?.top ?? 0,
-          left: anchorRect?.left ?? 0,
-          width: anchorRect?.width ?? 0,
-          height: anchorRect?.height ?? 0,
-          pointerEvents: "none",
-        }}
-      />
+      <RadixPopover.Anchor virtualRef={virtualRef} />
       <RadixPopover.Portal>
         <RadixPopover.Content
           side="top"
           align="center"
           sideOffset={4}
+          updatePositionStrategy={getAnchor ? "always" : "optimized"}
           collisionPadding={12}
           onOpenAutoFocus={(e) => e.preventDefault()}
           onMouseEnter={props.onMouseEnter}
@@ -104,7 +103,7 @@ export function AnchoredPopover(props: {
             // the editor's click handler — leave it alone to avoid a
             // close/reopen flicker. Any other outside interaction dismisses.
             let target = e.detail.originalEvent.target as Node | null;
-            if (anchorElement && target && anchorElement.contains(target))
+            if (target && (getAnchor?.() ?? anchorElement)?.contains(target))
               return;
             onClose();
           }}

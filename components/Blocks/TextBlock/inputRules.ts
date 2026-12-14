@@ -29,8 +29,8 @@ const anchorInCodeMark = (state: EditorState, start: number, end: number) => {
 };
 
 // Inline text-decoration markdown shortcuts (bold, italic, code, strikethrough,
-// highlight). Shared with the footnote editor so it accepts the same syntax as
-// the main text block — see footnoteInputRules below.
+// highlight). Shared with footnotes and table cells so they accept the same
+// syntax as the main text block — see inlineInputRules below.
 export const inlineMarkInputRules = (): InputRule[] => [
   //Strikethrough
   new InputRule(/\~\~([^*]+)\~\~$/, (state, match, start, end) => {
@@ -123,9 +123,10 @@ export const inlineMarkInputRules = (): InputRule[] => [
   }),
 ];
 
-// Footnotes hold inline content only, so they get the mark shortcuts without any
-// of the block-level rules (lists, headings, code blocks, nested footnotes).
-export const footnoteInputRules = () =>
+// Footnotes and table cells hold inline content only, so they get the mark
+// shortcuts without any of the block-level rules (lists, headings, code blocks,
+// nested footnotes).
+export const inlineInputRules = () =>
   inputRules({ rules: inlineMarkInputRules() });
 
 export const inputrules = (

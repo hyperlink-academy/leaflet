@@ -55,6 +55,7 @@ export function CanvasBlocks({
   let stackOrders = canvasStackOrders(sortedBlocks);
   return (
     <div
+      data-canvas-content
       style={{
         width: canvasWidth,
         minHeight: height,

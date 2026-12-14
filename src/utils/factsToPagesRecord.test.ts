@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { processBlocksToPages } from "./factsToPagesRecord";
 import type { Fact } from "src/replicache";
 import type { Attribute } from "src/replicache/attributes";
+import { buildTableGraph, tableCellID } from "src/replicache/table";
+import { createYjsText } from "./createYjsText";
+import { v7 } from "uuid";
+import { PubLeafletBlocksTable } from "lexicons/api";
+import * as Y from "yjs";
+import { fromByteArray } from "base64-js";
 
 let n = 0;
 const fact = (f: Omit<Fact<Attribute>, "id">) =>
@@ -20,6 +26,79 @@ const child = (parent: string, value: string, position: string) =>
   });
 
 describe("processBlocksToPages", () => {
+  it("publishes table cells in order, without private comments, and pads a missing intersection", async () => {
+    const table = v7();
+    const axis = () => ({ entityID: v7(), factID: v7() });
+    const rows = [axis(), axis()];
+    const columns = [axis(), axis()];
+    const commentID = v7();
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    text.insert(0, "Name", { comment: { commentID } });
+    paragraph.insert(0, [text]);
+    doc.getXmlFragment("prosemirror").insert(0, [paragraph]);
+    const commented = fromByteArray(Y.encodeStateAsUpdate(doc));
+    doc.destroy();
+    const graph = buildTableGraph({
+      table,
+      rows,
+      columns,
+      style: "striped",
+      borders: false,
+      alignments: ["left", "right"],
+      values: [
+        [commented, createYjsText("Price")],
+        [createYjsText("Bolt"), ""],
+      ],
+    });
+    const missing = tableCellID(rows[1].entityID, columns[1].entityID);
+    const { pages } = await processBlocksToPages({
+      facts: [
+        fact({
+          entity: "root",
+          attribute: "root/page",
+          data: { type: "ordered-reference", value: "page", position: "a0" },
+        }),
+        child("page", table, "a0"),
+        block(table, "table"),
+        fact({
+          entity: tableCellID(rows[0].entityID, columns[0].entityID),
+          attribute: "block/comment",
+          data: { type: "ordered-reference", value: commentID, position: "a0" },
+        }),
+        fact({
+          entity: commentID,
+          attribute: "block/text",
+          data: { type: "text", value: createYjsText("Private reviewer note") },
+        }),
+        ...graph.facts
+          .filter(
+            (f) =>
+              f.entity !== missing &&
+              (!("value" in f.data) || f.data.value !== missing),
+          )
+          .map((f) => ({ id: v7(), ...f })),
+      ],
+      root_entity: "root",
+      hooks: { uploadImage: async () => undefined, uploadPoll: null },
+    });
+    const published = pages[0].blocks[0].block;
+    expect(JSON.stringify(pages)).not.toContain(commentID);
+    expect(PubLeafletBlocksTable.validateMain(published).success).toBe(true);
+    expect(published).toEqual({
+      $type: "pub.leaflet.blocks.table",
+      headerRow: true,
+      style: "striped",
+      borders: false,
+      columnAlignments: ["left", "right"],
+      rows: [
+        { cells: [{ plaintext: "Name" }, { plaintext: "Price" }] },
+        { cells: [{ plaintext: "Bolt" }, { plaintext: "" }] },
+      ],
+    });
+  });
+
   it("writes no wider release for an Unlock Content gate, even with a leftover audience", async () => {
     let facts = [
       fact({

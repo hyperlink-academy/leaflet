@@ -63,6 +63,7 @@ export function EditorCommentMobileSheet() {
             commentEntityID={focusedComment.commentEntityID}
             blockID={focusedComment.blockID}
             pageID={pageID}
+            cellLabel={focusedComment.cellLabel}
           />
         </div>
       ) : draft && draft.pageID === pageID ? (

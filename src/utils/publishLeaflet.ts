@@ -4,6 +4,7 @@ import {
   AtpBaseClient,
   PubLeafletBlocksBskyPost,
   PubLeafletBlocksText,
+  PubLeafletBlocksTable,
   PubLeafletContent,
   PubLeafletDocument,
   PubLeafletRichtextFacet,
@@ -823,9 +824,12 @@ async function createMentionNotifications(
       }
     }
 
-    // Check for text blocks with mentions
-    if (block.$type === "pub.leaflet.blocks.text") {
-      const textBlock = block as PubLeafletBlocksText.Main;
+    const textBlocks = PubLeafletBlocksText.isMain(block)
+      ? [block]
+      : PubLeafletBlocksTable.isMain(block)
+        ? block.rows.flatMap((row) => row.cells)
+        : [];
+    for (const textBlock of textBlocks) {
       if (textBlock.facets) {
         for (const facet of textBlock.facets) {
           for (const feature of facet.features) {

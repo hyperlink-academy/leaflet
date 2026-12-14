@@ -12,17 +12,17 @@ import { startFocusedBlockCommentDraft } from "./editorCommentDraftActions";
 // with a Comment action. It reuses the published-post selection toolbar
 // (SelectionActionPopover) and mirrors the toolbar's EditorCommentButton so the two
 // entry points start the same comment draft. Mounted once for the whole
-// editor; the `pre[data-entityid]` container scopes it to the document text
-// editors (doc and canvas), not the comment/footnote composers.
+// editor, scoped to document text and table cell editors.
 export function EditorCommentSelectionPopover() {
   let { permissions } = useEntitySetContext();
   // Commenting is a write interaction; hide the affordance without write access
   if (!permissions.write) return null;
   return (
     <SelectionActionPopover
-      containerSelector="pre[data-entityid]"
+      containerSelector="pre[data-entityid], .tableCellEditor[data-table-cell-id]"
       resolve={({ container }) => {
-        let blockID = (container as HTMLElement).dataset.entityid;
+        let { entityid, tableCellId } = (container as HTMLElement).dataset;
+        let blockID = entityid ?? tableCellId;
         return blockID ? { blockID } : null;
       }}
     >

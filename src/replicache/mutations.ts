@@ -1,6 +1,7 @@
 import { DeepReadonly, Replicache, WriteTransaction } from "replicache";
 import type { Fact, ReplicacheMutators } from ".";
 import type { Attribute, Attributes, FilterAttributes } from "./attributes";
+import { byPosition } from "./utils";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { Database } from "supabase/database.types";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
@@ -10,26 +11,20 @@ import { localImages } from "src/utils/addImage";
 import { clearImageUploadStatus } from "src/utils/imageUploadStatus";
 import { enqueueBlobCleanup } from "src/utils/blobCleanup";
 import { useUIState } from "src/useUIState";
+import { copyTableCellText } from "src/utils/tableCellCommentText";
+import {
+  buildTableGraph,
+  tableCellFacts,
+  tableCellID,
+  validTableSize,
+  type TableGraphInput,
+  type TableAxisInput,
+  mapTableCells,
+} from "./table";
 import {
   isPageLinkDisplay,
   type PageLinkDisplay,
 } from "src/utils/pageLinkDisplay";
-
-// Siblings can share a position (concurrent inserts into one gap generate the
-// same key), and a comparator that never returns 0 then orders them by input
-// order — the client's index order and the server's row order differ, so a
-// move could pick different neighbours on each side. Break ties by id.
-export const byPosition = (
-  a: { id: string; data: { position: string } },
-  b: { id: string; data: { position: string } },
-) =>
-  a.data.position === b.data.position
-    ? a.id > b.id
-      ? 1
-      : -1
-    : a.data.position > b.data.position
-      ? 1
-      : -1;
 
 export type MutationContext = {
   permission_token_id: string;
@@ -46,6 +41,7 @@ export type MutationContext = {
     ) => Promise<DeepReadonly<Fact<A>[]>>;
   };
   deleteEntity: (entity: string) => Promise<void>;
+  prefetch?: (entityIDs: string[], factIDs?: string[]) => Promise<void>;
   assertFact: <A extends Attribute>(f: AssertFactInput<A>) => Promise<void>;
   retractFact: (id: string) => Promise<void>;
   runOnServer(
@@ -307,6 +303,456 @@ const addBlock: Mutation<{
       data: { type: "boolean", value: args.list.checklist },
     });
   }
+};
+
+type TableAxis = TableAxisInput;
+type TableTarget = { table: string; permission_set: string };
+type TableAxisKind = "row" | "column";
+type TableAlignment = "left" | "center" | "right";
+
+async function prefetchTable(table: string, ctx: MutationContext) {
+  if (!ctx.prefetch) return;
+  await ctx.prefetch([table]);
+  const rows = await ctx.scanIndex.eav(table, "table/row");
+  const columns = await ctx.scanIndex.eav(table, "table/column");
+  await ctx.prefetch([...rows, ...columns].map((ref) => ref.data.value));
+  const cellIDs: string[] = [];
+  for (const row of rows) {
+    for (const cell of await ctx.scanIndex.eav(
+      row.data.value,
+      "table/row/cell",
+    ))
+      cellIDs.push(cell.data.value);
+  }
+  await ctx.prefetch(cellIDs);
+}
+
+async function tableAxis(
+  table: string,
+  axis: TableAxisKind,
+  ctx: MutationContext,
+) {
+  return (await ctx.scanIndex.eav(table, `table/${axis}`)).toSorted(byPosition);
+}
+
+async function createTableCell(
+  row: string,
+  column: string,
+  permission_set: string,
+  ctx: MutationContext,
+) {
+  const { cell, facts } = tableCellFacts(row, column);
+  await ctx.createEntity({ entityID: cell, permission_set });
+  await assertFact(facts, ctx);
+  return cell;
+}
+
+async function tableRowCells(row: string, ctx: MutationContext) {
+  const entries = await ctx.scanIndex.eav(row, "table/row/cell");
+  const columns = new Map<string, string | undefined>();
+  for (const { data } of entries)
+    columns.set(
+      data.value,
+      (await ctx.scanIndex.eav(data.value, "table/cell/column"))[0]?.data.value,
+    );
+  return mapTableCells(entries, (cell) => columns.get(cell));
+}
+
+async function createTableAxis(
+  target: TableTarget,
+  axis: TableAxisKind,
+  item: TableAxis,
+  position: string,
+  ctx: MutationContext,
+) {
+  await ctx.createEntity({
+    entityID: item.entityID,
+    permission_set: target.permission_set,
+  });
+  await ctx.assertFact({
+    id: item.factID,
+    entity: target.table,
+    attribute: `table/${axis}`,
+    data: { type: "ordered-reference", value: item.entityID, position },
+  });
+}
+
+async function deleteTableRowEntity(row: string, ctx: MutationContext) {
+  for (const cell of await ctx.scanIndex.eav(row, "table/row/cell"))
+    await deleteTableCell(cell.data.value, ctx);
+  await ctx.deleteEntity(row);
+}
+
+async function deleteTableCellComments(cell: string, ctx: MutationContext) {
+  for (const comment of await ctx.scanIndex.eav(cell, "block/comment"))
+    await deleteEditorCommentThread(comment.data.value, comment.id, ctx);
+}
+
+async function deleteTableCell(cell: string, ctx: MutationContext) {
+  await deleteTableCellComments(cell, ctx);
+  await ctx.deleteEntity(cell);
+}
+
+async function deleteTableDescendants(table: string, ctx: MutationContext) {
+  await prefetchTable(table, ctx);
+  for (const row of await tableAxis(table, "row", ctx))
+    await deleteTableRowEntity(row.data.value, ctx);
+  for (const column of await tableAxis(table, "column", ctx))
+    await ctx.deleteEntity(column.data.value);
+}
+
+const createTable: Mutation<
+  TableTarget &
+    TableGraphInput & {
+      parent: string;
+      tableFactID: string;
+      position: string;
+      existingBlock?: boolean;
+    }
+> = async (args, ctx) => {
+  if (!validTableSize(args.rows.length, args.columns.length)) return;
+  const entityIDs = [
+    args.table,
+    ...args.rows.map((r) => r.entityID),
+    ...args.columns.map((c) => c.entityID),
+  ];
+  if (new Set(entityIDs).size !== entityIDs.length) return;
+  const graph = buildTableGraph(args);
+  await ctx.prefetch?.(
+    [args.parent, args.table, ...graph.entities],
+    [
+      args.tableFactID,
+      ...graph.facts.flatMap((fact) => (fact.id ? [fact.id] : [])),
+    ],
+  );
+  if (args.existingBlock) {
+    const [type] = await ctx.scanIndex.eav(args.table, "block/type");
+    if (!type || !["text", "heading", "blockquote"].includes(type.data.value))
+      return;
+    await ctx.assertFact({
+      entity: args.table,
+      attribute: "block/type",
+      data: { type: "block-type-union", value: "table" },
+    });
+  } else {
+    await addBlock(
+      {
+        parent: args.parent,
+        permission_set: args.permission_set,
+        newEntityID: args.table,
+        factID: args.tableFactID,
+        type: "table",
+        position: args.position,
+      },
+      ctx,
+    );
+  }
+
+  for (const entityID of graph.entities)
+    await ctx.createEntity({ entityID, permission_set: args.permission_set });
+  await assertFact(graph.facts, ctx);
+};
+
+// Inserting or moving between concurrent siblings may encounter identical
+// fractional keys. Reindex only that case, preserving the order by fact id.
+async function writeTableAxisOrder(
+  args: { table: string; axis: TableAxisKind },
+  order: TableAxis[],
+  index: number,
+  positions: Map<string, string>,
+  ctx: MutationContext,
+) {
+  const before = positions.get(order[index - 1]?.factID) ?? null;
+  const after = positions.get(order[index + 1]?.factID) ?? null;
+  const keys =
+    before !== null && before === after
+      ? generateNKeysBetween(null, null, order.length)
+      : null;
+  for (const [i, item] of order.entries()) {
+    if (!keys && i !== index) continue;
+    await ctx.assertFact({
+      id: item.factID,
+      entity: args.table,
+      attribute: `table/${args.axis}`,
+      data: {
+        type: "ordered-reference",
+        value: item.entityID,
+        position: keys?.[i] ?? generateKeyBetween(before, after),
+      },
+    });
+  }
+}
+
+const editTableAxis: Mutation<
+  TableTarget & {
+    axis: TableAxisKind;
+    change:
+      | {
+          type: "add";
+          item: TableAxis;
+          before?: string;
+          after?: string;
+          duplicate?: string;
+        }
+      | { type: "delete"; entity: string }
+      | { type: "move"; entity: string; target: string };
+  }
+> = async (args, ctx) => {
+  const { axis, table, change } = args;
+  await prefetchTable(table, ctx);
+  const entries = await tableAxis(table, axis, ctx);
+  const other = await tableAxis(table, axis === "row" ? "column" : "row", ctx);
+  if (!entries.length || !other.length) return;
+  // The header is always the first row, so it can't be moved or have a row
+  // inserted above it.
+  const header =
+    axis === "row" &&
+    (await ctx.scanIndex.eav(table, "table/header-row"))[0]?.data.value !==
+      false;
+  const order = entries.map((fact) => ({
+    entityID: fact.data.value,
+    factID: fact.id,
+  }));
+  const positions = new Map(
+    entries.map((fact) => [fact.id, fact.data.position]),
+  );
+
+  if (change.type === "add") {
+    if (!validTableSize(entries.length + 1, other.length)) return;
+    const anchor = change.duplicate ?? change.before ?? change.after;
+    const anchorIndex = anchor
+      ? order.findIndex((item) => item.entityID === anchor)
+      : order.length - 1;
+    if (anchorIndex < 0) return;
+    const index = anchorIndex + (change.before ? 0 : 1);
+    if (index === 0 && header) return;
+    const source = change.duplicate;
+    const sourceRow =
+      source && axis === "row" ? await tableRowCells(source, ctx) : null;
+    if (ctx.prefetch) {
+      const additions = other.map((fact) =>
+        axis === "row"
+          ? tableCellFacts(change.item.entityID, fact.data.value)
+          : tableCellFacts(fact.data.value, change.item.entityID),
+      );
+      await ctx.prefetch(
+        [change.item.entityID, ...additions.map((item) => item.cell)],
+        [change.item.factID, ...additions.map((item) => item.reference)],
+      );
+    }
+    await ctx.createEntity({
+      entityID: change.item.entityID,
+      permission_set: args.permission_set,
+    });
+    order.splice(index, 0, change.item);
+    await writeTableAxisOrder(args, order, index, positions, ctx);
+    if (source && axis === "column") {
+      const [alignment] = await ctx.scanIndex.eav(
+        source,
+        "table/column/alignment",
+      );
+      if (alignment)
+        await ctx.assertFact({
+          entity: change.item.entityID,
+          attribute: "table/column/alignment",
+          data: alignment.data,
+        });
+    }
+    for (const fact of other) {
+      const pair =
+        axis === "row"
+          ? [change.item.entityID, fact.data.value]
+          : [fact.data.value, change.item.entityID];
+      const cell = await createTableCell(
+        pair[0],
+        pair[1],
+        args.permission_set,
+        ctx,
+      );
+      const original = sourceRow
+        ? sourceRow.get(fact.data.value)
+        : source && (await tableRowCells(fact.data.value, ctx)).get(source);
+      if (!original) continue;
+      const [text] = await ctx.scanIndex.eav(original, "block/text");
+      if (text)
+        await ctx.assertFact({
+          entity: cell,
+          attribute: "block/text",
+          data: { ...text.data, value: copyTableCellText(text.data.value) },
+        });
+    }
+    return;
+  }
+
+  const index = order.findIndex((item) => item.entityID === change.entity);
+  if (index < 0) return;
+  if (change.type === "move") {
+    const destination = order.findIndex(
+      (item) => item.entityID === change.target,
+    );
+    if (
+      destination < 0 ||
+      destination === index ||
+      (header && (index === 0 || destination === 0))
+    )
+      return;
+    const [moving] = order.splice(index, 1);
+    order.splice(destination, 0, moving);
+    await writeTableAxisOrder(args, order, destination, positions, ctx);
+    return;
+  }
+
+  if (entries.length === 1) return;
+  if (axis === "row") {
+    await deleteTableRowEntity(change.entity, ctx);
+  } else {
+    for (const row of other) {
+      for (const entry of await ctx.scanIndex.eav(
+        row.data.value,
+        "table/row/cell",
+      )) {
+        const [column] = await ctx.scanIndex.eav(
+          entry.data.value,
+          "table/cell/column",
+        );
+        if (column?.data.value === change.entity)
+          await deleteTableCell(entry.data.value, ctx);
+      }
+    }
+    await ctx.deleteEntity(change.entity);
+  }
+};
+
+const ensureTableCell: Mutation<
+  TableTarget & { row: string; column: string }
+> = async (args, ctx) => {
+  const { table, row, column } = args;
+  if (!(await tableAxis(table, "row", ctx)).some((r) => r.data.value === row))
+    return;
+  if (
+    !(await tableAxis(table, "column", ctx)).some(
+      (c) => c.data.value === column,
+    )
+  )
+    return;
+  if (
+    (await ctx.scanIndex.eav(tableCellID(row, column), "table/cell/column"))
+      .length
+  )
+    return;
+  if ((await tableRowCells(row, ctx)).has(column)) return;
+  await createTableCell(row, column, args.permission_set, ctx);
+};
+
+const pasteTableGrid: Mutation<
+  TableTarget & {
+    row: string;
+    column: string;
+    height: number;
+    width: number;
+    extraRows: TableAxis[];
+    extraColumns: TableAxis[];
+  }
+> = async (args, ctx) => {
+  await prefetchTable(args.table, ctx);
+  const rows = (await tableAxis(args.table, "row", ctx)).map(
+    (f) => f.data.value,
+  );
+  const columns = (await tableAxis(args.table, "column", ctx)).map(
+    (f) => f.data.value,
+  );
+  const firstRow = rows.indexOf(args.row);
+  const firstColumn = columns.indexOf(args.column);
+  const { width } = args;
+  if (firstRow < 0 || firstColumn < 0) return;
+  const height = Math.max(rows.length, firstRow + args.height);
+  const totalWidth = Math.max(columns.length, firstColumn + width);
+  if (!validTableSize(args.height, width)) return;
+  const expands = height !== rows.length || totalWidth !== columns.length;
+  if (expands && !validTableSize(height, totalWidth)) return;
+  if (
+    height - rows.length > args.extraRows.length ||
+    totalWidth - columns.length > args.extraColumns.length
+  )
+    return;
+
+  const newRows = args.extraRows.slice(0, height - rows.length);
+  const newColumns = args.extraColumns.slice(0, totalWidth - columns.length);
+  const additions = [...newRows, ...newColumns];
+  const rowIDs = [...rows, ...newRows.map((row) => row.entityID)];
+  const columnIDs = [
+    ...columns,
+    ...newColumns.map((column) => column.entityID),
+  ];
+  if (
+    new Set([args.table, ...rowIDs, ...columnIDs]).size !==
+    1 + height + totalWidth
+  )
+    return;
+  const cellLookups = ctx.prefetch
+    ? rowIDs.flatMap((row) =>
+        columnIDs.map((column) => tableCellFacts(row, column)),
+      )
+    : [];
+  await ctx.prefetch?.(
+    [
+      ...additions.map((item) => item.entityID),
+      ...cellLookups.map((item) => item.cell),
+    ],
+    [
+      ...additions.map((item) => item.factID),
+      ...cellLookups.map((item) => item.reference),
+    ],
+  );
+  async function append(axis: TableAxisKind, items: TableAxis[]) {
+    const last = (await tableAxis(args.table, axis, ctx)).at(-1);
+    const keys = generateNKeysBetween(
+      last?.data.position ?? null,
+      null,
+      items.length,
+    );
+    for (const [i, item] of items.entries())
+      await createTableAxis(args, axis, item, keys[i], ctx);
+  }
+  if (newRows.length) await append("row", newRows);
+  if (newColumns.length) await append("column", newColumns);
+  for (const row of newRows)
+    for (const column of columnIDs)
+      await createTableCell(row.entityID, column, args.permission_set, ctx);
+  for (const row of rows)
+    for (const column of newColumns)
+      await createTableCell(row, column.entityID, args.permission_set, ctx);
+  // The client writes the pasted text as Yjs edits (applyTableGridPaste),
+  // which drop the anchors of any comments in the overwritten text.
+  for (let i = 0; i < args.height; i++) {
+    const rowID = rowIDs[firstRow + i];
+    const cells = await tableRowCells(rowID, ctx);
+    for (let j = 0; j < width; j++) {
+      const column = columnIDs[firstColumn + j];
+      const cell =
+        cells.get(column) ??
+        (await createTableCell(rowID, column, args.permission_set, ctx));
+      await deleteTableCellComments(cell, ctx);
+    }
+  }
+};
+
+const setTableColumnAlignment: Mutation<{
+  table: string;
+  column: string;
+  alignment: TableAlignment;
+}> = async (args, ctx) => {
+  if (
+    !(await tableAxis(args.table, "column", ctx)).some(
+      (c) => c.data.value === args.column,
+    )
+  )
+    return;
+  await ctx.assertFact({
+    entity: args.column,
+    attribute: "table/column/alignment",
+    data: { type: "text-alignment-type-union", value: args.alignment },
+  });
 };
 
 const addLastBlock: Mutation<{
@@ -740,6 +1186,8 @@ const removeBlock: Mutation<
     let [type] = await ctx.scanIndex.eav(block.blockEntity, "block/type");
     if (type?.data.value === "group")
       await removeDescendants(block.blockEntity, ctx);
+    if (type?.data.value === "table")
+      await deleteTableDescendants(block.blockEntity, ctx);
     if (type?.data.value === "questions")
       for (let answer of await ctx.scanIndex.eav(
         block.blockEntity,
@@ -801,7 +1249,13 @@ const assertFact: Mutation<FactInput | Array<FactInput>> = async (
   args,
   ctx,
 ) => {
-  for (let f of [args].flat()) {
+  const batch = Array.isArray(args) ? args : [args];
+  if (batch.length > 100)
+    await ctx.prefetch?.(
+      batch.map((f) => f.entity),
+      batch.flatMap((f) => (f.id ? [f.id] : [])),
+    );
+  for (const f of batch) {
     await ctx.assertFact(f);
   }
 };
@@ -1580,13 +2034,21 @@ const deleteEditorComment: Mutation<{
   // leaves marks in a second block that doesn't own it; deleting that text
   // must not destroy a thread still anchored in the first.
   if (!fact) return;
-  await ctx.retractFact(fact.id);
-  let replies = await ctx.scanIndex.eav(args.commentEntityID, "comment/reply");
+  await deleteEditorCommentThread(args.commentEntityID, fact.id, ctx);
+};
+
+async function deleteEditorCommentThread(
+  id: string,
+  referenceID: string,
+  ctx: MutationContext,
+) {
+  await ctx.retractFact(referenceID);
+  let replies = await ctx.scanIndex.eav(id, "comment/reply");
   for (let reply of replies) {
     await ctx.deleteEntity(reply.data.value);
   }
-  await ctx.deleteEntity(args.commentEntityID);
-};
+  await ctx.deleteEntity(id);
+}
 
 const deleteEditorCommentReply: Mutation<{
   replyEntityID: string;
@@ -1622,6 +2084,11 @@ const editEditorComment: Mutation<{
 export const mutations = {
   retractAttribute,
   addBlock,
+  createTable,
+  editTableAxis,
+  ensureTableCell,
+  pasteTableGrid,
+  setTableColumnAlignment,
   addCanvasBlock,
   groupCanvasBlock,
   ungroupCanvasBlock,

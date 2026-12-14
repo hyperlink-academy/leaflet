@@ -48,6 +48,7 @@ import { ReplySmall } from "components/Icons/ReplySmall";
 import { HelpSmall } from "components/Icons/HelpSmall";
 import { LAST_USED_CODE_LANGUAGE_KEY } from "src/utils/codeLanguageStorage";
 import { getPageBlocks } from "src/replicache/getBlocks";
+import { BlockTableSmall } from "components/Icons/BlockTableSmall";
 
 type Props = {
   parent: string;
@@ -310,6 +311,45 @@ export const blockCommands: Command[] = [
         },
         redo: () => {},
       });
+    },
+  },
+  {
+    name: "Table",
+    icon: <BlockTableSmall />,
+    type: "block",
+    alternateNames: ["grid", "spreadsheet"],
+    onSelect: async (rep, props, um) => {
+      const table = props.entityID ?? v7();
+      const rows = Array.from({ length: 3 }, () => ({
+        entityID: v7(),
+        factID: v7(),
+      }));
+      const columns = Array.from({ length: 2 }, () => ({
+        entityID: v7(),
+        factID: v7(),
+      }));
+      await um.withUndoGroup(async () => {
+        props.entityID && clearCommandSearchText(props.entityID);
+        await rep.mutate.createTable({
+          parent: props.parent,
+          permission_set: props.entity_set,
+          table,
+          tableFactID: v7(),
+          position: props.entityID
+            ? ""
+            : generateKeyBetween(
+                props.position || null,
+                props.nextPosition || null,
+              ),
+          existingBlock: !!props.entityID,
+          rows,
+          columns,
+        });
+      });
+      focusBlock(
+        { entityID: table, type: "table", parent: props.parent },
+        { type: "top", left: -Infinity },
+      );
     },
   },
   {

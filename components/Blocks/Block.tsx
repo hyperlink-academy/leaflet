@@ -47,6 +47,7 @@ import { MathBlock } from "./MathBlock";
 import { CodeBlock } from "./CodeBlock";
 import { HorizontalRule } from "./HorizontalRule";
 import { DrawingBlock } from "./DrawingBlock";
+import { TableBlock } from "./TableBlock";
 import { MembersOnlyDelimiterBlock } from "./MembersOnlyDelimiterBlock";
 import { PostsListBlock } from "./PostsListBlock";
 import { RecommendedPubsBlock } from "./RecommendedPubsBlock";
@@ -125,14 +126,11 @@ export const Block = memo(function Block(
   let isMobile = useIsMobile();
   let { rep, undoManager } = useReplicache();
 
-  let { isLongPress, longPressHandlers } = useLongPress(() => {
-    if (isTextBlock[props.type]) return;
-    if (isLongPress.current) {
-      focusBlock(
-        { type: props.type, entityID: props.entityID, parent: props.parent },
-        { type: "start" },
-      );
-    }
+  let { longPressHandlers } = useLongPress(() => {
+    focusBlock(
+      { type: props.type, entityID: props.entityID, parent: props.parent },
+      { type: "start" },
+    );
   });
 
   // The dragged block and its whole subtree stay in place, dimmed, while the
@@ -216,7 +214,11 @@ export const Block = memo(function Block(
   return (
     <div
       {...(!props.preview
-        ? { ...mouseHandlers, ...longPressHandlers, ...bindSwipe() }
+        ? {
+            ...mouseHandlers,
+            ...(!isTextBlock[props.type] && longPressHandlers),
+            ...bindSwipe(),
+          }
         : {})}
       id={
         !props.preview ? elementId.block(props.entityID).container : undefined
@@ -516,6 +518,7 @@ const BlockTypeComponents: {
   "post-header": PostHeaderBlock,
   group: GroupBlock,
   drawing: DrawingBlock,
+  table: TableBlock,
 };
 
 // Only rendered on canvases. The Blocks list pads each block for a page; pull
@@ -622,7 +625,7 @@ export const BlockLayout = (props: {
           ? (e) => {
               if (
                 (e.target as Element).closest(
-                  "button, a, input, textarea, select, [contenteditable], [data-draggable]",
+                  "button, a, input, textarea, select, [contenteditable], [data-draggable], [data-table-block]",
                 )
               )
                 return;
