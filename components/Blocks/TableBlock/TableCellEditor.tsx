@@ -33,6 +33,7 @@ import {
 import { useCollabText } from "../TextBlock/useCollabText";
 import { commentDraftPlugin } from "../TextBlock/commentDraftPlugin";
 import { revealCaretAfterKeyboard } from "src/utils/prosemirror/revealCaretAfterKeyboard";
+import { useLinkPopoverStore } from "components/LinkPopover";
 import { useEditorCommentDraftStore } from "components/EditorComments/editorCommentStores";
 
 export type Navigation =
@@ -225,18 +226,6 @@ export function TableCellEditor(props: {
           view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
           return true;
         },
-        handleDOMEvents: {
-          click(_view, event) {
-            if (!event.metaKey && !event.ctrlKey) return false;
-            const href = (event.target as Element | null)
-              ?.closest("a")
-              ?.getAttribute("href");
-            if (!href || !safeLink(href)) return false;
-            window.open(href, "_blank", "noopener,noreferrer");
-            event.preventDefault();
-            return true;
-          },
-        },
         clipboardTextSerializer(slice) {
           return slice.content.textBetween(
             0,
@@ -309,6 +298,9 @@ export function TableCellEditor(props: {
           delete editorStates[props.table];
         return { editorStates };
       });
+      const popover = useLinkPopoverStore.getState();
+      if (popover.anchorElement && view.dom.contains(popover.anchorElement))
+        popover.close();
       view.destroy();
     };
   }, [

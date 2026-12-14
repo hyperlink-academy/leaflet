@@ -60,9 +60,12 @@ export function LinkPopover(props: { pageID: string }) {
     ) => {
       if (!blockEntityID || !anchorElement) return;
       let editorEntry = useEditorStates.getState().editorStates[blockEntityID];
-      if (!editorEntry?.editor || !editorEntry.view) return;
+      if (!editorEntry?.view || editorEntry.view.isDestroyed) return close();
 
-      let editor = editorEntry.editor;
+      const { view } = editorEntry;
+      if (!view.dom.contains(anchorElement)) return close();
+
+      let editor = view.state;
       let from = editorEntry.view.posAtDOM(anchorElement, 0);
       let to = editorEntry.view.posAtDOM(
         anchorElement,
@@ -70,13 +73,20 @@ export function LinkPopover(props: { pageID: string }) {
       );
       let { start, end } = findMarkRange(
         editor.doc,
-        schema.marks.link,
+        schema.marks.link.create({ href }),
         from,
         to,
       );
 
       let tr = editor.tr;
       buildTr(tr, start, end);
+
+      if (view.dom.dataset.tableCellId === blockEntityID) {
+        undoManager.withUndoGroup(() => view.dispatch(tr));
+        close();
+        view.focus();
+        return;
+      }
 
       let oldState = editor;
       let newState = editor.apply(tr);
@@ -87,7 +97,7 @@ export function LinkPopover(props: { pageID: string }) {
       setEditorState(blockEntityID, { editor: newState });
       close();
     },
-    [blockEntityID, anchorElement, undoManager, close],
+    [blockEntityID, anchorElement, href, undoManager, close],
   );
 
   let saveLink = useCallback(() => {

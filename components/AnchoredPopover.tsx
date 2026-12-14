@@ -52,10 +52,13 @@ export function AnchoredPopover(props: {
     if (!dismissOnScroll || !open || !anchorElement) return;
     let handleScroll = () => onClose();
     let scrollWrapper = anchorElement.closest(".pageScrollWrapper");
+    const tableScrollport = anchorElement.closest("[data-table-scrollport]");
     scrollWrapper?.addEventListener("scroll", handleScroll);
+    tableScrollport?.addEventListener("scroll", handleScroll);
     window.addEventListener("resize", onClose);
     return () => {
       scrollWrapper?.removeEventListener("scroll", handleScroll);
+      tableScrollport?.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", onClose);
     };
   }, [dismissOnScroll, open, anchorElement, onClose]);

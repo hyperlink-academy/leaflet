@@ -54,7 +54,8 @@ import {
 } from "components/Menu";
 import { focusPage } from "src/utils/focusPage";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
-import type { TableGrid } from "src/utils/paste/tableClipboard";
+import { safeLink, type TableGrid } from "src/utils/paste/tableClipboard";
+import { useLinkPopoverStore } from "components/LinkPopover";
 import {
   TableCellEditor,
   type CellCaret,
@@ -104,6 +105,7 @@ function TableCell(props: {
   caret?: Address["caret"];
   columnHandle?: React.ReactNode;
   label: string;
+  pageID: string;
   header: boolean;
   active: boolean;
   alignment?: string;
@@ -123,6 +125,54 @@ function TableCell(props: {
     [text],
   );
   const Tag = props.header ? "th" : "td";
+  function linkAt(target: EventTarget) {
+    return target instanceof Element
+      ? target.closest<HTMLAnchorElement>("a[href]:not(.mention)")
+      : null;
+  }
+
+  function openLinkPopover(
+    event: React.MouseEvent,
+    anchor: HTMLAnchorElement,
+    href: string,
+  ) {
+    if (!cell) return;
+    if (!props.active) {
+      const content = anchor.closest("[data-table-cell-content]");
+      if (!content) return;
+      // The static renderer can split a link at formatting boundaries. Map
+      // its text offset into the live editor instead of pairing anchor indices.
+      const textOffset = (root: Element, node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(root);
+        range.setEndBefore(node);
+        return range.toString().length;
+      };
+      const offset = textOffset(content, anchor);
+      flushSync(() =>
+        props.activate({
+          type: "point",
+          left: event.clientX,
+          top: event.clientY,
+        }),
+      );
+      const editor = props.editorRef.current?.dom;
+      if (!editor || editor.dataset.tableCellId !== cell) return;
+      const liveAnchor = Array.from(
+        editor.querySelectorAll<HTMLAnchorElement>("a[href]"),
+      ).find((link) => {
+        if (link.getAttribute("href") !== href) return false;
+        const start = textOffset(editor, link);
+        return (
+          offset >= start && offset < start + (link.textContent?.length ?? 0)
+        );
+      });
+      if (!liveAnchor) return;
+      anchor = liveAnchor;
+    }
+    useLinkPopoverStore.getState().open(href, anchor, cell, props.pageID);
+  }
+
   function sheetComment(event: React.MouseEvent) {
     if (
       !props.editable ||
@@ -165,6 +215,7 @@ function TableCell(props: {
           e.shiftKey ||
           props.active ||
           sheetComment(e) ||
+          linkAt(e.target) ||
           (e.target as Element).closest("button")
         )
           return;
@@ -183,6 +234,23 @@ function TableCell(props: {
           e.preventDefault();
       }}
       onClick={(e) => {
+        const anchor = props.editable ? linkAt(e.target) : null;
+        if (anchor) {
+          e.preventDefault();
+          e.stopPropagation();
+          const href = anchor.getAttribute("href");
+          if (!href || !safeLink(href) || e.shiftKey) return;
+          if (e.metaKey || e.ctrlKey) {
+            useLinkPopoverStore.getState().close();
+            window.open(href, "_blank", "noopener,noreferrer");
+          } else if (
+            e.detail <= 1 &&
+            !hasNativeTextSelection(e.currentTarget)
+          ) {
+            openLinkPopover(e, anchor, href);
+          }
+          return;
+        }
         const editor = props.active ? props.editorRef.current?.dom : null;
         if (editor && (e.detail > 1 || hasNativeTextSelection(editor))) return;
         const comment = sheetComment(e);
@@ -733,6 +801,7 @@ export function TableBlock(
     <TableRow
       key={row}
       table={table}
+      pageID={pageOfParent(props.parent)}
       cells={cells[row] ?? {}}
       presence={presence}
       loaded={loaded}
@@ -843,6 +912,14 @@ export function TableBlock(
         }}
         onBlur={(e) => {
           const draft = useEditorCommentDraftStore.getState().draft;
+          const { anchorElement } = useLinkPopoverStore.getState();
+          if (
+            anchorElement &&
+            e.currentTarget.contains(anchorElement) &&
+            e.relatedTarget instanceof Element &&
+            e.relatedTarget.closest(".link-popover")
+          )
+            return;
           if (
             draft?.blockID &&
             draft.blockID === editorRef.current?.dom.dataset.tableCellId
@@ -998,6 +1075,7 @@ export function TableBlock(
 
 function TableRow(props: {
   table: string;
+  pageID: string;
   cells: Record<string, CellSnapshot>;
   presence?: ReadonlyMap<string, number>;
   loaded: boolean;
@@ -1040,6 +1118,7 @@ function TableRow(props: {
         <TableCell
           key={column}
           table={props.table}
+          pageID={props.pageID}
           cell={cells[column]}
           remoteHue={cells[column] && props.presence?.get(cells[column].id)}
           columnHandle={props.columnHandle?.(column, i)}
