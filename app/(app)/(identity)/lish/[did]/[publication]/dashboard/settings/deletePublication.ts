@@ -18,7 +18,7 @@ import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { cancelPublicationMemberSubscriptions } from "src/membership.server";
 import { getCache } from "@vercel/functions";
 import { isProductionDomain } from "src/utils/isProductionDeployment";
-import { vercel, VERCEL_PROJECT, VERCEL_TEAM } from "src/vercel";
+import { removeProjectDomain } from "src/vercel";
 
 export async function deletePublication(
   publication_uri: string,
@@ -175,11 +175,7 @@ export async function deletePublication(
       defaultDomains.map(async (domain) => {
         if (isProductionDomain()) {
           try {
-            await vercel.projects.removeProjectDomain({
-              idOrName: VERCEL_PROJECT,
-              teamId: VERCEL_TEAM,
-              domain,
-            });
+            await removeProjectDomain(domain);
           } catch (e) {
             console.log("Failed to remove domain from Vercel", domain, e);
             return null;
