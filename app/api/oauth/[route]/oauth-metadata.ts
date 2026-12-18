@@ -35,7 +35,7 @@ const prodconfig: OAuthClientMetadataInput = {
   client_id: `${hostname}/api/oauth/metadata`,
   client_name: `Leaflet`,
   client_uri: hostname,
-  logo_uri: `${hostname}/logo.png`,
+  logo_uri: `${hostname}/web-app-manifest-512x512.png`,
   tos_uri: `${hostname}/legal?terms`,
   policy_uri: `${hostname}/legal?privacy`,
   redirect_uris:
