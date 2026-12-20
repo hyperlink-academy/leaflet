@@ -544,21 +544,25 @@ export async function changeMembership(
       cadence: args.cadence,
     };
 
-    // Any previously scheduled downgrade is superseded by this change.
-    await releaseSchedule(t.sub, opts);
-
     if (preview.immediate) {
+      // A declined or authentication-requiring proration charge throws and
+      // leaves the subscription on its current price, instead of switching
+      // the plan with an unpaid invoice behind it.
       await stripe.subscriptions.update(
         t.subscriptionId,
         {
           items: [{ id: t.itemId, price: t.priceId }],
           proration_behavior: "always_invoice",
           billing_cycle_anchor: t.intervalChanged ? "now" : "unchanged",
+          payment_behavior: "error_if_incomplete",
           metadata,
         },
         opts,
       );
-      await supabaseServerClient
+      // Any previously scheduled downgrade is superseded by this change, but
+      // only once it has gone through; a failed charge keeps it.
+      await releaseSchedule(t.sub, opts);
+      const { error } = await supabaseServerClient
         .from("publication_memberships")
         .update({
           tier: t.tier.id,
@@ -569,7 +573,10 @@ export async function changeMembership(
           updated_at: new Date().toISOString(),
         })
         .eq("id", args.membershipId);
+      if (error) throw error;
     } else {
+      // from_subscription refuses a subscription already on a schedule.
+      await releaseSchedule(t.sub, opts);
       const schedule = await stripe.subscriptionSchedules.create(
         { from_subscription: t.subscriptionId },
         opts,
@@ -602,7 +609,7 @@ export async function changeMembership(
         },
         opts,
       );
-      await supabaseServerClient
+      const { error } = await supabaseServerClient
         .from("publication_memberships")
         .update({
           pending_tier: t.tier.id,
@@ -610,6 +617,7 @@ export async function changeMembership(
           updated_at: new Date().toISOString(),
         })
         .eq("id", args.membershipId);
+      if (error) throw error;
     }
     return Ok({
       immediate: preview.immediate,
