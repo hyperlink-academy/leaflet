@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { getStripe } from "stripe/client";
-import { PLATFORM_FEE_BPS } from "stripe/connect";
+import { PLATFORM_FEE_BPS, isPublicationOwnerAccount } from "stripe/connect";
 import { releaseSchedule } from "stripe/schedules";
 import { supabaseServerClient } from "supabase/serverClient";
 import { isActiveMembership } from "src/membership";
@@ -104,6 +104,12 @@ export async function applyPaidOneTimeInvoice(
   if (!publication || !tier_id || !identity_id) {
     console.error(
       `[one-time] invoice ${invoice.id} has incomplete metadata; cannot apply`,
+    );
+    return null;
+  }
+  if (!(await isPublicationOwnerAccount(publication, stripeAccount))) {
+    console.error(
+      `[one-time] invoice ${invoice.id} on ${stripeAccount} claims publication ${publication}, which that account doesn't own; ignoring`,
     );
     return null;
   }

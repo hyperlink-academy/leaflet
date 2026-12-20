@@ -7,6 +7,7 @@ import { ensureSubscriberRecordsForMembership } from "src/subscriptions/membersh
 import MembershipPaymentFailed from "emails/membershipPaymentFailed";
 import { trackUserEvent } from "src/activeUserAnalytics";
 import { applyPaidOneTimeInvoice } from "stripe/oneTime";
+import { isPublicationOwnerAccount } from "stripe/connect";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://leaflet.pub";
 
@@ -151,6 +152,12 @@ async function reconcileUntrackedSubscription(
   if (!publication || !identity_id || !tier_id) {
     console.error(
       `[stripe-connect] membership subscription ${eventSub.id} has incomplete publication/identity/tier metadata; cannot reconcile`,
+    );
+    return;
+  }
+  if (!(await isPublicationOwnerAccount(publication, stripeAccount))) {
+    console.error(
+      `[stripe-connect] membership subscription ${eventSub.id} on ${stripeAccount} claims publication ${publication}, which that account doesn't own; ignoring`,
     );
     return;
   }
