@@ -74,8 +74,8 @@ function AddDomainForm(props: { onAdded: (domain: string) => void }) {
                   ? "That domain is already in use!"
                   : "An unknown error occurred",
             position: {
-              y: rect ? rect?.right - rect?.width / 2 : 0,
-              x: rect ? rect?.bottom - rect?.height / 2 : 0,
+              x: rect ? rect.left + rect.width / 2 : 0,
+              y: rect ? rect.top + rect.height / 2 : 0,
             },
           });
           return;

@@ -71,6 +71,15 @@ export async function addDomain(
       ].includes(identity.email))
   )
     return {};
+
+  let { data: existing } = await supabase
+    .from("custom_domains")
+    .select("domain")
+    .eq("identity_id", identity.id)
+    .eq("domain", domain)
+    .maybeSingle();
+  if (existing) return { domain };
+
   return await createDomain(domain, identity.email, identity.id);
 }
 
