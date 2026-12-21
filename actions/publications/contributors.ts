@@ -3,7 +3,7 @@
 import { getAuthIdentity } from "src/auth";
 import { supabaseServerClient } from "supabase/serverClient";
 import { Ok, Err, type Result } from "src/result";
-import { idResolver } from "src/identity";
+import { resolveDidOrHandle } from "src/identity";
 import { isPro } from "src/entitlements";
 
 type ContributorRow = {
@@ -37,17 +37,6 @@ async function ensureIdentity(did: string) {
     .upsert({ atp_did: did }, { onConflict: "atp_did", ignoreDuplicates: true });
 }
 
-async function resolveHandleToDid(handle: string): Promise<string | null> {
-  let trimmed = handle.trim().replace(/^@/, "");
-  if (!trimmed) return null;
-  try {
-    let did = await idResolver.handle.resolve(trimmed);
-    return did ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export async function inviteContributor(
   publication_uri: string,
   handle: string,
@@ -64,7 +53,7 @@ export async function inviteContributor(
   // the client gating. Invitees, by contrast, never need Pro to accept.
   if (!isPro(identity.entitlements)) return Err("not_pro");
 
-  let did = await resolveHandleToDid(handle);
+  let did = await resolveDidOrHandle(handle);
   if (!did) return Err("invalid_handle");
   if (did === identity.atp_did) return Err("self_invite");
 

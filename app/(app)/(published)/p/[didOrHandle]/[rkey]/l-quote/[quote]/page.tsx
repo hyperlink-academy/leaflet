@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { decodeQuotePosition } from "src/utils/quotePosition";
 import { DocumentPageRenderer } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/DocumentPageRenderer";
-import { resolveDid } from "app/(app)/(published)/p/[didOrHandle]/resolveDid";
+import { resolveDidOrHandle } from "src/identity";
 import { generateMetadata as postMetadata } from "app/(app)/(published)/p/[didOrHandle]/[rkey]/page";
 
 // On-demand ISR: rendered on first request, then served from the CDN and
@@ -31,7 +31,7 @@ export default async function Post(props: {
   if (!quotePosition) notFound();
 
   let didOrHandle = decodeURIComponent(params.didOrHandle);
-  let did = await resolveDid(didOrHandle);
+  let did = await resolveDidOrHandle(didOrHandle);
   if (!did) notFound();
   // Canonicalize handle URLs onto the DID form, matching the post page: the
   // two spellings are separate cache entries and only the DID one is what

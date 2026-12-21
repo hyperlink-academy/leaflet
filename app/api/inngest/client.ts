@@ -61,6 +61,16 @@ export const events = {
       records: Array<{ collection: string; rkey: string }>;
     }>(),
   }),
+  // `did` is "" for an account without one; `requestedBy` is the admin's
+  // identity id.
+  adminAccountDeleteRequested: eventType("admin/account.delete.requested", {
+    schema: staticSchema<{
+      identityId: string;
+      did: string;
+      deletePdsRecords: boolean;
+      requestedBy: string;
+    }>(),
+  }),
   stripeCheckoutSessionCompleted: eventType(
     "stripe/checkout.session.completed",
     { schema: staticSchema<{ sessionId: string }>() },
