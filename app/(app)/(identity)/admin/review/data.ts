@@ -120,13 +120,17 @@ const newestPosts = (account: string, limit: number) => `
     limit ${limit}
   ) p`;
 
+// An admin's "not spam" outranks whatever the policy proposes, so an account
+// they cleared leaves the queues instead of coming back on every review.
+const NOT_CLEARED = "s.human_label is distinct from 'legit'";
+
 const VIEWS: Record<View, { where: string; order: string }> = {
   review: {
-    where: "s.proposed_status = 'needs_review' and s.enforced_status is null",
+    where: `s.proposed_status = 'needs_review' and s.enforced_status is null and ${NOT_CLEARED}`,
     order: "s.first_seen desc nulls last",
   },
   spam: {
-    where: "s.proposed_status = 'spam' and s.enforced_status is null",
+    where: `s.proposed_status = 'spam' and s.enforced_status is null and ${NOT_CLEARED}`,
     order: "s.first_seen desc nulls last",
   },
   blocked: {
@@ -199,6 +203,7 @@ export async function loadReview(
            coalesce((s.stats->>'documents')::int, 0) as documents
          from review_subjects s, jsonb_array_elements(s.reasons) r
          where s.kind = 'account' and s.proposed_status in ('spam', 'needs_review')
+           and ${NOT_CLEARED}
            and r->>'code' in ('link_farm', 'known_spam_site')
            and r->>'site' is not null
        )

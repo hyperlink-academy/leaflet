@@ -118,6 +118,7 @@ export function toReviewDocument(row: {
     chars: text.length,
     links: extractLinks(out.urls),
     publishedAt: published ? new Date(published).toISOString() : null,
+    coverImage: !!record.coverImage,
   };
 }
 
