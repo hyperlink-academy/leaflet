@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { Doc, applyUpdate } from "yjs";
 import { toByteArray } from "base64-js";
 import { YJSFragmentToString } from "src/utils/yjsFragmentToString";
@@ -9,6 +9,13 @@ import { getBlocksAsHTML } from "src/utils/getBlocksAsHTML";
 import { buildTableGraph } from "src/replicache/table";
 import { v7 } from "uuid";
 import type { ReadTransaction } from "replicache";
+
+import { runTableRangeAction } from "components/Blocks/TableBlock/tableRangeActions";
+import { createUndoManager } from "src/undoManager";
+
+vi.mock("components/Blocks/TextBlock/useCollabText", () => ({
+  flushPendingTextWrites: async () => {},
+}));
 
 function plaintext(value: string) {
   if (!value) return "";
@@ -83,7 +90,7 @@ describe("table clipboard", () => {
       ["Name", "value"],
     ]);
   });
-  test("copies a selected table as semantic HTML and Markdown with rich cell content", async () => {
+  test("copies whole tables and ranges with rich text and clears a range only after a successful cut", async () => {
     const grid = parseTableClipboard(
       '<table><tr><th>Title</th><th align="right">Price</th></tr><tr><td><a href="https://example.test"><strong>Bolt</strong></a><br>Steel</td><td>$5</td></tr></table>',
       "",
@@ -91,11 +98,13 @@ describe("table clipboard", () => {
     if (!grid || grid === "too-large") throw new Error("Expected a grid");
     const table = v7();
     const axis = () => ({ entityID: v7(), factID: v7() });
+    const rows = [axis(), axis()];
+    const columns = [axis(), axis()];
     const graph = buildTableGraph({
       ...grid,
       table,
-      rows: [axis(), axis()],
-      columns: [axis(), axis()],
+      rows,
+      columns,
       style: "striped",
       borders: false,
     });
@@ -110,11 +119,13 @@ describe("table clipboard", () => {
         };
       },
     } as unknown as ReadTransaction;
+    const assertFact = vi.fn();
     const rep = {
+      mutate: { assertFact },
       query<T>(fn: (tx: ReadTransaction) => T) {
         return Promise.resolve(fn(tx));
       },
-    } as Parameters<typeof getBlocksAsHTML>[0];
+    } as unknown as Parameters<typeof getBlocksAsHTML>[0];
     const [html] = await getBlocksAsHTML(rep, [
       {
         type: "table",
@@ -138,6 +149,50 @@ describe("table clipboard", () => {
     });
     if (!copied || copied === "too-large") throw new Error("Expected a grid");
     expect(plaintext(copied.values[1][0])).toBe("Bolt\nSteel");
+    const write = vi.fn(
+      async ([clipboard]: [{ formats: Record<string, Promise<Blob>> }]) => {
+        const html = await clipboard.formats["text/html"];
+        const reader = new FileReader();
+        return new Promise<string>((resolve) => {
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsText(html);
+        });
+      },
+    );
+    vi.stubGlobal("navigator", { clipboard: { write } });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(readonly formats: Record<string, Promise<Blob>>) {}
+      },
+    );
+    const run = (action: "copy" | "cut") =>
+      runTableRangeAction(
+        rep,
+        createUndoManager(),
+        action,
+        table,
+        [rows[1].entityID],
+        [columns[0].entityID],
+      );
+    try {
+      const copy = run("copy");
+      expect(write).toHaveBeenCalledTimes(1);
+      await copy;
+      const partial = await write.mock.results[0].value;
+      const copiedHTML = new DOMParser().parseFromString(partial, "text/html");
+      expect(copiedHTML.querySelector("strong")?.textContent).toBe("Bolt");
+      expect(partial).not.toMatch(/Title|Price|<th>|\$5/);
+      expect(assertFact).not.toHaveBeenCalled();
+      write.mockRejectedValueOnce(new Error("Clipboard denied"));
+      await expect(run("cut")).rejects.toThrow("Clipboard denied");
+      expect(assertFact).not.toHaveBeenCalled();
+      await run("cut");
+      expect(assertFact).toHaveBeenCalledTimes(1);
+      expect(plaintext(assertFact.mock.calls[0][0][0].data.value)).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   test("imports a markdown table without leading pipes and retains alignment", () => {
     const result = parseTableClipboard(
