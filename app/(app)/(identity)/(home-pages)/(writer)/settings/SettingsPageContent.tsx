@@ -8,7 +8,7 @@ import { ProTab } from "./ProTab";
 import { SpeedyLink } from "components/SpeedyLink";
 import { GoToArrow } from "components/Icons/GoToArrow";
 import { useIdentityData } from "components/IdentityProvider";
-import { useIsPro, useCanSeePayments } from "src/hooks/useEntitlement";
+import { useIsPro } from "src/hooks/useEntitlement";
 import { BillingTab } from "./BillingTab";
 import type { MyMembershipsData } from "actions/memberships";
 import { MonetizationTab } from "./MonetizationTab";
@@ -27,15 +27,12 @@ export function SettingsPageContent(props: {
   memberships: MyMembershipsData | null;
   monetizationPubs: MonetizationPub[];
 }) {
-  let canSeePayments = useCanSeePayments();
   let searchParams = useSearchParams();
 
   let tabs: { value: SettingsTab; label: string }[] = [
     { value: "general", label: "General" },
     { value: "billing", label: "Billing" },
-    ...(canSeePayments
-      ? [{ value: "monetization" as const, label: "Monetization" }]
-      : []),
+    { value: "monetization", label: "Monetization" },
     { value: "pro", label: "Leaflet Pro" },
   ];
 

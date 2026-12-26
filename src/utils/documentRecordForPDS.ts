@@ -2,19 +2,29 @@ import { jsonToLex, lexToJson } from "@atproto/lexicon";
 import type { AtpBaseClient } from "lexicons/api";
 import { truncateDocumentRecordForPDS } from "src/membership";
 import { maybeOffloadPagesToBlob } from "src/utils/offloadPagesToBlob";
-import { resolveBlobLinks, type JsonBlob } from "src/utils/resolveBlobLinks";
+import { compressCoverImage } from "src/utils/compressCoverImage";
+import {
+  isPendingBlob,
+  resolveBlobLinks,
+  type JsonBlob,
+} from "src/utils/resolveBlobLinks";
 
 export async function uploadBlobFromUrl(
   agent: AtpBaseClient,
   url: string,
+  encode?: typeof compressCoverImage,
 ): Promise<JsonBlob> {
   const res = await fetch(url);
   if (res.status !== 200)
     throw new Error(`Fetching blob ${url} failed: HTTP ${res.status}`);
   const binary = await res.blob();
-  const { data } = await agent.com.atproto.repo.uploadBlob(binary, {
-    headers: { "Content-Type": binary.type },
-  });
+  const encoded =
+    encode &&
+    (await encode(Buffer.from(await binary.arrayBuffer()), binary.type));
+  const { data } = await agent.com.atproto.repo.uploadBlob(
+    encoded?.data ?? binary,
+    { headers: { "Content-Type": encoded?.mimeType ?? binary.type } },
+  );
   return data.blob.toJSON() as JsonBlob;
 }
 
@@ -53,7 +63,17 @@ export async function documentRecordForPDS<T extends { $type: string }>(
   upload: (url: string) => Promise<JsonBlob> = (url) =>
     uploadBlobFromUrl(agent, url),
 ): Promise<T> {
-  const json = markLinkBlobs(lexToJson(truncateDocumentRecordForPDS(record)));
+  const json = markLinkBlobs(
+    lexToJson(truncateDocumentRecordForPDS(record)),
+  ) as { coverImage?: unknown };
+  // Resolved ahead of the generic walk, whose `upload` copies bytes as they
+  // are and may be shared with a block showing the same image at full size.
+  if (isPendingBlob(json.coverImage))
+    json.coverImage = await uploadBlobFromUrl(
+      agent,
+      json.coverImage.ref.$link,
+      compressCoverImage,
+    );
   const { record: resolved } = await resolveBlobLinks(json, upload);
   const forPds = jsonToLex(resolved as Parameters<typeof jsonToLex>[0]) as T;
   if (forPds.$type !== "site.standard.document") return forPds;

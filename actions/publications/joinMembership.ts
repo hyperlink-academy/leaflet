@@ -14,8 +14,10 @@ import {
 import {
   isActiveMembership,
   buildMembershipTiers,
+  type MembershipCadence,
   type MembershipTiers,
 } from "src/membership";
+import { applyPaidOneTimeInvoice, chargeOneTimeInvoice } from "stripe/oneTime";
 import { getReaderMembership, notifyNewMember } from "src/membership.server";
 import { ensureSubscriberRecordsForMembership } from "src/subscriptions/membership";
 import {
@@ -92,7 +94,7 @@ export async function getMembershipTiers(
     .from("publications")
     .select(
       `publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
-       publication_membership_tiers(id, name, description, monthly_price_cents, annual_price_cents, active, sort_order)`,
+       publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order)`,
     )
     .eq("uri", publicationUri)
     .maybeSingle();
@@ -152,7 +154,8 @@ export type SubscribeToTierResult = {
 export async function subscribeToTier(args: {
   publicationUri: string;
   tierId: string;
-  cadence: "month" | "year";
+  // Ignored for one-time tiers, which always resolve to "once".
+  cadence: MembershipCadence;
   // Analytics: where the join flow was opened from.
   source?: SubscriptionSource;
 }): Promise<Result<SubscribeToTierResult, SubscribeError>> {
@@ -181,10 +184,14 @@ export async function subscribeToTier(args: {
     return Err("own_publication");
   if (!tier) return Err("tier_not_found");
 
+  const oneTime = tier.billing === "one_time";
+  const cadence: MembershipCadence = oneTime
+    ? "once"
+    : args.cadence === "year"
+      ? "year"
+      : "month";
   const priceId =
-    args.cadence === "year"
-      ? tier.stripe_price_annual_id
-      : tier.stripe_price_monthly_id;
+    cadence === "year" ? tier.stripe_price_annual_id : tier.stripe_price_id;
   if (!priceId) return Err("tier_not_found");
 
   // The subscription is a direct charge on the publisher's connected account.
@@ -258,6 +265,41 @@ export async function subscribeToTier(args: {
       }
     }
 
+    // An abandoned one-time attempt leaves an open invoice whose hosted page
+    // could still be paid; void it so a retry can't end up charging twice.
+    // The reader may also have just paid it there, ahead of the webhook: that
+    // payment is the join, and charging again would bill them twice.
+    if (existing?.stripe_invoice_id && !isActiveMembership(existing)) {
+      const priorAccount = existing.stripe_account_id ?? stripeAccount;
+      const prior = await stripe.invoices
+        .retrieve(existing.stripe_invoice_id, { stripeAccount: priorAccount })
+        .catch((e) => {
+          if ((e as { code?: string })?.code === "resource_missing")
+            return null;
+          throw e;
+        });
+      if (prior?.status === "paid") {
+        const applied = await applyPaidOneTimeInvoice(prior, priorAccount, {
+          source: sanitizeSubscriptionSource(args.source),
+        });
+        if (!applied) return Err("stripe_error");
+        if (applied.activated)
+          trackUserEvent(identity, "join_membership", {
+            publication: args.publicationUri,
+            tier: prior.metadata?.tier_id ?? tier.id,
+            cadence: "once",
+            ...subscriptionSourceProperties(
+              sanitizeSubscriptionSource(args.source),
+            ),
+          });
+        return Ok({ status: "active", hostedInvoiceUrl: null });
+      }
+      if (prior?.status === "open")
+        await stripe.invoices.voidInvoice(prior.id!, undefined, {
+          stripeAccount: priorAccount,
+        });
+    }
+
     const connectedCustomerId = await getOrCreateConnectedCustomer(
       identity,
       stripeAccount,
@@ -268,6 +310,68 @@ export async function subscribeToTier(args: {
       connectedCustomerId,
       stripeAccount,
     });
+
+    if (oneTime) {
+      const source = sanitizeSubscriptionSource(args.source);
+      const invoice = await chargeOneTimeInvoice({
+        stripeAccount,
+        customerId: connectedCustomerId,
+        paymentMethodId: clonedPmId,
+        priceId,
+        priceCents: tier.price_cents,
+        metadata: {
+          publication: args.publicationUri,
+          tier_id: tier.id,
+          identity_id: identity.id,
+        },
+        idempotencyKey: `membership-once-${identity.id}-${args.publicationUri}-${tier.id}-${existing?.stripe_invoice_id ?? existing?.stripe_subscription_id ?? "new"}`,
+      });
+      if (invoice.status === "paid") {
+        const applied = await applyPaidOneTimeInvoice(invoice, stripeAccount, {
+          source,
+        });
+        // Not activated here means the invoice webhook got there first and
+        // already tracked the join.
+        if (applied?.activated)
+          trackUserEvent(identity, "join_membership", {
+            publication: args.publicationUri,
+            tier: tier.id,
+            cadence,
+            ...subscriptionSourceProperties(source),
+          });
+        return Ok({ status: "active", hostedInvoiceUrl: null });
+      }
+      // Tracked so the invoice webhook can find the row once the reader
+      // finishes on the hosted page.
+      const { error } = await supabaseServerClient
+        .from("publication_memberships")
+        .upsert(
+          {
+            publication: args.publicationUri,
+            identity_id: identity.id,
+            tier: tier.id,
+            cadence,
+            stripe_account_id: stripeAccount,
+            stripe_customer_id: connectedCustomerId,
+            stripe_invoice_id: invoice.id,
+            stripe_subscription_id: null,
+            stripe_price_id: priceId,
+            status: "incomplete",
+            current_period_end: null,
+            cancel_at_period_end: false,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "publication,identity_id" },
+        );
+      if (error) {
+        console.error("[joinMembership] one-time row upsert failed:", error);
+        return Err("stripe_error");
+      }
+      return Ok({
+        status: "requires_action",
+        hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
+      });
+    }
 
     // Default payment behavior finalizes and charges the first invoice inline.
     // With a saved off-session card the charge is merchant-initiated: it either
@@ -285,7 +389,7 @@ export async function subscribeToTier(args: {
           publication: args.publicationUri,
           tier_id: tier.id,
           identity_id: identity.id,
-          cadence: args.cadence,
+          cadence,
         },
         expand: ["latest_invoice"],
       },
@@ -295,7 +399,7 @@ export async function subscribeToTier(args: {
         // subscription id so a retry after an abandoned attempt (which cancels
         // that prior sub above) produces a genuinely new subscription rather than
         // Stripe replaying the stale, now-canceled one.
-        idempotencyKey: `membership-sub-${identity.id}-${args.publicationUri}-${args.tierId}-${args.cadence}-${existing?.stripe_subscription_id ?? "new"}`,
+        idempotencyKey: `membership-sub-${identity.id}-${args.publicationUri}-${args.tierId}-${cadence}-${existing?.stripe_subscription_id ?? "new"}`,
       },
     );
 
@@ -313,10 +417,11 @@ export async function subscribeToTier(args: {
           publication: args.publicationUri,
           identity_id: identity.id,
           tier: tier.id,
-          cadence: args.cadence,
+          cadence,
           stripe_account_id: stripeAccount,
           stripe_customer_id: connectedCustomerId,
           stripe_subscription_id: subscription.id,
+          stripe_invoice_id: null,
           stripe_price_id: priceId,
           status: subscription.status,
           current_period_end: periodEnd
@@ -358,7 +463,7 @@ export async function subscribeToTier(args: {
       trackUserEvent(identity, "join_membership", {
         publication: args.publicationUri,
         tier: tier.id,
-        cadence: args.cadence,
+        cadence,
         ...subscriptionSourceProperties(
           sanitizeSubscriptionSource(args.source),
         ),

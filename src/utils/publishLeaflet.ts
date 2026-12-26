@@ -4,6 +4,7 @@ import {
   AtpBaseClient,
   PubLeafletBlocksBskyPost,
   PubLeafletBlocksText,
+  PubLeafletBlocksTable,
   PubLeafletContent,
   PubLeafletDocument,
   PubLeafletRichtextFacet,
@@ -32,6 +33,7 @@ import {
   PublishImageError,
 } from "src/utils/publishHelpers";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
+import { compressCoverImage } from "src/utils/compressCoverImage";
 import { makeGatedImageStore } from "src/utils/gatedDocumentImages";
 import {
   getFirstPageMembersDelimiter,
@@ -413,9 +415,15 @@ async function publish({
         if (imageResponse.status === 200) {
           let binary = await imageResponse.blob();
           bytes = binary.size;
+          step = "compress";
+          let cover = await compressCoverImage(
+            Buffer.from(await binary.arrayBuffer()),
+            binary.type,
+          );
+          bytes = cover.data.length;
           step = "uploadBlob";
-          let blob = await agent.com.atproto.repo.uploadBlob(binary, {
-            headers: { "Content-Type": binary.type },
+          let blob = await agent.com.atproto.repo.uploadBlob(cover.data, {
+            headers: { "Content-Type": cover.mimeType },
             signal: AbortSignal.timeout(BLOB_UPLOAD_TIMEOUT_MS),
           });
           coverImageBlob = blob.data.blob;
@@ -816,9 +824,12 @@ async function createMentionNotifications(
       }
     }
 
-    // Check for text blocks with mentions
-    if (block.$type === "pub.leaflet.blocks.text") {
-      const textBlock = block as PubLeafletBlocksText.Main;
+    const textBlocks = PubLeafletBlocksText.isMain(block)
+      ? [block]
+      : PubLeafletBlocksTable.isMain(block)
+        ? block.rows.flatMap((row) => row.cells)
+        : [];
+    for (const textBlock of textBlocks) {
       if (textBlock.facets) {
         for (const facet of textBlock.facets) {
           for (const feature of facet.features) {

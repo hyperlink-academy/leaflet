@@ -6,12 +6,12 @@ import { ManageSubscription } from "components/Subscribe/ManageSubscribe";
 import { useViewerSubscription } from "components/Subscribe/viewerSubscription";
 import { ButtonPrimary } from "components/Buttons";
 import { PubIcon } from "components/ActionBar/Publications";
-import { formatPrice } from "components/Memberships/TierGrid";
 import type { CtaDefaults } from "src/publicationDefaults";
 import { useMyMembership } from "components/Memberships/useMyMembership";
 import { revalidateUnlocks } from "components/Memberships/revalidateUnlocks";
 import {
   daysUntilLabel,
+  fromPriceLabel,
   membershipUnlocksGatedPost,
   widerReleaseAudience,
   widerReleaseReaches,
@@ -177,7 +177,7 @@ export function membersOnlyPaywallCopy(input: {
       gatePolicy?.audience === "subscribers"
         ? "Available to subscribers"
         : cheapest
-          ? `Available starting from ${formatPrice(cheapest.monthly_price_cents)}/month.`
+          ? `Available starting from ${fromPriceLabel(unlockingTiers(tiers, gatePolicy))}.`
           : null,
     needsUpgrade,
     canUpgrade,
@@ -185,17 +185,22 @@ export function membersOnlyPaywallCopy(input: {
   };
 }
 
+function unlockingTiers(
+  tiers: MembershipTiers["paid"],
+  policy: GatePolicy | null,
+) {
+  return tiers.filter((tier) =>
+    membershipUnlocksGatedPost({ kind: "paid", tierId: tier.id }, policy),
+  );
+}
+
 function cheapestUnlockingTier(
   tiers: MembershipTiers["paid"],
   policy: GatePolicy | null,
 ) {
-  let unlocking = tiers.filter((tier) =>
-    membershipUnlocksGatedPost({ kind: "paid", tierId: tier.id }, policy),
-  );
+  let unlocking = unlockingTiers(tiers, policy);
   return unlocking.length
-    ? unlocking.reduce((a, b) =>
-        b.monthly_price_cents < a.monthly_price_cents ? b : a,
-      )
+    ? unlocking.reduce((a, b) => (b.price_cents < a.price_cents ? b : a))
     : null;
 }
 

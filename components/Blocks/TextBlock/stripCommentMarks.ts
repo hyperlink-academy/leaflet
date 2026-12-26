@@ -51,3 +51,15 @@ function stripFootnoteFragment(fragment: Fragment): Fragment {
   });
   return Fragment.fromArray(children);
 }
+
+export function commentIDs(doc: Node) {
+  const ids = new Set<string>();
+  doc.descendants((node) => {
+    for (const mark of node.marks) {
+      if (mark.type.name === "comment")
+        for (const id of ((mark.attrs.commentID as string) || "").split(" "))
+          if (id) ids.add(id);
+    }
+  });
+  return ids;
+}

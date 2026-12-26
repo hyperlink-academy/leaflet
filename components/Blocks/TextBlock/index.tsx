@@ -289,9 +289,11 @@ function BaseTextBlock(props: BlockProps & { className?: string }) {
         {overlay}
         <pre
           data-entityid={props.entityID}
-          onFocus={() => {
+          onFocus={(event) => {
             handleMentionOpenChange(false);
+            const editor = event.currentTarget;
             setTimeout(() => {
+              if (editor.ownerDocument.activeElement !== editor) return;
               useUIState.getState().focusAndSelectBlock({
                 entityID: props.entityID,
                 parent: props.parent,

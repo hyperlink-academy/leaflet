@@ -21,6 +21,7 @@ const handledByHTML = [
   "horizontal-rule",
   "card",
   "embedded-canvas",
+  "table",
 ] as const;
 const NOT_COPYABLE = {
   mailbox:

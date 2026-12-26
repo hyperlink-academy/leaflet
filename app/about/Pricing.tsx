@@ -137,14 +137,6 @@ export const Pricing = () => {
                   Invite unlimited contributors
                 </div>
               </li>
-
-              <hr className="border-border-light" />
-              <li>
-                <div>Coming soon!</div>
-                <div className="text-tertiary text-base">
-                  Memberships and more
-                </div>
-              </li>
             </ul>
           </div>
         </div>

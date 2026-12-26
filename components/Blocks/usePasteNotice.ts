@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useToaster } from "components/Toast";
-import type { BlockType } from "src/utils/paste/htmlToBlocks";
+import { MAX_TABLE_CELLS } from "src/replicache/table";
+import type { BlockType, BuildResult } from "src/utils/paste/htmlToBlocks";
 
 const blockNames: Partial<Record<BlockType, string>> = {
   "members-only-delimiter": "Paywall",
@@ -16,7 +17,18 @@ const blockNames: Partial<Record<BlockType, string>> = {
 export function usePasteNotice() {
   const toast = useToaster();
   return useCallback(
-    (skipped: BlockType[]) => {
+    ({
+      skipped,
+      tableTooLarge,
+    }: Pick<BuildResult, "skipped" | "tableTooLarge">) => {
+      if (tableTooLarge) {
+        toast({
+          type: "error",
+          content: `Tables can have up to ${MAX_TABLE_CELLS.toLocaleString()} cells.`,
+        });
+        return;
+      }
+      if (skipped.length === 0) return;
       const names = [...new Set(skipped)].map(
         (type) => blockNames[type] ?? type.replaceAll("-", " "),
       );

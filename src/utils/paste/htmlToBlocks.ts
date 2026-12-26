@@ -19,6 +19,8 @@ import { multiBlockSchema, schema } from "components/Blocks/TextBlock/schema";
 import type { Fact } from "src/replicache";
 import type { FactInput } from "src/replicache/mutations";
 import type { FilterAttributes } from "src/replicache/attributes";
+import { buildTableGraph } from "src/replicache/table";
+import { parseTableElement, type TableImport } from "./tableClipboard";
 import {
   clipboardBlockAttributes,
   clipboardBlockSelector,
@@ -56,6 +58,7 @@ export type BuildResult = {
   imageTasks: ImageRefetchTask[];
   skipped: BlockType[];
   blueskyPosts: { entityID: string; uri: string }[];
+  tableTooLarge?: boolean;
 };
 
 const emptyBuildResult = (): BuildResult => ({
@@ -98,6 +101,7 @@ function mergeInto(target: BuildResult, source: BuildResult) {
   target.imageTasks.push(...source.imageTasks);
   target.skipped.push(...source.skipped);
   target.blueskyPosts.push(...source.blueskyPosts);
+  if (source.tableTooLarge) target.tableTooLarge = true;
 }
 
 // Parse a clipboard text/html payload into the block-level elements the block
@@ -141,6 +145,40 @@ export function buildBlocksFromPasteHTML(
   return buildBlocksFromElements(parsePasteHTMLToElements(html), opts);
 }
 
+export function buildTableBlock(
+  grid: TableImport,
+  { parent, permission_set }: { parent: string; permission_set: string },
+): BuildResult {
+  const result = emptyBuildResult();
+  if (grid === "too-large") return { ...result, tableTooLarge: true };
+  if (!grid) return result;
+  const entityID = v7();
+  const axis = () => ({ entityID: v7(), factID: v7() });
+  const graph = buildTableGraph({
+    ...grid,
+    table: entityID,
+    rows: Array.from({ length: grid.values.length }, axis),
+    columns: Array.from({ length: grid.values[0].length }, axis),
+  });
+  result.blocks.push({
+    entityID,
+    parent,
+    type: "table",
+    facts: [
+      {
+        entity: entityID,
+        attribute: "block/type",
+        data: { type: "block-type-union", value: "table" },
+      },
+      ...graph.facts,
+    ],
+  });
+  result.extraEntities.push(
+    ...graph.entities.map((entityID) => ({ entityID, permission_set })),
+  );
+  return result;
+}
+
 function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
   const { parent, permission_set, listStyle } = opts;
   const result = emptyBuildResult();
@@ -169,6 +207,9 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
     );
     return buildClipboardBlock(element, legacyType, opts);
   }
+
+  if (child.tagName === "TABLE")
+    return buildTableBlock(parseTableElement(child as HTMLTableElement), opts);
 
   if (child.tagName === "UL" || child.tagName === "OL") {
     const childListStyle = child.tagName === "OL" ? "ordered" : "unordered";
@@ -508,9 +549,15 @@ function buildBlockFromHTML(child: Element, opts: BuildOptions): BuildResult {
       >();
       const audienceFacts = new Map<string, Fact<any>[]>();
       for (const f of cardFacts) {
-        if (!oldToNew.has(f.entity)) {
+        // A left-aligned table column has no facts of its own.
+        const copied =
+          f.attribute === "table/column"
+            ? [f.entity, f.data.value]
+            : [f.entity];
+        for (const id of copied) {
+          if (oldToNew.has(id)) continue;
           const newID = v7();
-          oldToNew.set(f.entity, newID);
+          oldToNew.set(id, newID);
           result.extraEntities.push({ entityID: newID, permission_set });
         }
         if (
@@ -919,6 +966,7 @@ function encodeYJSDoc(doc: ProsemirrorNode): string {
 // so a hyperlink in flowing prose parses as an inline link mark instead of
 // splitting the paragraph and becoming its own (async) link block.
 const BLOCK_FLATTEN_TAGS = new Set([
+  "TABLE",
   "BLOCKQUOTE",
   "P",
   "PRE",

@@ -124,11 +124,17 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   let rootEntity = res.data?.root_entity;
   if (!rootEntity || !res.data || res.data.blocked_by_admin)
     return { title: "Leaflet not found" };
+  // Edit links grant write access to whoever has the URL, so keep them out of
+  // search results; read-only share links stay indexable.
+  let robots = res.data.permission_token_rights.some((r) => r.write)
+    ? { index: false, follow: false }
+    : undefined;
   let publication_data = getPublicationMetadataFromLeafletData(res.data);
   if (publication_data) {
     return {
       title: publication_data.title || "Untitled",
       description: publication_data.description,
+      robots,
     };
   }
   let initialFacts = await getInitialFacts(rootEntity);
@@ -138,7 +144,11 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   let [firstBlock, secondBlock] = getPageReadingOrder(scan, firstPage).filter(
     (b) => b.type === "text" || b.type === "heading",
   );
-  let metadata: Metadata = { title: "Untitled Leaflet", description: " " };
+  let metadata: Metadata = {
+    title: "Untitled Leaflet",
+    description: " ",
+    robots,
+  };
 
   let titleFact = initialFacts.find(
     (f) => f.entity === firstBlock?.entityID && f.attribute === "block/text",

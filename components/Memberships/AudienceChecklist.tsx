@@ -1,12 +1,17 @@
 "use client";
 import { Checkbox } from "components/Checkbox";
-import { formatPrice } from "components/Memberships/TierGrid";
-import type { AudiencePolicy, GatePolicy } from "src/membership";
+import {
+  tierBasePriceLabel,
+  toTierBilling,
+  type AudiencePolicy,
+  type GatePolicy,
+} from "src/membership";
 
 export type AudienceChecklistTier = {
   id: string;
   name: string;
-  monthly_price_cents: number;
+  billing: string;
+  price_cents: number;
 };
 
 type ChecklistProps =
@@ -117,7 +122,10 @@ function TierLabel(props: { tier: AudienceChecklistTier }) {
     <span className="flex justify-between gap-2 w-full min-w-0">
       <span className="truncate">{props.tier.name}</span>
       <span className="text-tertiary font-normal shrink-0">
-        {formatPrice(props.tier.monthly_price_cents)}/mo
+        {tierBasePriceLabel({
+          billing: toTierBilling(props.tier.billing),
+          price_cents: props.tier.price_cents,
+        })}
       </span>
     </span>
   );

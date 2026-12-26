@@ -78,6 +78,32 @@ export async function createOnboardingLink(args: {
   });
 }
 
+// Publishers hold full-dashboard accounts and can create subscriptions and
+// invoices with arbitrary metadata on them, all of which reach the Connect
+// webhook signed by Stripe. Before metadata naming a publication grants a
+// membership, the object must live on that publication owner's account.
+export async function isPublicationOwnerAccount(
+  publication: string,
+  stripeAccount: string,
+): Promise<boolean> {
+  const [pubRes, accountRes] = await Promise.all([
+    supabaseServerClient
+      .from("publications")
+      .select("identity_did")
+      .eq("uri", publication)
+      .maybeSingle(),
+    supabaseServerClient
+      .from("stripe_connected_accounts")
+      .select("identities(atp_did)")
+      .eq("stripe_account_id", stripeAccount)
+      .maybeSingle(),
+  ]);
+  if (pubRes.error) throw pubRes.error;
+  if (accountRes.error) throw accountRes.error;
+  const ownerDid = pubRes.data?.identity_did;
+  return !!ownerDid && accountRes.data?.identities?.atp_did === ownerDid;
+}
+
 // Also works for accounts created via Accounts v2 before the v1 port: the v1
 // Accounts endpoint returns the same charges_enabled/payouts_enabled/
 // details_submitted flags for those.

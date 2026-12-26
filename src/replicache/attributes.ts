@@ -644,7 +644,46 @@ export const BLOCK_TYPES = [
   "group",
   // Canvas-only freehand ink.
   "drawing",
+  "table",
 ] as const;
+
+// Tables deliberately keep their axes as entities rather than encoding a
+// two-dimensional array in one fact. That lets collaborators insert, delete,
+// and reorder rows or columns without changing the identity of a cell.
+const TableBlockAttributes = {
+  "table/row": {
+    type: "ordered-reference",
+    cardinality: "many",
+  },
+  "table/column": {
+    type: "ordered-reference",
+    cardinality: "many",
+  },
+  "table/header-row": {
+    type: "boolean",
+    cardinality: "one",
+  },
+  "table/style": {
+    type: "table-style-union",
+    cardinality: "one",
+  },
+  "table/borders": {
+    type: "boolean",
+    cardinality: "one",
+  },
+  "table/row/cell": {
+    type: "reference",
+    cardinality: "many",
+  },
+  "table/cell/column": {
+    type: "reference",
+    cardinality: "one",
+  },
+  "table/column/alignment": {
+    type: "text-alignment-type-union",
+    cardinality: "one",
+  },
+} as const;
 
 export const Attributes = {
   ...RootAttributes,
@@ -667,6 +706,7 @@ export const Attributes = {
   ...QuestionsBlockAttributes,
   ...PostHeaderBlockAttributes,
   ...DrawingBlockAttributes,
+  ...TableBlockAttributes,
 };
 export type Attributes = typeof Attributes;
 
@@ -731,6 +771,10 @@ export type Data<A extends keyof typeof Attributes> = {
   "text-size-union": {
     type: "text-size-union";
     value: "default" | "small" | "large";
+  };
+  "table-style-union": {
+    type: "table-style-union";
+    value: "default" | "striped";
   };
   "page-type-union": { type: "page-type-union"; value: "doc" | "canvas" };
   "block-type-union": {

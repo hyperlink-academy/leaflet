@@ -1,4 +1,5 @@
-import { XmlElement, XmlText, XmlHook } from "yjs";
+import { Doc, XmlElement, XmlText, XmlHook, applyUpdate } from "yjs";
+import { toByteArray } from "base64-js";
 
 export type Delta = {
   insert: string;
@@ -43,4 +44,18 @@ export function YJSFragmentToString(
       .join("");
   }
   return "";
+}
+
+export function yjsUpdateToPlaintext(value: string): string {
+  const doc = new Doc();
+  try {
+    applyUpdate(doc, toByteArray(value));
+    return doc
+      .getXmlFragment("prosemirror")
+      .toArray()
+      .map(YJSFragmentToString)
+      .join("\n");
+  } finally {
+    doc.destroy();
+  }
 }

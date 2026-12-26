@@ -8,7 +8,10 @@ import { useUIState } from "src/useUIState";
 import { elementId } from "src/utils/elementId";
 import { type CanvasBounds, clampToCanvas } from "src/utils/embeddedCanvasSize";
 import { hasLeafletClipboardMarkup } from "src/utils/paste/clipboardBlocks";
-import { parsePasteHTMLToElements } from "src/utils/paste/htmlToBlocks";
+import {
+  buildBlocksFromElements,
+  parsePasteHTMLToElements,
+} from "src/utils/paste/htmlToBlocks";
 import { bulkPaste } from "./TextBlock/useHandlePaste";
 import { useClipboardDestination } from "./useClipboardDestination";
 import { usePasteNotice } from "./usePasteNotice";
@@ -117,7 +120,7 @@ export const useHandleCanvasPaste = (
   const { rep, undoManager } = useReplicache();
   const { set } = useEntitySetContext();
   const getDestination = useClipboardDestination();
-  const onSkipped = usePasteNotice();
+  const notifyPaste = usePasteNotice();
 
   useEffect(() => {
     if (!enabled) return;
@@ -168,15 +171,18 @@ export const useHandleCanvasPaste = (
       });
       if (rep && hasLeafletBlocks) {
         void bulkPaste({
-          children: blocks,
+          result: buildBlocksFromElements(blocks, {
+            parent: entityID,
+            permission_set: set,
+            destination: getDestination(entityID, true),
+          }),
           rep,
           undoManager,
           entity_set: { set },
           pasteParent: entityID,
           position: null,
           nextPosition: null,
-          destination: getDestination(entityID, true),
-          onSkipped,
+          notifyPaste,
           canvasPosition: clampToCanvas(
             { x: center.x - IMAGE_WIDTH / 2, y: center.y },
             { width: IMAGE_WIDTH, height: 100 },
@@ -209,6 +215,6 @@ export const useHandleCanvasPaste = (
     undoManager,
     set,
     getDestination,
-    onSkipped,
+    notifyPaste,
   ]);
 };

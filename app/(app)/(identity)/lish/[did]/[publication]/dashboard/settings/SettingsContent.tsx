@@ -21,7 +21,7 @@ import { NewsletterSettings } from "./NewsletterSettings";
 import { ContributorSettings } from "./ContributorSettings";
 import { MonetizationSettings } from "./MonetizationSettings";
 import { CtaSettings } from "./CtaSettings";
-import { useIsPro, useCanSeePayments } from "src/hooks/useEntitlement";
+import { useIsPro } from "src/hooks/useEntitlement";
 import { useIdentityData } from "components/IdentityProvider";
 import { isOAuthSessionError, OAuthErrorMessage } from "components/OAuthError";
 import { SettingsPageLayout, SettingsSection } from "components/SettingsLayout";
@@ -49,7 +49,6 @@ export function usePubSettingsTabs(): {
   let { identity } = useIdentityData();
   let isOwner =
     !!identity?.atp_did && identity.atp_did === data?.publication?.identity_did;
-  let canSeePayments = useCanSeePayments();
 
   if (!isOwner) return [];
   // Contributors and Newsletter are Pro features, but non-Pro owners still get
@@ -57,9 +56,7 @@ export function usePubSettingsTabs(): {
   return [
     { value: "general" as const, label: "General" },
     { value: "cta" as const, label: "CTA" },
-    ...(canSeePayments
-      ? [{ value: "monetization" as const, label: "Monetization" }]
-      : []),
+    { value: "monetization" as const, label: "Monetization" },
     { value: "contributors" as const, label: "Contributors" },
     { value: "newsletter" as const, label: "Newsletter" },
   ];

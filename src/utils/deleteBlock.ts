@@ -7,12 +7,14 @@ import { focusBlock } from "src/utils/focusBlock";
 import { UndoManager } from "src/undoManager";
 import { pageOfParent } from "src/utils/blockGroups";
 import { removeBlocksAndClosePages } from "./removeBlocksAndClosePages";
+import { flushPendingTextWrites } from "components/Blocks/TextBlock/useCollabText";
 
 export async function deleteBlock(
   entities: string[],
   rep: Replicache<ReplicacheMutators>,
   undoManager?: UndoManager,
 ) {
+  await flushPendingTextWrites();
   //  the next and previous blocks in the block list
   // if the focused thing is a page and not a block, return
   let focusedBlock = useUIState.getState().focusedEntity;

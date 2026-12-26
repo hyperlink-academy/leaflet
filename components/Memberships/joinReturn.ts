@@ -36,7 +36,8 @@ export function readJoinResume(): JoinResume | null {
   const sessionId = params.get("wallet_session");
   const tierId = params.get("join_tier");
   const cad = params.get("join_cadence");
-  const cadence = cad === "year" ? "year" : cad === "month" ? "month" : null;
+  const cadence: Cadence | null =
+    cad === "year" || cad === "month" || cad === "once" ? cad : null;
   if (!sessionId && !tierId) return null;
   if (!claimJoinReturn()) return null;
   window.history.replaceState(null, "", window.location.pathname);

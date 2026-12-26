@@ -23,6 +23,10 @@ const mirroredAttributes = [
   "canvas/block",
   "block/footnote",
   "block/comment",
+  "table/row",
+  "table/column",
+  "table/row/cell",
+  "table/cell/column",
   "gallery/image",
 ] as const;
 type MirroredAttribute = (typeof mirroredAttributes)[number];

@@ -40,6 +40,7 @@ import {
   PubLeafletBlocksSignup,
   PubLeafletBlocksPostHeader,
   PubLeafletBlocksText,
+  PubLeafletBlocksTable,
   PubLeafletBlocksUnorderedList,
   PubLeafletBlocksWebsite,
   PubLeafletPagesCanvas,
@@ -56,6 +57,7 @@ import type { Fact } from "src/replicache";
 import type { Attribute } from "src/replicache/attributes";
 import { scanIndexLocal } from "src/replicache/utils";
 import { getBlocksWithTypeLocal } from "src/replicache/getBlocks";
+import { readTable } from "src/replicache/table";
 import { isTextBlock } from "src/utils/isTextBlock";
 import { List, parseBlocksToList } from "src/utils/parseBlocksToList";
 import { Delta, YJSFragmentToString } from "src/utils/yjsFragmentToString";
@@ -170,10 +172,10 @@ export async function processBlocksToPages(opts: {
   };
 
   const getBlockContent = (b: string) => {
-    const [content] = scan.eav(b, "block/text");
-    if (!content) return ["", [] as PubLeafletRichtextFacet.Main[]] as const;
+    const value = scan.eav(b, "block/text")[0]?.data.value;
+    if (!value) return ["", [] as PubLeafletRichtextFacet.Main[]] as const;
     const doc = new Y.Doc();
-    const update = base64.toByteArray(content.data.value);
+    const update = base64.toByteArray(value);
     Y.applyUpdate(doc, update);
     const nodes = doc.getXmlElement("prosemirror").toArray();
     const stringValue = YJSFragmentToString(nodes[0]);
@@ -394,6 +396,28 @@ export async function processBlocksToPages(opts: {
         plaintext: stringValue,
         ...(facets.length > 0 && { facets }),
         ...(textSize && { textSize: textSize.data.value }),
+      };
+      return block;
+    },
+    table: async (b) => {
+      const table = readTable(b.entityID, scan);
+      if (!table.rows.length || !table.columns.length) return;
+      const block: $Typed<PubLeafletBlocksTable.Main> = {
+        $type: "pub.leaflet.blocks.table",
+        rows: table.rows.map((row) => ({
+          cells: table.columns.map((column) => {
+            const cell = table.cell(row, column);
+            if (!cell) return { plaintext: "" };
+            const [plaintext, facets] = getBlockContent(cell);
+            return { plaintext, ...(facets.length > 0 && { facets }) };
+          }),
+        })),
+        ...(table.header && { headerRow: true }),
+        ...(table.striped && { style: "striped" }),
+        ...(!table.borders && { borders: false }),
+        ...(table.alignments.some((alignment) => alignment !== "left") && {
+          columnAlignments: table.alignments,
+        }),
       };
       return block;
     },

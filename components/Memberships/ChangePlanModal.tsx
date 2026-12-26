@@ -18,6 +18,7 @@ import { useMembershipTiers } from "components/Memberships/useMembershipTiers";
 import {
   TierGrid,
   formatPrice,
+  priceLabel,
   effectiveCadence,
   tierPriceLabel,
   type MembershipPlan,
@@ -26,10 +27,16 @@ import {
 import type { GatePolicy, MembershipTiers, WiderRelease } from "src/membership";
 
 export function membershipPrice(m: MyMembership): string | null {
-  const cents = m.cadence === "year" ? m.annualPriceCents : m.monthlyPriceCents;
+  const cents = m.cadence === "year" ? m.annualPriceCents : m.priceCents;
   if (cents == null) return null;
-  return `${formatPrice(cents)}/${m.cadence === "year" ? "yr" : "mo"}`;
+  return priceLabel(
+    cents,
+    m.cadence === "once" ? "once" : m.cadence === "year" ? "year" : "month",
+  );
 }
+
+export const isOneTimeMembership = (m: { cadence: string | null }) =>
+  m.cadence === "once";
 
 // "Switches to Supporter · $5/mo on Sep 1" for a scheduled downgrade.
 export function pendingPlanLabel(
@@ -46,6 +53,60 @@ export function pendingPlanLabel(
   return `Switches to ${p.tierName ?? "another plan"}${price}${when}`;
 }
 
+export const changePlanErrorMessage = (error: string) =>
+  error === "no_card"
+    ? "Add a card in your billing settings to change plans."
+    : error === "already_on_plan"
+      ? "You're already on this plan."
+      : "Couldn't change plans. Please try again.";
+
+export function planChangedMessage(args: {
+  tierName: string;
+  price: string;
+  immediate: boolean;
+  // Formatted period end; empty when the membership has none.
+  periodEnd: string;
+}) {
+  return args.immediate
+    ? `You're now on the ${args.tierName} plan, at ${args.price}.`
+    : `You'll move to the ${args.tierName} plan, at ${args.price}, ${
+        args.periodEnd
+          ? `on ${args.periodEnd}`
+          : "at the end of your billing period"
+      }.`;
+}
+
+export function leftPaidPlanMessage(args: {
+  oneTime: boolean;
+  // Whether the reader stays on as a free subscriber.
+  subscribed: boolean;
+}) {
+  if (args.oneTime)
+    return args.subscribed
+      ? "You're now on the free plan."
+      : "Your membership has ended.";
+  return args.subscribed
+    ? "You'll move to the free plan at the end of your billing period."
+    : "Your membership expires at the end of your billing period.";
+}
+
+export function MembershipUpdated(props: {
+  detail: string;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3 w-full max-w-sm mx-auto text-center justify-center">
+      <div className="text-secondary leading-snug flex flex-col">
+        <strong>Your membership has been updated!</strong>
+        <p>{props.detail}</p>
+      </div>
+      <ButtonPrimary type="button" fullWidth onClick={props.onClose}>
+        Close
+      </ButtonPrimary>
+    </div>
+  );
+}
+
 export function isMembershipActive(status: string | null): boolean {
   return status === "active" || status === "trialing";
 }
@@ -59,6 +120,19 @@ export function MembershipActions(props: {
   const m = props.membership;
 
   if (!isMembershipActive(m.status)) return null;
+  // One-time memberships don't renew, so there's nothing to cancel or resume;
+  // leaving is a change to the free tier.
+  if (isOneTimeMembership(m))
+    return (
+      <ButtonPrimary
+        className="text-sm"
+        type="button"
+        compact
+        onClick={props.onChangePlan}
+      >
+        Change
+      </ButtonPrimary>
+    );
   return (
     <>
       {m.cancelAtPeriodEnd ? (
@@ -174,26 +248,25 @@ export function ChangePlanForm(props: {
       tierId: plan.tier.id,
       cadence: effectiveCadence(plan.tier, cadence),
     });
-    setSaving(false);
     if (!res.ok) {
-      toaster({
-        type: "error",
-        content: "Couldn't change plans. Please try again.",
-      });
+      setSaving(false);
+      toaster({ type: "error", content: changePlanErrorMessage(res.error) });
       return;
     }
-    const price = tierPriceLabel(
-      plan.tier,
-      effectiveCadence(plan.tier, cadence),
-    );
+    // The new plan's first charge needs authentication or was declined:
+    // finish on Stripe's page; the current plan stays until it's paid.
+    if (res.value.hostedInvoiceUrl) {
+      window.location.href = res.value.hostedInvoiceUrl;
+      return;
+    }
+    setSaving(false);
     finish(
-      res.value.immediate
-        ? `You're now on the ${plan.tier.name} plan, at ${price}.`
-        : `You'll move to the ${plan.tier.name} plan, at ${price}, ${
-            m.currentPeriodEnd
-              ? `on ${periodEnd}`
-              : "at the end of your billing period"
-          }.`,
+      planChangedMessage({
+        tierName: plan.tier.name,
+        price: tierPriceLabel(plan.tier, cadence),
+        immediate: res.value.immediate,
+        periodEnd: m.currentPeriodEnd ? periodEnd : "",
+      }),
     );
   };
 
@@ -213,24 +286,15 @@ export function ChangePlanForm(props: {
       return;
     }
     finish(
-      res.value.subscribed
-        ? "You'll move to the free plan at the end of your billing period."
-        : "Your membership expires at the end of your billing period.",
+      leftPaidPlanMessage({
+        oneTime: isOneTimeMembership(m),
+        subscribed: res.value.subscribed,
+      }),
     );
   };
 
   if (changed)
-    return (
-      <div className="flex flex-col gap-3 w-full max-w-sm mx-auto text-center justify-center">
-        <div className="text-secondary leading-snug flex flex-col">
-          <strong>Your membership has been updated!</strong>
-          <p>{changed}</p>
-        </div>
-        <ButtonPrimary type="button" fullWidth onClick={props.onSuccess}>
-          Close
-        </ButtonPrimary>
-      </div>
-    );
+    return <MembershipUpdated detail={changed} onClose={props.onSuccess} />;
 
   if (!tiers)
     return (
@@ -250,6 +314,7 @@ export function ChangePlanForm(props: {
             ? effectiveCadence(confirmPlan.tier, cadence)
             : "month"
         }
+        currentBilling={m.billing}
         busy={saving}
         onConfirm={() =>
           confirmPlan.kind === "subscriber" ? downgrade() : save(confirmPlan)

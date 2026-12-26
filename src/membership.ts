@@ -458,11 +458,76 @@ export type SubscriberTier = {
   description: string | null;
 };
 
+// A recurring tier's price_cents is per month (annual_price_cents is an
+// optional alternative); a one-time tier's is a single lifetime payment.
+export type TierBilling = "recurring" | "one_time";
+
+export const toTierBilling = (
+  billing: string | null | undefined,
+): TierBilling => (billing === "one_time" ? "one_time" : "recurring");
+
+// How a membership row is billed. "once" rows have no subscription and no
+// period end, so isActiveMembership never lapses them.
+export type MembershipCadence = "month" | "year" | "once";
+
+export const formatPrice = (cents: number): string =>
+  (cents / 100).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  });
+
+export function priceLabel(cents: number, cadence: MembershipCadence) {
+  return cadence === "once"
+    ? formatPrice(cents)
+    : `${formatPrice(cents)}/${cadence === "year" ? "yr" : "mo"}`;
+}
+
+// Subscriptions first, then one-time tiers, each cheapest first — the order
+// every tier list (settings, editor pickers) shows them in.
+export const compareTiersByBillingAndPrice = (
+  a: { billing: string; price_cents: number },
+  b: { billing: string; price_cents: number },
+) =>
+  Number(a.billing === "one_time") - Number(b.billing === "one_time") ||
+  a.price_cents - b.price_cents;
+
+// The tier's headline price: per month, or the one-time amount.
+export function tierBasePriceLabel(tier: {
+  billing: TierBilling;
+  price_cents: number;
+}) {
+  return priceLabel(
+    tier.price_cents,
+    tier.billing === "one_time" ? "once" : "month",
+  );
+}
+
+// "$5/mo or $50" — the cheapest way into each billing type, for
+// upsells that can't show the full tier list.
+export function fromPriceLabel(
+  tiers: { billing: TierBilling; price_cents: number }[],
+): string | null {
+  const cheapest = (billing: TierBilling) => {
+    const prices = tiers
+      .filter((t) => t.billing === billing)
+      .map((t) => t.price_cents);
+    return prices.length ? Math.min(...prices) : null;
+  };
+  const labels = [
+    cheapest("recurring") != null &&
+      priceLabel(cheapest("recurring")!, "month"),
+    cheapest("one_time") != null && priceLabel(cheapest("one_time")!, "once"),
+  ].filter((l): l is string => !!l);
+  return labels.length ? labels.join(" or ") : null;
+}
+
 export type PaidTier = {
   id: string;
   name: string;
   description: string | null;
-  monthly_price_cents: number;
+  billing: TierBilling;
+  price_cents: number;
   annual_price_cents: number | null;
 };
 
@@ -475,7 +540,11 @@ export type MembershipTiers = {
 // the public tiers here so every join, paywall, and dashboard surface sees
 // the same synthesized plan and the same active paid tiers.
 export function buildMembershipTiers<
-  T extends PaidTier & { active: boolean; sort_order: number },
+  T extends Omit<PaidTier, "billing"> & {
+    billing: string;
+    active: boolean;
+    sort_order: number;
+  },
 >(
   settings:
     | {
@@ -498,7 +567,8 @@ export function buildMembershipTiers<
         id: tier.id,
         name: tier.name,
         description: tier.description,
-        monthly_price_cents: tier.monthly_price_cents,
+        billing: toTierBilling(tier.billing),
+        price_cents: tier.price_cents,
         annual_price_cents: tier.annual_price_cents,
       })),
   };

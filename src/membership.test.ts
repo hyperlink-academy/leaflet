@@ -2,6 +2,10 @@ import { describe, expect, test } from "vitest";
 import { getDocumentPages, normalizeDocument } from "lexicons/src/normalize";
 import {
   buildMembershipTiers,
+  compareTiersByBillingAndPrice,
+  fromPriceLabel,
+  isActiveMembership,
+  priceLabel,
   getGatedPostPolicy,
   getMembersDelimiterGatePolicy,
   isEntitledToGatedPost,
@@ -294,7 +298,8 @@ describe("buildMembershipTiers", () => {
             id: "later",
             name: "Later",
             description: null,
-            monthly_price_cents: 1000,
+            billing: "one_time",
+            price_cents: 1000,
             annual_price_cents: null,
             active: true,
             sort_order: 2,
@@ -303,7 +308,8 @@ describe("buildMembershipTiers", () => {
             id: "inactive",
             name: "Inactive",
             description: null,
-            monthly_price_cents: 500,
+            billing: "recurring",
+            price_cents: 500,
             annual_price_cents: null,
             active: false,
             sort_order: 0,
@@ -312,7 +318,8 @@ describe("buildMembershipTiers", () => {
             id: "first",
             name: "First",
             description: "First paid plan",
-            monthly_price_cents: 700,
+            billing: "bogus",
+            price_cents: 700,
             annual_price_cents: 7000,
             active: true,
             sort_order: 1,
@@ -326,14 +333,16 @@ describe("buildMembershipTiers", () => {
           id: "first",
           name: "First",
           description: "First paid plan",
-          monthly_price_cents: 700,
+          billing: "recurring",
+          price_cents: 700,
           annual_price_cents: 7000,
         },
         {
           id: "later",
           name: "Later",
           description: null,
-          monthly_price_cents: 1000,
+          billing: "one_time",
+          price_cents: 1000,
           annual_price_cents: null,
         },
       ],
@@ -497,5 +506,53 @@ describe("isEntitledToGatedPost", () => {
         gatePolicy: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("one-time tiers", () => {
+  test("price labels name the billing", () => {
+    expect(priceLabel(500, "month")).toBe("$5/mo");
+    expect(priceLabel(5000, "year")).toBe("$50/yr");
+    expect(priceLabel(4999, "once")).toBe("$49.99");
+  });
+
+  test("starting price covers each billing type it offers", () => {
+    expect(
+      fromPriceLabel([
+        { billing: "recurring", price_cents: 1000 },
+        { billing: "recurring", price_cents: 500 },
+        { billing: "one_time", price_cents: 8000 },
+        { billing: "one_time", price_cents: 5000 },
+      ]),
+    ).toBe("$5/mo or $50");
+    expect(fromPriceLabel([{ billing: "one_time", price_cents: 5000 }])).toBe(
+      "$50",
+    );
+    expect(fromPriceLabel([])).toBeNull();
+  });
+
+  test("tier lists put subscriptions before one-time tiers", () => {
+    const tiers = [
+      { id: "a", billing: "one_time", price_cents: 100 },
+      { id: "b", billing: "recurring", price_cents: 900 },
+      { id: "c", billing: "recurring", price_cents: 300 },
+    ];
+    expect(
+      tiers.toSorted(compareTiersByBillingAndPrice).map((t) => t.id),
+    ).toEqual(["c", "b", "a"]);
+  });
+
+  test("a one-time membership never lapses", () => {
+    const row = { status: "active", current_period_end: null, tier: "t" };
+    expect(isActiveMembership(row)).toBe(true);
+    expect(
+      resolvePublicationMembership({
+        isSubscriber: false,
+        paidMembership: row,
+      }),
+    ).toEqual({ kind: "paid", tierId: "t" });
+    expect(
+      isActiveMembership({ status: "canceled", current_period_end: null }),
+    ).toBe(false);
   });
 });

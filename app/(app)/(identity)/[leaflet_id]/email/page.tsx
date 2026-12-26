@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { supabaseServerClient } from "supabase/serverClient";
 import { getIdentityData } from "actions/getIdentityData";
@@ -10,6 +11,8 @@ import {
   type EmailPostSummary,
 } from "src/emailPosts/types";
 import { SendEmail } from "./SendEmail";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export const preferredRegion = ["sfo1"];
 export const dynamic = "force-dynamic";

@@ -123,7 +123,7 @@ type PostEmailProps = {
    */
   membersUpsell?: {
     joinUrl: string;
-    cheapestMonthlyCents?: number | null;
+    startingPrice?: string | null;
   };
   /**
    * Set for recipients reached by an early-access post's wider release:
@@ -1034,9 +1034,7 @@ export const PostEmail = (props: Partial<PostEmailProps> = {}) => {
                           <MembersUpsell
                             publicationName={p.publicationName}
                             joinUrl={p.membersUpsell.joinUrl}
-                            cheapestMonthlyCents={
-                              p.membersUpsell.cheapestMonthlyCents
-                            }
+                            startingPrice={p.membersUpsell.startingPrice}
                             theme={theme}
                             colors={c}
                           />
@@ -1289,6 +1287,87 @@ const BlockRenderer = ({
     <BlockNotSupported theme={theme} colors={colors} postUrl={postUrl} />
   );
   const handlers: BlockHandlers<React.ReactNode> = {
+    "pub.leaflet.blocks.table": (block) => {
+      // Fixed layout remains predictable in email clients. Give short columns
+      // less of the available width without letting long values set the width.
+      const weights: number[] = [];
+      for (const row of block.rows) {
+        for (const [i, cell] of row.cells.entries())
+          weights[i] = Math.max(
+            weights[i] ?? 8,
+            Math.min(24, cell.plaintext.length),
+          );
+      }
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+      const renderRow = (
+        row: (typeof block.rows)[number],
+        key: number,
+        header = false,
+      ) => (
+        <tr key={key}>
+          {row.cells.map((cell, i) => {
+            const Tag = header ? "th" : "td";
+            const align = block.columnAlignments?.[i];
+            return (
+              <Tag
+                key={i}
+                scope={header ? "col" : undefined}
+                style={{
+                  padding: "6px 8px",
+                  width: `${(100 * weights[i]) / totalWeight}%`,
+                  border:
+                    block.borders === false
+                      ? undefined
+                      : `1px solid ${colors.borderLight}`,
+                  verticalAlign: "top",
+                  overflowWrap: "anywhere",
+                  wordBreak: "break-word",
+                  whiteSpace: "pre-wrap",
+                  textAlign:
+                    align === "center"
+                      ? "center"
+                      : align === "right"
+                        ? "right"
+                        : "left",
+                  backgroundColor: header
+                    ? colors.accentLight
+                    : block.style === "striped" && key % 2 === 0
+                      ? colors.borderLight
+                      : undefined,
+                }}
+              >
+                <RichTextSpans
+                  plaintext={cell.plaintext}
+                  facets={cell.facets}
+                  theme={theme}
+                  assetsBaseUrl={assetsBaseUrl}
+                />
+              </Tag>
+            );
+          })}
+        </tr>
+      );
+      const header = block.headerRow === true && block.rows[0];
+      return (
+        <table
+          width="100%"
+          style={{
+            tableLayout: "fixed",
+            borderCollapse: "collapse",
+            margin: BLOCK_MARGIN,
+            color: theme.primary,
+            fontFamily: theme.bodyFont,
+          }}
+        >
+          {header && <thead>{renderRow(header, -1, true)}</thead>}
+          <tbody>
+            {(header ? block.rows.slice(1) : block.rows).map((row, i) =>
+              renderRow(row, i + Number(!!header)),
+            )}
+          </tbody>
+        </table>
+      );
+    },
     "pub.leaflet.blocks.text": (block) => (
       <Paragraph
         style={{
@@ -2438,6 +2517,12 @@ const MiniBlock = ({
     ));
   const handlers: BlockHandlers<React.ReactNode> = {
     "pub.leaflet.blocks.text": (b) => text(b.plaintext),
+    "pub.leaflet.blocks.table": (b) =>
+      text(
+        b.rows
+          .map((row) => row.cells.map((cell) => cell.plaintext).join(" | "))
+          .join("\n"),
+      ),
     "pub.leaflet.blocks.header": (b) => {
       const level = (b.level ?? 1) as 1 | 2 | 3;
       return text(b.plaintext, {
@@ -3071,25 +3156,17 @@ const WiderReleaseNote = ({
 const MembersUpsell = ({
   publicationName,
   joinUrl,
-  cheapestMonthlyCents,
+  startingPrice,
   theme = defaultEmailTheme,
   colors,
 }: {
   publicationName: string;
   joinUrl: string;
-  cheapestMonthlyCents?: number | null;
+  startingPrice?: string | null;
   theme?: EmailTheme;
   colors?: ResolvedColors;
 }) => {
   const c = colors ?? resolveColors(theme);
-  const priceLabel =
-    cheapestMonthlyCents != null
-      ? (cheapestMonthlyCents / 100).toLocaleString("en-US", {
-          style: "currency",
-          currency: "USD",
-          minimumFractionDigits: cheapestMonthlyCents % 100 === 0 ? 0 : 2,
-        })
-      : null;
   return (
     <Section
       style={{
@@ -3123,7 +3200,7 @@ const MembersUpsell = ({
         }}
       >
         Subscribe to see the full content — become a member of {publicationName}
-        {priceLabel ? ` starting at ${priceLabel}/month` : ""}.
+        {startingPrice ? ` starting at ${startingPrice}` : ""}.
       </Paragraph>
       {/* Bulletproof centered button — same table pattern as ButtonBlock. */}
       <table

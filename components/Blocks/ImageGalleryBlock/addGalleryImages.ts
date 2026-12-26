@@ -2,7 +2,7 @@ import { Replicache } from "replicache";
 import { v7 } from "uuid";
 import { generateNKeysBetween } from "fractional-indexing";
 import type { ReplicacheMutators } from "src/replicache";
-import { byPosition } from "src/replicache/mutations";
+import { byPosition } from "src/replicache/utils";
 import { scanIndex } from "src/replicache/utils";
 import { prepareImage } from "src/utils/addImage";
 
