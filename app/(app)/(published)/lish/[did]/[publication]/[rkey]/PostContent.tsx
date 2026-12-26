@@ -91,6 +91,7 @@ import {
   useHeadingAnchor,
 } from "./headingAnchorsContext";
 import { HeadingLink } from "./HeadingLink";
+import { CopyableSection } from "./CopyableSection";
 
 // Mirrors HeadingStyle in components/Blocks/TextBlock/index.tsx so published
 // headers match the editor exactly. Keep the two in sync — see the
@@ -136,7 +137,9 @@ export function PostContent({
   footnoteIndexMap,
   postsListData,
   standardSitePublicationData,
+  copySectionLinks,
 }: {
+  copySectionLinks?: boolean;
   blocks: PubLeafletPagesLinearDocument.Block[];
   pageId?: string;
   did: string;
@@ -156,6 +159,7 @@ export function PostContent({
   return (
     <HeadingAnchorsProvider
       blocks={blocks.map((block, i) => ({ block, index: [i] }))}
+      copyLinks={copySectionLinks}
     >
       <div
         //The postContent class is important for QuoteHandler
@@ -235,7 +239,7 @@ export let Block = ({
   isLast?: boolean;
 }) => {
   let b = block;
-  let headingAnchor = useHeadingAnchor(index);
+  let { id: headingAnchor, copyLinks } = useHeadingAnchor(index);
   let openLightbox = useOpenImageLightbox();
   let canOpenLightbox = !!openLightbox && !preview;
   let document = useDocumentOptional();
@@ -900,49 +904,66 @@ export let Block = ({
             {children}
           </HeadingLink>
         );
+      let withCopyLink = (heading: React.ReactNode, fontSize: string) =>
+        !copyLinks || preview || !headingAnchor || isList ? (
+          heading
+        ) : (
+          <CopyableSection
+            id={headingAnchor}
+            pageId={pageId}
+            title={block.plaintext}
+            fontSize={fontSize}
+          >
+            {heading}
+          </CopyableSection>
+        );
       // Tags sit one level below the block's nominal level: the page's h1 is
       // outside the body (PostHeader's title on posts, the publication name on
       // publication pages), so body headings start at h2. Sizes stay on the
       // nominal scale via the inline blockTextSize font-size, and the
       // hNBlock class names keep matching the block level.
       if (block.level === 1)
-        return (
+        return withCopyLink(
           <h2
             className={`h1Block whitespace-pre-wrap ${className} ${HeadingStyle[1]}`}
             {...headingProps}
             style={{ ...headingProps.style, fontSize: blockTextSize.h1 }}
           >
             {link(<TextBlock {...textBlockProps} />)}
-          </h2>
+          </h2>,
+          blockTextSize.h1,
         );
       if (block.level === 2)
-        return (
+        return withCopyLink(
           <h3
             className={`h2Block whitespace-pre-wrap ${className} ${HeadingStyle[2]}`}
             {...headingProps}
             style={{ ...headingProps.style, fontSize: blockTextSize.h2 }}
           >
             {link(<TextBlock {...textBlockProps} />)}
-          </h3>
+          </h3>,
+          blockTextSize.h2,
         );
       if (block.level === 3)
-        return (
+        return withCopyLink(
           <h4
             className={`h3Block whitespace-pre-wrap ${className} ${HeadingStyle[3]}`}
             {...headingProps}
             style={{ ...headingProps.style, fontSize: blockTextSize.h3 }}
           >
             {link(<TextBlock {...textBlockProps} />)}
-          </h4>
+          </h4>,
+          blockTextSize.h3,
         );
-      return (
+      return withCopyLink(
         <h5
           className={`h6Block whitespace-pre-wrap ${className} ${HeadingStyle[4]}`}
           {...headingProps}
           style={{ ...headingProps.style, fontSize: blockTextSize.h4 }}
         >
           {link(<TextBlock {...textBlockProps} />)}
-        </h5>
+        </h5>,
+        blockTextSize.h4,
       );
     },
   };

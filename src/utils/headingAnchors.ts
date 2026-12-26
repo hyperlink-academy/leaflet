@@ -119,3 +119,16 @@ export function hasInteractiveText(
     ),
   );
 }
+
+// A section's address on the post's own site, wherever it's being read.
+export function sectionUrl(
+  postUrl: string,
+  section: { id: string; pageId?: string },
+  origin: string,
+) {
+  let url = new URL(postUrl, origin);
+  url.search = "";
+  if (section.pageId) url.searchParams.set("page", section.pageId);
+  url.hash = section.id;
+  return url.toString();
+}

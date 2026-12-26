@@ -5,6 +5,7 @@ import {
   assignAnchors,
   hasInteractiveText,
   pageHeadings,
+  sectionUrl,
 } from "./headingAnchors";
 
 const heading = (plaintext: string, level = 1) => ({
@@ -120,5 +121,17 @@ describe("hasInteractiveText", () => {
       expect(hasInteractiveText(facet(type))).toBe(true);
     expect(hasInteractiveText(facet("bold"))).toBe(false);
     expect(hasInteractiveText(undefined)).toBe(false);
+  });
+});
+
+describe("sectionUrl", () => {
+  const origin = "https://leaflet.pub";
+  it("points at the post's own site and nothing else", () => {
+    expect(
+      sectionUrl("https://blog.example/my-post?ref=x", { id: "notes" }, origin),
+    ).toBe("https://blog.example/my-post#notes");
+    expect(
+      sectionUrl("/lish/did/pub/abc", { id: "notes", pageId: "sub" }, origin),
+    ).toBe("https://leaflet.pub/lish/did/pub/abc?page=sub#notes");
   });
 });

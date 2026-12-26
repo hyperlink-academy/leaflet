@@ -119,6 +119,7 @@ export function LinearDocumentPage({
               pollData={pollData}
               pages={pages as PubLeafletPagesLinearDocument.Main[]}
               pageId={pageId}
+              copySectionLinks
               className={
                 hasContents && isSubpage ? CONTENTS_BUTTON_CLEARANCE : ""
               }
