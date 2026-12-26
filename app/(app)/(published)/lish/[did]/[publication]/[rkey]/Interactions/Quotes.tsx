@@ -231,8 +231,9 @@ export const QuoteContent = (props: {
           let scrollContainerId = `post-page-${props.position.pageId ?? document_uri}`;
           let scrollContainer =
             window.document.getElementById(scrollContainerId);
-          let el = window.document.getElementById(
-            props.position.start.block.join("."),
+          // The id marks the page's own block over a preview of another page's.
+          let el = scrollContainer?.querySelector(
+            `:is([id], td, th)[data-index="${props.position.start.block.join(".")}"]`,
           );
           if (!el || !scrollContainer) return;
           let blockRect = el.getBoundingClientRect();

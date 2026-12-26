@@ -15,6 +15,8 @@ import { AppBskyFeedDefs } from "@atproto/api";
 import { useInlineDrawer } from "./Interactions/useDrawerOpen";
 import { DrawerThreadPageProvider } from "./Interactions/drawerThreadContext";
 import { PageWrapper } from "components/Pages/Page";
+import { pageHeadings } from "src/utils/headingAnchors";
+import { useLandOnSection } from "./sectionNavigation";
 import { decodeQuotePosition } from "src/utils/quotePosition";
 import { PollData } from "./fetchPollData";
 import { SharedPageProps } from "./PostPages";
@@ -58,6 +60,11 @@ export function LinearDocumentPage({
   const { pages } = useLeafletContent();
   const footnotes = collectFootnotesFromBlocks(blocks);
   const footnoteIndexMap = buildFootnoteIndexMap(footnotes);
+  const headings = pageHeadings(
+    blocks.map((block, i) => ({ block, index: [i] })),
+  );
+  const scrollerId = `post-page-${pageId ?? document_uri}`;
+  useLandOnSection({ scrollerId, pageId, ids: headings.map((h) => h.id) });
 
   if (!document) return null;
 
@@ -68,7 +75,7 @@ export function LinearDocumentPage({
       <PageWrapper
         pageType="doc"
         fullPageScroll={fullPageScroll}
-        id={`post-page-${pageId ?? document_uri}`}
+        id={scrollerId}
         drawerOpen={
           !!drawer && (pageId ? drawer.pageId === pageId : !drawer.pageId)
         }

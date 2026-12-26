@@ -47,6 +47,7 @@ export function ReaderPostFrame(props: {
     return {
       drawer: false,
       headerInteractions: false,
+      ownsUrl: false,
       openPages: pages,
       openPage,
       closePage: (page) =>

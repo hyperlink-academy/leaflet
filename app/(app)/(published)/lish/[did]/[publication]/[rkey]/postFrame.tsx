@@ -24,6 +24,9 @@ export type PostFrame = {
   drawer: boolean;
   // False when the host's own chrome carries the post-level interactions.
   headerInteractions: boolean;
+  // Whether the address bar holds the post's own URL, so moving around in the
+  // post may update it.
+  ownsUrl: boolean;
   openPages: OpenPage[];
   openPage: (parent: OpenPage | undefined, page: OpenPage) => void;
   closePage: (page: OpenPage) => void;
@@ -68,6 +71,7 @@ function usePublishedPostFrame(): PostFrame {
     () => ({
       drawer: true,
       headerInteractions: true,
+      ownsUrl: true,
       openPages,
       openPage,
       closePage,

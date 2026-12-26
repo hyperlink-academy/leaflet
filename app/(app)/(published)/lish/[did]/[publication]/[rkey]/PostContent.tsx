@@ -67,7 +67,7 @@ import { PollData } from "./fetchPollData";
 import { ButtonPrimary } from "components/Buttons";
 import { SubscribePanel } from "components/Subscribe/SubscribeButton";
 import { blockTextSize } from "src/utils/blockTextSize";
-import { slugify } from "src/utils/slugify";
+import { hasInteractiveText } from "src/utils/headingAnchors";
 import { PostNotAvailable } from "components/Blocks/BlueskyPostBlock/BlueskyEmbed";
 import { useIframeChannel } from "src/hooks/useIframeChannel";
 import { usePubTheme } from "components/ThemeManager/PublicationThemeProvider";
@@ -86,6 +86,11 @@ import { useOptionalPostResources } from "./PostDataProvider";
 import { PostHeader } from "./PostHeader/PostHeader";
 import { usePostHeaderBlockData } from "./PostHeader/postHeaderBlockContext";
 import { PublishedTable } from "./Blocks/PublishedTable";
+import {
+  HeadingAnchorsProvider,
+  useHeadingAnchor,
+} from "./headingAnchorsContext";
+import { HeadingLink } from "./HeadingLink";
 
 // Mirrors HeadingStyle in components/Blocks/TextBlock/index.tsx so published
 // headers match the editor exactly. Keep the two in sync — see the
@@ -149,37 +154,41 @@ export function PostContent({
   postsListData?: PostsListData;
 }) {
   return (
-    <div
-      //The postContent class is important for QuoteHandler
-      // See components/Blocks/index.tsx — flex over a long block list makes any
-      // change inside one block re-run the flex algorithm over all of them.
-      className={`postContent flow-root sm:px-4 px-3 sm:pt-3 pt-2 pb-0 ${className}`}
+    <HeadingAnchorsProvider
+      blocks={blocks.map((block, i) => ({ block, index: [i] }))}
     >
-      {blocks.map((b, index) => {
-        return (
-          <Block
-            pageId={pageId}
-            pages={pages}
-            bskyPostData={bskyPostData}
-            standardSitePostData={standardSitePostData}
-            standardSitePublicationData={standardSitePublicationData}
-            block={b}
-            did={did}
-            key={index}
-            previousBlock={blocks[index - 1]}
-            nextBlock={blocks[index + 1]}
-            index={[index]}
-            preview={preview}
-            prerenderedCodeBlocks={prerenderedCodeBlocks}
-            pollData={pollData}
-            footnoteIndexMap={footnoteIndexMap}
-            postsListData={postsListData}
-            isFirst={index === 0}
-            isLast={index === blocks.length - 1}
-          />
-        );
-      })}
-    </div>
+      <div
+        //The postContent class is important for QuoteHandler
+        // See components/Blocks/index.tsx — flex over a long block list makes any
+        // change inside one block re-run the flex algorithm over all of them.
+        className={`postContent flow-root sm:px-4 px-3 sm:pt-3 pt-2 pb-0 ${className}`}
+      >
+        {blocks.map((b, index) => {
+          return (
+            <Block
+              pageId={pageId}
+              pages={pages}
+              bskyPostData={bskyPostData}
+              standardSitePostData={standardSitePostData}
+              standardSitePublicationData={standardSitePublicationData}
+              block={b}
+              did={did}
+              key={index}
+              previousBlock={blocks[index - 1]}
+              nextBlock={blocks[index + 1]}
+              index={[index]}
+              preview={preview}
+              prerenderedCodeBlocks={prerenderedCodeBlocks}
+              pollData={pollData}
+              footnoteIndexMap={footnoteIndexMap}
+              postsListData={postsListData}
+              isFirst={index === 0}
+              isLast={index === blocks.length - 1}
+            />
+          );
+        })}
+      </div>
+    </HeadingAnchorsProvider>
   );
 }
 
@@ -226,6 +235,7 @@ export let Block = ({
   isLast?: boolean;
 }) => {
   let b = block;
+  let headingAnchor = useHeadingAnchor(index);
   let openLightbox = useOpenImageLightbox();
   let canOpenLightbox = !!openLightbox && !preview;
   let document = useDocumentOptional();
@@ -871,10 +881,9 @@ export let Block = ({
       </div>
     ),
     "pub.leaflet.blocks.header": (block) => {
-      let slug = slugify(block.plaintext);
       let headingProps = {
         ...blockProps,
-        id: preview ? undefined : slug || blockProps.id,
+        id: preview ? undefined : headingAnchor ?? blockProps.id,
       };
       let textBlockProps = {
         ...block,
@@ -883,18 +892,13 @@ export let Block = ({
         pageId,
         footnoteIndexMap,
       };
-      let href = pageId ? `?page=${pageId}#${slug}` : `#${slug}`;
       let link = (children: React.ReactNode) =>
-        preview || !slug ? (
+        preview || !headingAnchor || hasInteractiveText(block.facets) ? (
           children
         ) : (
-          <a
-            href={href}
-            data-canvas-passive
-            className="no-underline text-inherit cursor-pointer"
-          >
+          <HeadingLink id={headingAnchor} pageId={pageId}>
             {children}
-          </a>
+          </HeadingLink>
         );
       // Tags sit one level below the block's nominal level: the page's h1 is
       // outside the body (PostHeader's title on posts, the publication name on
