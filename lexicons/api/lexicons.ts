@@ -3338,6 +3338,12 @@ export const schemaDict = {
               'lex:pub.leaflet.theme.color#rgb',
             ],
           },
+          dark: {
+            type: 'ref',
+            ref: 'lex:pub.leaflet.publication#darkTheme',
+            description:
+              'Colors for readers whose system is in dark mode. Without them the theme looks the same for everyone.',
+          },
           headingFont: {
             type: 'string',
             maxLength: 100,
@@ -3345,6 +3351,53 @@ export const schemaDict = {
           bodyFont: {
             type: 'string',
             maxLength: 100,
+          },
+        },
+      },
+      darkTheme: {
+        type: 'object',
+        required: [
+          'backgroundColor',
+          'pageBackground',
+          'primary',
+          'accentBackground',
+          'accentText',
+        ],
+        properties: {
+          backgroundColor: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          pageBackground: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          primary: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          accentBackground: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          accentText: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
           },
         },
       },
@@ -3634,7 +3687,52 @@ export const schemaDict = {
       main: {
         type: 'object',
         description:
-          "Colors a single page overrides. Each absent color is inherited from the document's or publication's theme.",
+          "Colors a single page overrides. Each absent color is inherited from the document's or publication's light theme.",
+        properties: {
+          pageBackground: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          primary: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          accentBackground: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          accentText: {
+            type: 'union',
+            refs: [
+              'lex:pub.leaflet.theme.color#rgba',
+              'lex:pub.leaflet.theme.color#rgb',
+            ],
+          },
+          dark: {
+            type: 'ref',
+            ref: 'lex:pub.leaflet.theme.page#dark',
+            description:
+              'Colors for readers whose system is in dark mode. Without them the page looks the same for everyone, even if the document or publication has a dark theme.',
+          },
+        },
+      },
+      dark: {
+        type: 'object',
+        required: [
+          'pageBackground',
+          'primary',
+          'accentBackground',
+          'accentText',
+        ],
         properties: {
           pageBackground: {
             type: 'union',

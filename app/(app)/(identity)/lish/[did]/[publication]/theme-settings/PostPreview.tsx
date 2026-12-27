@@ -40,6 +40,7 @@ function makeFakeDocument(
 ): NonNullable<PostPageData> {
   return {
     data: {},
+    replyingTo: [],
     uri: FAKE_DOC_URI,
     normalizedDocument: fakeNormalizedDocument,
     normalizedPublication: null,

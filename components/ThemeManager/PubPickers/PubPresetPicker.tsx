@@ -134,6 +134,7 @@ export function PresetThemePicker(props: { state: PubThemePanelState }) {
     setHeadingFont,
     setBodyFont,
     setShowPageBackground,
+    schemes: { scheme },
   } = props.state;
 
   let applyPreset = useCallback(
@@ -145,6 +146,8 @@ export function PresetThemePicker(props: { state: PubThemePanelState }) {
         accent1: parseColor(preset.accent1),
         accent2: parseColor(preset.accent2),
       }));
+      // The rest is shared with the light theme.
+      if (scheme === "dark") return;
       setShowPageBackground(preset.showPageBackground);
       setPageWidth(preset.pageWidth);
       setHeadingFont(preset.headingFont);
@@ -152,6 +155,7 @@ export function PresetThemePicker(props: { state: PubThemePanelState }) {
       setImage(null);
     },
     [
+      scheme,
       setTheme,
       setShowPageBackground,
       setPageWidth,

@@ -62,6 +62,10 @@ export async function encodeImageVariant(
     return opts.resize ? p.resize(opts.resize) : p;
   };
   const metadata = await sharp(input).metadata();
+  // sharp drops the CSS an SVG is styled with, which can leave it blank. Any
+  // size of it is the same file anyway, so only email, which can't show SVG,
+  // takes the risk.
+  if (metadata.format === "svg" && opts.format !== "email") return null;
   const animated = (metadata.pages ?? 1) > 1;
   const { width = 0, height = 0 } = metadata.autoOrient ?? metadata;
   const shrinks =

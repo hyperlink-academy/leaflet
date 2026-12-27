@@ -578,6 +578,26 @@ const ThemeAttributes = {
     type: "color",
     cardinality: "one",
   },
+  "theme/dark-page-background": {
+    type: "color",
+    cardinality: "one",
+  },
+  "theme/dark-card-background": {
+    type: "color",
+    cardinality: "one",
+  },
+  "theme/dark-primary": {
+    type: "color",
+    cardinality: "one",
+  },
+  "theme/dark-accent-background": {
+    type: "color",
+    cardinality: "one",
+  },
+  "theme/dark-accent-text": {
+    type: "color",
+    cardinality: "one",
+  },
   "theme/highlight-1": {
     type: "color",
     cardinality: "one",

@@ -89,7 +89,23 @@ export const PubLeafletThemePage: LexiconDoc = {
     main: {
       type: "object",
       description:
-        "Colors a single page overrides. Each absent color is inherited from the document's or publication's theme.",
+        "Colors a single page overrides. Each absent color is inherited from the document's or publication's light theme.",
+      properties: {
+        pageBackground: ColorUnion,
+        primary: ColorUnion,
+        accentBackground: ColorUnion,
+        accentText: ColorUnion,
+        dark: {
+          type: "ref",
+          ref: "#dark",
+          description:
+            "Colors for readers whose system is in dark mode. Without them the page looks the same for everyone, even if the document or publication has a dark theme.",
+        },
+      },
+    },
+    dark: {
+      type: "object",
+      required: ["pageBackground", "primary", "accentBackground", "accentText"],
       properties: {
         pageBackground: ColorUnion,
         primary: ColorUnion,

@@ -141,4 +141,12 @@ describe("encodeImageVariant web", () => {
     const out = await encodeImageVariant(input, { resize: resize(1200) });
     expect(out?.format).toBe("webp");
   });
+
+  it("leaves an SVG as it is, whatever size is asked for", async () => {
+    const input = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1000"><rect width="2400" height="1000"/></svg>`,
+    );
+    expect(await encodeImageVariant(input, { resize: resize(360) })).toBeNull();
+    expect((await toEmail(input))?.format).toBe("png");
+  });
 });

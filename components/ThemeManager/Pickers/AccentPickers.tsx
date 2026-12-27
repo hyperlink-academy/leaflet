@@ -1,26 +1,16 @@
 "use client";
 
-import { useMemo } from "react";
-import { pickers, setColorAttribute } from "../ThemeSetter";
+import { pickers } from "../ThemeSetter";
+import type { PageThemeColors, ThemeColors } from "../themeColors";
+import type { ThemeEditor } from "../useThemeEditor";
 import { ColorPicker } from "./ColorPicker";
-import { useReplicache } from "src/replicache";
-import { useColorAttribute } from "../useColorAttribute";
 
 export const AccentPickers = (props: {
-  entityID: string;
+  editor: ThemeEditor<ThemeColors> | ThemeEditor<PageThemeColors>;
   openPicker: pickers;
   setOpenPicker: (thisPicker: pickers) => void;
 }) => {
-  let { rep } = useReplicache();
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
-
-  let accent1Value = useColorAttribute(
-    props.entityID,
-    "theme/accent-background",
-  );
-  let accent2Value = useColorAttribute(props.entityID, "theme/accent-text");
+  let { colors, setColor } = props.editor;
 
   return (
     <>
@@ -32,8 +22,8 @@ export const AccentPickers = (props: {
       >
         <ColorPicker
           label="Accent"
-          value={accent1Value}
-          setValue={set("theme/accent-background")}
+          value={colors.accent1}
+          setValue={setColor("accent1")}
           thisPicker={"accent-1"}
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}
@@ -41,8 +31,8 @@ export const AccentPickers = (props: {
         />
         <ColorPicker
           label="Text on Accent"
-          value={accent2Value}
-          setValue={set("theme/accent-text")}
+          value={colors.accent2}
+          setValue={setColor("accent2")}
           thisPicker={"accent-2"}
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}

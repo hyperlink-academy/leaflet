@@ -218,6 +218,13 @@ export async function updatePublicationTheme({
     showPageBackground: boolean;
     accentBackground: Color;
     accentText: Color;
+    dark?: {
+      backgroundColor: Color;
+      pageBackground: Color;
+      primary: Color;
+      accentBackground: Color;
+      accentText: Color;
+    };
     headingFont?: string;
     bodyFont?: string;
   };
@@ -261,6 +268,10 @@ export async function updatePublicationTheme({
         },
         accentText: {
           ...theme.accentText,
+        },
+        dark: theme.dark && {
+          $type: "pub.leaflet.publication#darkTheme" as const,
+          ...theme.dark,
         },
         headingFont: theme.headingFont,
         bodyFont: theme.bodyFont,

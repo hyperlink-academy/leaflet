@@ -2,13 +2,11 @@
 import { useState } from "react";
 import { useEntity, useReplicache } from "src/replicache";
 import { addImage } from "src/utils/addImage";
-import { pickers, setColorAttribute } from "./ThemeSetter";
+import { pickers } from "./ThemeSetter";
+import { themeColorKeys } from "./themeColors";
+import { useLeafletThemeEditor } from "./useThemeEditor";
 import { useColorAttribute } from "./useColorAttribute";
-import type {
-  ImageState,
-  PubThemeColorSet,
-  PubThemePanelState,
-} from "./PubThemeSetter";
+import type { ImageState, PubThemePanelState } from "./PubThemeSetter";
 import {
   usePublicationData,
   useNormalizedPublicationRecord,
@@ -24,11 +22,7 @@ export function useDraftPubThemeState(): PubThemePanelState {
   let { data } = usePublicationData();
   let record = useNormalizedPublicationRecord();
 
-  let bgLeaflet = useColorAttribute(rootEntity, "theme/page-background");
-  let bgPage = useColorAttribute(rootEntity, "theme/card-background");
-  let primary = useColorAttribute(rootEntity, "theme/primary");
-  let accent1 = useColorAttribute(rootEntity, "theme/accent-background");
-  let accent2 = useColorAttribute(rootEntity, "theme/accent-text");
+  let editor = useLeafletThemeEditor(rootEntity);
   let highlight1 = useEntity(rootEntity, "theme/highlight-1")?.data.value;
   let highlight2 = useColorAttribute(rootEntity, "theme/highlight-2");
   let highlight3 = useColorAttribute(rootEntity, "theme/highlight-3");
@@ -37,8 +31,7 @@ export function useDraftPubThemeState(): PubThemePanelState {
   let showPageBackground = !cardBorderHidden;
   let bgImage = useEntity(rootEntity, "theme/background-image");
   let bgImageRepeat = useEntity(rootEntity, "theme/background-image-repeat");
-  let pageWidth =
-    useEntity(rootEntity, "theme/page-width")?.data.value || 624;
+  let pageWidth = useEntity(rootEntity, "theme/page-width")?.data.value || 624;
   let headingFont = useEntity(rootEntity, "theme/heading-font")?.data.value;
   let bodyFont = useEntity(rootEntity, "theme/body-font")?.data.value;
 
@@ -46,33 +39,14 @@ export function useDraftPubThemeState(): PubThemePanelState {
     ? { src: bgImage.data.src, repeat: bgImageRepeat?.data.value ?? null }
     : null;
 
-  let setColor = setColorAttribute(rep, rootEntity);
-  let currentColors: PubThemeColorSet = {
-    bgLeaflet,
-    bgPage,
-    primary,
-    accent1,
-    accent2,
-  };
-  let colorAttributes = {
-    bgLeaflet: "theme/page-background",
-    bgPage: "theme/card-background",
-    primary: "theme/primary",
-    accent1: "theme/accent-background",
-    accent2: "theme/accent-text",
-  } as const;
-
-  let setTheme: PubThemePanelState["setTheme"] = async (action) => {
-    let next = typeof action === "function" ? action(currentColors) : action;
-    await undoManager.withUndoGroup(async () => {
-      for (let key of Object.keys(
-        colorAttributes,
-      ) as (keyof typeof colorAttributes)[]) {
-        let value = next[key];
-        if (value && value !== currentColors[key])
-          await setColor(colorAttributes[key])(value);
-      }
-    });
+  let setTheme: PubThemePanelState["setTheme"] = (action) => {
+    let next = typeof action === "function" ? action(editor.colors) : action;
+    let changed = themeColorKeys.filter(
+      (key) => next[key] && next[key] !== editor.colors[key],
+    );
+    editor.setColors(
+      Object.fromEntries(changed.map((key) => [key, next[key]])),
+    );
   };
 
   let setShowPageBackground = (s: boolean) => {
@@ -162,10 +136,11 @@ export function useDraftPubThemeState(): PubThemePanelState {
   return {
     openPicker,
     setOpenPicker,
+    schemes: editor,
     showPageBackground,
     setShowPageBackground,
     localPubTheme: {
-      ...currentColors,
+      ...editor.colors,
       highlight1,
       highlight2,
       highlight3,

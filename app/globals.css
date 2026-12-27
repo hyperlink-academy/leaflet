@@ -128,6 +128,34 @@
     --safe-padding-bottom: calc(env(safe-area-inset-bottom) - 8px);
   }
 
+  /* Which side of a theme with dark colors applies (themeVariables.ts). It
+     follows the reader's system unless data-theme-scheme says otherwise. */
+  :root,
+  [data-theme-scheme="light"] {
+    --if-light: initial;
+    --if-dark: ;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme-scheme]) {
+      --if-light: ;
+      --if-dark: initial;
+    }
+  }
+
+  [data-theme-scheme="dark"] {
+    --if-light: ;
+    --if-dark: initial;
+  }
+
+  /* An SVG image can only match the page it is on through color-scheme, and an
+     embed is only see-through where its own matches. Stripe's frames get their
+     colors from the form instead. */
+  .leafletWrapper
+    :is(img, iframe:not([name^="__privateStripeFrame"])) {
+    color-scheme: var(--page-color-scheme);
+  }
+
   /* The leaflet's own theme, resolved where it is set. A page overrides the
      variables above for its subtree (CardThemeProvider), which includes the
      previews of the pages linked from it; those fall back to these. */
@@ -136,6 +164,7 @@
     --leaflet-bg-page: var(--bg-page);
     --leaflet-bg-page-alpha: var(--bg-page-alpha);
     --leaflet-primary: var(--primary);
+    --leaflet-page-color-scheme: var(--page-color-scheme);
     --leaflet-accent-1: var(--accent-1);
     --leaflet-accent-2: var(--accent-2);
     --leaflet-accent-contrast: var(--accent-contrast);
@@ -1139,6 +1168,57 @@ img.ProseMirror-separator {
 body > iframe[name^="__privateStripeFrame"],
 body > iframe[src*="js.stripe.com"] {
   pointer-events: auto !important;
+}
+
+/* Registered so that they can fade from one theme to the next. */
+@property --bg-leaflet {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 253, 252, 250;
+}
+@property --bg-page {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 255, 255, 255;
+}
+@property --primary {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 39, 39, 39;
+}
+@property --accent-1 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 87, 130, 43;
+}
+@property --accent-2 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 255, 255, 255;
+}
+@property --accent-contrast {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 87, 130, 43;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .themeTransition {
+    transition: 300ms ease;
+    transition-property: --bg-leaflet, --bg-page, --primary, --accent-1, --accent-2, --accent-contrast;
+  }
+
+  /* A post arrives in its final colors, so it fades in as the window's catch
+     up with them. */
+  .readerLeafletPost > .leafletWrapper {
+    animation: readerPostFadeIn 300ms ease;
+  }
+}
+
+@keyframes readerPostFadeIn {
+  from {
+    opacity: 0;
+  }
 }
 
 /* Print. On screen the app is a fixed-height viewport with nested scroll

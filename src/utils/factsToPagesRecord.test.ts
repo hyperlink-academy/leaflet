@@ -211,6 +211,51 @@ describe("processBlocksToPages", () => {
     });
   });
 
+  it("publishes a page's dark colors", async () => {
+    let dark = [
+      "theme/dark-card-background",
+      "theme/dark-primary",
+      "theme/dark-accent-background",
+      "theme/dark-accent-text",
+    ] as const;
+    let facts = [
+      fact({
+        entity: "root",
+        attribute: "root/page",
+        data: { type: "ordered-reference", value: "page", position: "a0" },
+      }),
+      ...dark.map((attribute) =>
+        fact({
+          entity: "page",
+          attribute,
+          data: { type: "color", value: "0, 0%, 0%, 1" },
+        }),
+      ),
+    ];
+    let { pages } = await processBlocksToPages({
+      facts,
+      root_entity: "root",
+      hooks: { uploadImage: async () => undefined, uploadPoll: null },
+    });
+    let black = {
+      $type: "pub.leaflet.theme.color#rgb",
+      r: 0,
+      g: 0,
+      b: 0,
+    };
+    expect(pages[0].theme?.dark).toEqual({
+      $type: "pub.leaflet.theme.page#dark",
+      pageBackground: {
+        ...black,
+        $type: "pub.leaflet.theme.color#rgba",
+        a: 100,
+      },
+      primary: black,
+      accentBackground: black,
+      accentText: black,
+    });
+  });
+
   it("omits the page theme when a page overrides nothing", async () => {
     let facts = [
       fact({

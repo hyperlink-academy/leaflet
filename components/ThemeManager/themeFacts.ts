@@ -1,8 +1,13 @@
-import { parseColor } from "@react-stately/color";
+import { parseColor, type Color } from "@react-stately/color";
 import type { PubLeafletPublication, PubLeafletThemeColor } from "lexicons/api";
 
 import type { FactInput } from "src/utils/createLeaflet";
 import { PubThemeDefaults } from "components/ThemeManager/themeDefaults";
+import {
+  themeColorAttributes,
+  themeColorKeys,
+  themeDarkColors,
+} from "components/ThemeManager/themeColors";
 import { blobRefToSrc } from "src/utils/blobRefToSrc";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://leaflet.pub";
@@ -16,6 +21,7 @@ export const themeFactAttributes = [
   "theme/primary",
   "theme/accent-background",
   "theme/accent-text",
+  ...Object.values(themeColorAttributes.dark),
   "theme/card-border-hidden",
   "theme/page-width",
   "theme/heading-font",
@@ -35,9 +41,11 @@ function toHsbaString(
   else if (c.$type === "pub.leaflet.theme.color#rgba")
     color = parseColor(`rgba(${c.r}, ${c.g}, ${c.b}, ${(c.a ?? 100) / 100})`);
   else color = parseColor(`rgb(${c.r}, ${c.g}, ${c.b})`);
-  let s = color.toString("hsba");
-  return s.slice("hsba(".length, -1);
+  return hsbaValue(color);
 }
+
+const hsbaValue = (color: Color) =>
+  color.toString("hsba").slice("hsba(".length, -1);
 
 function isLexColor(
   c: unknown,
@@ -55,10 +63,22 @@ export function themeFacts(
   did: string,
 ): FactInput[] {
   const colors: [string, unknown, string][] = [
-    ["theme/page-background", theme?.backgroundColor, PubThemeDefaults.backgroundColor],
-    ["theme/card-background", theme?.pageBackground, PubThemeDefaults.pageBackground],
+    [
+      "theme/page-background",
+      theme?.backgroundColor,
+      PubThemeDefaults.backgroundColor,
+    ],
+    [
+      "theme/card-background",
+      theme?.pageBackground,
+      PubThemeDefaults.pageBackground,
+    ],
     ["theme/primary", theme?.primary, PubThemeDefaults.primary],
-    ["theme/accent-background", theme?.accentBackground, PubThemeDefaults.accentBackground],
+    [
+      "theme/accent-background",
+      theme?.accentBackground,
+      PubThemeDefaults.accentBackground,
+    ],
     ["theme/accent-text", theme?.accentText, PubThemeDefaults.accentText],
   ];
   const facts: FactInput[] = colors.map(([attribute, color, fallback]) => ({
@@ -68,6 +88,13 @@ export function themeFacts(
       value: toHsbaString(isLexColor(color) ? color : undefined, fallback),
     },
   }));
+  let dark = themeDarkColors(theme?.dark);
+  if (dark)
+    for (let key of themeColorKeys)
+      facts.push({
+        attribute: themeColorAttributes.dark[key],
+        data: { type: "color", value: hsbaValue(dark[key]) },
+      });
   // Publications default to a borderless page (no page background).
   if (!theme?.showPageBackground)
     facts.push({

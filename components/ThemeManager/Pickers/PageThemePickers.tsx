@@ -14,10 +14,11 @@ import {
 import { Checkbox } from "components/Checkbox";
 import { useMemo, useState } from "react";
 import { ReplicacheMutators, useEntity, useReplicache } from "src/replicache";
-import { useColorAttribute } from "components/ThemeManager/useColorAttribute";
 import { Separator } from "components/Layout";
 import { onMouseDown } from "src/utils/iosInputMouseDown";
-import { pickers, setColorAttribute } from "../ThemeSetter";
+import { pickers } from "../ThemeSetter";
+import type { PageThemeColors, ThemeColors } from "../themeColors";
+import type { ThemeEditor } from "../useThemeEditor";
 import { ImageInput, ImageSettings } from "./ImagePicker";
 
 import { ColorPicker, thumbStyle } from "./ColorPicker";
@@ -30,18 +31,15 @@ import { DeleteSmall } from "components/Icons/DeleteSmall";
 
 export const PageThemePickers = (props: {
   entityID: string;
+  editor: ThemeEditor<ThemeColors> | ThemeEditor<PageThemeColors>;
   openPicker: pickers;
   setOpenPicker: (thisPicker: pickers) => void;
   home?: boolean;
   hideFonts?: boolean;
 }) => {
   let { rep } = useReplicache();
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
 
   let pageType = useEntity(props.entityID, "page/type")?.data.value || "doc";
-  let primaryValue = useColorAttribute(props.entityID, "theme/primary");
   let headingFontId = useEntity(props.entityID, "theme/heading-font")?.data
     .value;
   let bodyFontId = useEntity(props.entityID, "theme/body-font")?.data.value;
@@ -58,8 +56,8 @@ export const PageThemePickers = (props: {
         </>
       )}
       <TextPickers
-        value={primaryValue}
-        setValue={set("theme/primary")}
+        value={props.editor.colors.primary}
+        setValue={props.editor.setColor("primary")}
         openPicker={props.openPicker}
         setOpenPicker={props.setOpenPicker}
       />
@@ -96,15 +94,14 @@ export const PageThemePickers = (props: {
 // Page background picker for subpages - shows Page/Containers color with optional background image
 export const SubpageBackgroundPicker = (props: {
   entityID: string;
+  editor: ThemeEditor<PageThemeColors>;
   openPicker: pickers;
   setOpenPicker: (p: pickers) => void;
 }) => {
-  let { rep, rootEntity } = useReplicache();
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
+  let { rootEntity } = useReplicache();
+  let pageValue = props.editor.colors.bgPage;
+  let setPageValue = props.editor.setColor("bgPage");
 
-  let pageValue = useColorAttribute(props.entityID, "theme/card-background");
   let pageBGImage = useEntity(props.entityID, "theme/card-background-image");
   let rootPageBorderHidden = useEntity(rootEntity, "theme/card-border-hidden");
   let entityPageBorderHidden = useEntity(
@@ -125,7 +122,7 @@ export const SubpageBackgroundPicker = (props: {
         label={label}
         helpText={"Affects menus, tooltips and some block backgrounds"}
         value={pageValue}
-        setValue={set("theme/card-background")}
+        setValue={setPageValue}
         thisPicker="page"
         openPicker={props.openPicker}
         setOpenPicker={props.setOpenPicker}
@@ -142,14 +139,14 @@ export const SubpageBackgroundPicker = (props: {
           entityID={props.entityID}
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}
-          setValue={set("theme/card-background")}
+          color={pageValue}
         />
       )}
       <div className="relative">
         <ColorPicker
           label={label}
           value={pageValue}
-          setValue={set("theme/card-background")}
+          setValue={setPageValue}
           thisPicker="page"
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}
@@ -177,7 +174,7 @@ const SubpageBackgroundImagePicker = (props: {
   entityID: string;
   openPicker: pickers;
   setOpenPicker: (p: pickers) => void;
-  setValue: (c: Color) => void;
+  color: Color;
 }) => {
   let { rep, undoManager } = useReplicache();
   let bgImage = useEntity(props.entityID, "theme/card-background-image");
@@ -185,7 +182,6 @@ const SubpageBackgroundImagePicker = (props: {
     props.entityID,
     "theme/card-background-image-repeat",
   );
-  let bgColor = useColorAttribute(props.entityID, "theme/card-background");
   let bgAlpha =
     useEntity(props.entityID, "theme/card-background-image-opacity")?.data
       .value || 1;
@@ -204,7 +200,7 @@ const SubpageBackgroundImagePicker = (props: {
           className="flex gap-2 items-center grow"
         >
           <ColorSwatch
-            color={bgColor}
+            color={props.color}
             className="w-6 h-6 rounded-full border-2 border-white shadow-[0_0_0_1px_#8C8C8C]"
             style={{
               backgroundImage: bgImage?.data.src
@@ -315,19 +311,12 @@ const SubpageBackgroundImagePicker = (props: {
 // Unified background picker for leaflets - matches structure of BackgroundPicker for publications
 export const LeafletBackgroundPicker = (props: {
   entityID: string;
+  editor: ThemeEditor<ThemeColors>;
   openPicker: pickers;
   setOpenPicker: (p: pickers) => void;
 }) => {
-  let { rep } = useReplicache();
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
+  let { colors, setColor } = props.editor;
 
-  let leafletBgValue = useColorAttribute(
-    props.entityID,
-    "theme/page-background",
-  );
-  let pageValue = useColorAttribute(props.entityID, "theme/card-background");
   let leafletBGImage = useEntity(props.entityID, "theme/background-image");
   let leafletBGRepeat = useEntity(
     props.entityID,
@@ -344,6 +333,7 @@ export const LeafletBackgroundPicker = (props: {
       {/* Background color/image picker */}
       {leafletBGImage ? (
         <LeafletBackgroundImagePicker
+          color={colors.bgLeaflet}
           entityID={props.entityID}
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}
@@ -352,8 +342,8 @@ export const LeafletBackgroundPicker = (props: {
         <div className="relative">
           <ColorPicker
             label="Background"
-            value={leafletBgValue}
-            setValue={set("theme/page-background")}
+            value={colors.bgLeaflet}
+            setValue={setColor("bgLeaflet")}
             thisPicker="leaflet"
             openPicker={props.openPicker}
             setOpenPicker={props.setOpenPicker}
@@ -382,8 +372,8 @@ export const LeafletBackgroundPicker = (props: {
               ? undefined
               : "Affects menus, tooltips and some block backgrounds"
           }
-          value={pageValue}
-          setValue={set("theme/card-background")}
+          value={colors.bgPage}
+          setValue={setColor("bgPage")}
           thisPicker="page"
           openPicker={props.openPicker}
           setOpenPicker={props.setOpenPicker}
@@ -408,13 +398,13 @@ export const LeafletBackgroundPicker = (props: {
 
 const LeafletBackgroundImagePicker = (props: {
   entityID: string;
+  color: Color;
   openPicker: pickers;
   setOpenPicker: (p: pickers) => void;
 }) => {
   let { rep, undoManager } = useReplicache();
   let bgImage = useEntity(props.entityID, "theme/background-image");
   let bgRepeat = useEntity(props.entityID, "theme/background-image-repeat");
-  let bgColor = useColorAttribute(props.entityID, "theme/page-background");
   let open = props.openPicker === "leaflet";
 
   return (
@@ -427,7 +417,7 @@ const LeafletBackgroundImagePicker = (props: {
           className="flex gap-2 items-center grow"
         >
           <ColorSwatch
-            color={bgColor}
+            color={props.color}
             className="w-6 h-6 rounded-full border-2 border-white shadow-[0_0_0_1px_#8C8C8C]"
             style={{
               backgroundImage: bgImage?.data.src
