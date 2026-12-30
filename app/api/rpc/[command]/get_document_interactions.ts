@@ -2,6 +2,7 @@ import { z } from "zod";
 import { makeRoute } from "../lib";
 import type { Env } from "./route";
 import { getConstellationBacklinks } from "src/utils/getPostPageData";
+import { syncMissingBacklinks } from "src/utils/syncBacklinks";
 import { getDocumentURL } from "src/utils/getPublicationURL";
 import {
   normalizeDocumentRecord,
@@ -86,6 +87,13 @@ export const get_document_interactions = makeRoute({
     const dbMentionUris = new Set(
       document.document_mentions_in_bsky.map((m) => m.uri),
     );
+    if (absoluteUrl)
+      syncMissingBacklinks({
+        documentUri: document.uri,
+        documentUrl: absoluteUrl,
+        backlinks: uniqueBacklinks,
+        knownMentionUris: dbMentionUris,
+      });
     const quotesAndMentions: { uri: string; link?: string }[] = [
       ...document.document_mentions_in_bsky.map((m) => ({
         uri: m.uri,

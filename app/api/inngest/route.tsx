@@ -1,6 +1,10 @@
 import { serve } from "inngest/next";
 import { inngest } from "app/api/inngest/client";
 import { index_post_mention } from "./functions/index_post_mention";
+import {
+  sync_document_backlinks,
+  backfill_document_backlinks,
+} from "./functions/sync_document_backlinks";
 import { come_online } from "./functions/come_online";
 import { index_follows } from "./functions/index_follows";
 import { migrate_user_to_standard } from "./functions/migrate_user_to_standard";
@@ -31,6 +35,8 @@ export const { GET, POST, PUT } = serve({
   client: inngest,
   functions: [
     index_post_mention,
+    sync_document_backlinks,
+    backfill_document_backlinks,
     come_online,
     index_follows,
     migrate_user_to_standard,

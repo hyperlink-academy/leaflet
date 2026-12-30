@@ -11,6 +11,7 @@ import { truncatePagesAtMembersDelimiter } from "src/membership";
 import { idResolver } from "src/identity";
 import { supabaseServerClient } from "supabase/serverClient";
 import { resolveBylineProfiles } from "src/utils/resolveBylineProfiles";
+import { syncMissingBacklinks } from "src/utils/syncBacklinks";
 import type { Post } from "actions/reader/getReaderFeed";
 
 type RawDocument = {
@@ -112,8 +113,15 @@ async function getAccurateMentionsCount(
     .from("document_mentions_in_bsky")
     .select("uri")
     .eq("document", docUri);
+  const dbMentionUris = (dbMentions ?? []).map((m) => m.uri);
+  syncMissingBacklinks({
+    documentUri: docUri,
+    documentUrl: absoluteUrl,
+    backlinks: constellationBacklinks,
+    knownMentionUris: dbMentionUris,
+  });
   const uris = new Set([
-    ...(dbMentions ?? []).map((m) => m.uri),
+    ...dbMentionUris,
     ...constellationBacklinks.map((b) => b.uri),
   ]);
   return uris.size;

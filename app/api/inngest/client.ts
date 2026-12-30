@@ -10,6 +10,16 @@ export const events = {
   appviewIndexBskyPostMention: eventType("appview/index-bsky-post-mention", {
     schema: staticSchema<{ post_uri: string; document_link: string }>(),
   }),
+  documentsSyncBacklinks: eventType("documents/sync-backlinks", {
+    schema: staticSchema<{
+      document_uri: string;
+      document_url: string;
+      post_uris: string[];
+    }>(),
+  }),
+  documentsBackfillBacklinks: eventType("documents/backfill-backlinks", {
+    schema: staticSchema<{ cursor?: string }>(),
+  }),
   appviewComeOnline: eventType("appview/come-online", {
     schema: staticSchema<Record<string, never>>(),
   }),
