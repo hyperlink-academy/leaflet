@@ -6,6 +6,7 @@ import type { Post } from "actions/reader/getReaderFeed";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { normalizeDocumentPreview } from "src/membership";
 import { deduplicateByUriOrdered } from "src/utils/deduplicateRecords";
+import { standardPublicationLookup } from "src/utils/preferStandardPublications";
 import { resolveBylineProfiles } from "src/utils/resolveBylineProfiles";
 import { idResolver } from "src/identity";
 import { blockedAmong } from "src/review/blocked";
@@ -46,13 +47,25 @@ export async function getProfilePosts(
   let handle = resolvedHandle ? `@${resolvedHandle}` : null;
   let posts: Post[] = [];
 
+  const publicationOf = (row: (typeof feed)[number]) =>
+    row.publication_uri
+      ? { uri: row.publication_uri, record: row.publication_record }
+      : null;
+  const prefer = await standardPublicationLookup(
+    feed.map(publicationOf),
+    (uris) =>
+      supabaseServerClient
+        .from("publications")
+        .select("uri, record")
+        .in("uri", uris),
+  );
+
   for (let row of feed) {
     const normalizedData = normalizeDocumentPreview(row.data, row.uri);
     if (!normalizedData) continue;
 
-    const normalizedPubRecord = row.publication_record
-      ? normalizePublicationRecord(row.publication_record)
-      : null;
+    const filedPublication = publicationOf(row);
+    const publication = filedPublication && prefer(filedPublication);
 
     let post: Post = {
       ownerDid: handle,
@@ -70,14 +83,13 @@ export async function getProfilePosts(
       },
     };
 
-    if (row.publication_uri) {
+    if (publication) {
       post.publication = {
-        href: getPublicationURL({
-          uri: row.publication_uri,
-          record: row.publication_record,
-        }),
-        pubRecord: normalizedPubRecord,
-        uri: row.publication_uri,
+        href: getPublicationURL(publication),
+        pubRecord: publication.record
+          ? normalizePublicationRecord(publication.record)
+          : null,
+        uri: publication.uri,
       };
     }
 

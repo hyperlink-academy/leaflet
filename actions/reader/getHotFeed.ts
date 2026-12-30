@@ -6,7 +6,7 @@ import { pool } from "supabase/pool";
 import Client from "ioredis";
 import { AtUri } from "@atproto/api";
 import { supabaseServerClient } from "supabase/serverClient";
-import { enrichDocumentToPost } from "src/utils/enrichPost";
+import { enrichDocumentsToPosts } from "src/utils/enrichPost";
 import { TRENDING_RANK } from "src/utils/trendingRank";
 import { dropHeld } from "src/review/held";
 import type { Post } from "./getReaderFeed";
@@ -89,11 +89,7 @@ export async function getHotFeed(): Promise<{ posts: Post[] }> {
   const visibleDocs = await dropHeld(orderedDocs, (d) => d.uri);
 
   // Enrich into Post[]
-  const posts = (
-    await Promise.all(
-      visibleDocs.map((doc) => enrichDocumentToPost(doc as any)),
-    )
-  ).filter((post): post is Post => post !== null);
+  const posts = await enrichDocumentsToPosts(visibleDocs as any);
 
   const response = { posts };
 

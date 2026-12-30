@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { supabaseServerClient } from "supabase/serverClient";
-import { documentUriFilter } from "src/utils/uriHelpers";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
+import { documentUriFilter, documentUriVariants } from "src/utils/uriHelpers";
 
 /**
  * Resolves the trailing segment of a publication post URL to a documents
@@ -23,17 +24,39 @@ export const resolveDocumentFilter = cache(async function resolveDocumentFilter(
   segment: string,
 ): Promise<string> {
   const path = segment.startsWith("/") ? segment : "/" + segment;
+  // Posts can still be filed under the legacy uri of a migrated publication.
+  const publicationUris = publicationUriVariants(publicationUri);
   const { data } = await supabaseServerClient
     .from("documents_in_publications")
-    .select("document, documents!inner(uri)")
-    .eq("publication", publicationUri)
+    .select("document, publication, documents!inner(uri)")
+    .in("publication", publicationUris)
     // Record paths may be stored with or without the leading slash
     .in("documents.data->>path", [path, path.slice(1)]);
 
   // A path can legally appear on more than one document; the newest uri wins.
-  const uri = data?.reduce<string | undefined>(
-    (max, row) => (!max || row.document > max ? row.document : max),
-    undefined,
+  const newest = (rows: { document: string }[]) =>
+    rows.reduce<string | undefined>(
+      (max, row) => (!max || row.document > max ? row.document : max),
+      undefined,
+    );
+  const filedHere = newest(
+    (data ?? []).filter((row) => row.publication === publicationUri),
   );
-  return uri ? `uri.eq.${uri}` : documentUriFilter(did, segment);
+  if (filedHere) return `uri.eq.${filedHere}`;
+  const filedUnderLegacy = newest(data ?? []);
+  if (!filedUnderLegacy) return documentUriFilter(did, segment);
+
+  // Prev/next and canonical links address posts by rkey, so one of the
+  // publication's own posts comes before a legacy-filed path.
+  const rkeyUris = documentUriVariants(did, segment);
+  if (rkeyUris.length === 0) return `uri.eq.${filedUnderLegacy}`;
+  const { data: ownPost } = await supabaseServerClient
+    .from("documents_in_publications")
+    .select("document")
+    .eq("publication", publicationUri)
+    .in("document", rkeyUris)
+    .limit(1);
+  return ownPost?.length
+    ? documentUriFilter(did, segment)
+    : `uri.eq.${filedUnderLegacy}`;
 });

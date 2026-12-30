@@ -1,7 +1,7 @@
 import { AtUri } from "@atproto/syntax";
 import { supabaseServerClient } from "supabase/serverClient";
 import { blockedAmong } from "src/review/blocked";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import { isMainSiteHost } from "src/utils/customDomain";
 import { isExternalLink } from "src/utils/externalPublicationLink";
@@ -45,7 +45,7 @@ export async function GET(
        publication_pages(path, record)`,
     )
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, publication_name))
+    .or(await resolvePublicationFilter(did, publication_name))
     .order("uri", { ascending: false })
     .limit(1);
 

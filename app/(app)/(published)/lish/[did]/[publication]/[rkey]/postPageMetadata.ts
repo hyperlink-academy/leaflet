@@ -10,6 +10,7 @@ import {
 import { PubLeafletPagesLinearDocument } from "lexicons/api";
 import { truncateBlocksAtMembersDelimiter } from "src/membership";
 import { resolveDocumentFilter } from "src/utils/resolveDocumentFilter";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import { documentUriFilter } from "src/utils/uriHelpers";
 import { getDocumentURL, getPublicationURL } from "src/utils/getPublicationURL";
 import { findPublishedPage } from "src/utils/publishedPageMetadata";
@@ -90,6 +91,9 @@ export async function postPageMetadata(props: {
   ]);
   let document = documents?.[0];
   if (!document) return null;
+  [document] = await preferStandardPublications([document], (uris) =>
+    supabaseServerClient.from("publications").select("*").in("uri", uris),
+  );
 
   const docRecord = normalizeDocumentRecord(document.data);
   if (!docRecord) return null;

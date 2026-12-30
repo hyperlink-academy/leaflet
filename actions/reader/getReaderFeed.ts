@@ -7,7 +7,7 @@ import type {
   NormalizedPublication,
 } from "src/utils/normalizeRecords";
 import type { BylineProfile } from "src/utils/byline";
-import { enrichDocumentToPost } from "src/utils/enrichPost";
+import { enrichDocumentsToPosts } from "src/utils/enrichPost";
 
 export type Cursor = {
   timestamp: string;
@@ -36,7 +36,7 @@ export async function getReaderFeed(
 
   if (rawFeed.length === 0) return { posts: [], nextCursor: null };
 
-  // Reshape rows to match the structure enrichDocumentToPost expects
+  // Reshape rows to match the structure enrichDocumentsToPosts expects
   const feed = rawFeed.map((row: any) => ({
     uri: row.uri,
     data: row.data,
@@ -57,9 +57,7 @@ export async function getReaderFeed(
       : [],
   }));
 
-  let posts = (
-    await Promise.all(feed.map((post) => enrichDocumentToPost(post as any)))
-  ).filter((post): post is Post => post !== null);
+  let posts = await enrichDocumentsToPosts(feed as any);
   if (feed.length > 0 && posts.length !== feed.length) {
     console.log(
       `[getReaderFeed] ${feed.length - posts.length}/${feed.length} posts dropped during enrichment`,

@@ -30,6 +30,14 @@ import { fetchPublicationForPage } from "app/(app)/(published)/lish/[did]/[publi
 import { getPostImagePreloads } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/getPostImagePreloads";
 import { prevNextAround, sortPostsForPrevNext } from "src/utils/prevNextPosts";
 import { replyTargets } from "src/documentReplies";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
+import { matchesPublicationSegment } from "src/utils/matchesPublicationSegment";
+
+const PUBLICATION_SELECT = `uri, name, identity_did, record, defaults,
+          documents_in_publications(members_only, documents(uri, sort_date, title:data->>title, publishedAt:data->>publishedAt)),
+          publication_newsletter_settings(enabled),
+          publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
+          publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order)` as const;
 
 export const getPostPageData = cache(async function getPostPageData(
   did: string,
@@ -51,12 +59,7 @@ export const getPostPageData = cache(async function getPostPageData(
         data,
         uri,
         comments_on_documents(record),
-        documents_in_publications(publications(uri, name, identity_did, record, defaults,
-          documents_in_publications(members_only, documents(uri, sort_date, title:data->>title, publishedAt:data->>publishedAt)),
-          publication_newsletter_settings(enabled),
-          publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
-          publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order))
-        ),
+        documents_in_publications(publications(${PUBLICATION_SELECT})),
         document_mentions_in_bsky(uri, link),
         recommends_on_documents(count),
         document_replies!document_replies_document_fkey(uri, subject,
@@ -67,9 +70,17 @@ export const getPostPageData = cache(async function getPostPageData(
     .or(filter)
     .order("uri", { ascending: false })
     .limit(1);
-  let document = documents?.[0];
+  const filedDocument = documents?.[0];
 
-  if (!document) return null;
+  if (!filedDocument) return null;
+  const [document] = await preferStandardPublications([filedDocument], (uris) =>
+    supabaseServerClient
+      .from("publications")
+      .select(PUBLICATION_SELECT)
+      .in("uri", uris),
+  );
+  const filedPublication =
+    filedDocument.documents_in_publications[0]?.publications;
   const documentPublication =
     document.documents_in_publications[0]?.publications;
 
@@ -80,7 +91,12 @@ export const getPostPageData = cache(async function getPostPageData(
   // spelling.
   if (
     publicationName &&
-    !matchesPublicationSegment(documentPublication, did, publicationName)
+    !matchesPublicationSegment(
+      documentPublication,
+      did,
+      publicationName,
+      pub?.uri,
+    )
   )
     return null;
 
@@ -153,7 +169,18 @@ export const getPostPageData = cache(async function getPostPageData(
     | undefined;
 
   const currentPublishedAt = normalizedDocument.publishedAt;
-  const allDocs = documentPublication?.documents_in_publications;
+  // A post filed under the legacy publication isn't among the migrated one's
+  // posts, but still pages through them.
+  const siblingDocs = documentPublication?.documents_in_publications;
+  const ownEntry = filedPublication?.documents_in_publications.find(
+    (dip) => dip.documents?.uri === document.uri,
+  );
+  const allDocs =
+    siblingDocs &&
+    ownEntry &&
+    !siblingDocs.some((dip) => dip.documents?.uri === document.uri)
+      ? [...siblingDocs, ownEntry]
+      : siblingDocs;
 
   if (currentPublishedAt && allDocs) {
     const sortedDocs = sortPostsForPrevNext(
@@ -277,22 +304,6 @@ export const getPostPageData = cache(async function getPostPageData(
 });
 
 export type PostPageData = Awaited<ReturnType<typeof getPostPageData>>;
-
-// Mirrors publicationNameOrUriFilter's semantics: the URL segment may be the
-// publication's name or its rkey.
-function matchesPublicationSegment(
-  pub: { uri: string; name: string; identity_did: string } | null,
-  did: string,
-  segment: string,
-): boolean {
-  if (!pub || pub.identity_did !== did) return false;
-  if (pub.name === segment) return true;
-  try {
-    return new AtUri(pub.uri).rkey === segment;
-  } catch {
-    return false;
-  }
-}
 
 const headers = {
   "Content-type": "application/json",

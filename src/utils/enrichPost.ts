@@ -11,6 +11,7 @@ import { truncatePagesAtMembersDelimiter } from "src/membership";
 import { idResolver } from "src/identity";
 import { supabaseServerClient } from "supabase/serverClient";
 import { resolveBylineProfiles } from "src/utils/resolveBylineProfiles";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import type { Post } from "actions/reader/getReaderFeed";
 
 type RawDocument = {
@@ -30,9 +31,20 @@ type RawDocument = {
   }[];
 };
 
-export async function enrichDocumentToPost(
-  doc: RawDocument,
-): Promise<Post | null> {
+export async function enrichDocumentsToPosts(
+  rows: RawDocument[],
+): Promise<Post[]> {
+  const documents = await preferStandardPublications(rows, (uris) =>
+    supabaseServerClient
+      .from("publications")
+      .select("uri, record, name")
+      .in("uri", uris),
+  );
+  const posts = await Promise.all(documents.map(enrichDocumentToPost));
+  return posts.filter((post): post is Post => post !== null);
+}
+
+async function enrichDocumentToPost(doc: RawDocument): Promise<Post | null> {
   const pub = doc.documents_in_publications?.[0]?.publications;
   const uri = new AtUri(doc.uri);
   const handle = await idResolver.did.resolve(uri.host);

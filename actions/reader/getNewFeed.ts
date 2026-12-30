@@ -2,7 +2,7 @@
 
 import { supabaseServerClient } from "supabase/serverClient";
 import { deduplicateByUriOrdered } from "src/utils/deduplicateRecords";
-import { enrichDocumentToPost } from "src/utils/enrichPost";
+import { enrichDocumentsToPosts } from "src/utils/enrichPost";
 import { dropHeld } from "src/review/held";
 import type { Cursor, Post } from "./getReaderFeed";
 
@@ -67,9 +67,7 @@ async function newFeedPage(
     (d) => d.uri,
   );
 
-  let posts = (
-    await Promise.all(feed.map((post) => enrichDocumentToPost(post as any)))
-  ).filter((post): post is Post => post !== null);
+  let posts = await enrichDocumentsToPosts(feed as any);
 
   // From the last row fetched, not the last post shown, so a page whose tail
   // (or whole) was held back still advances.

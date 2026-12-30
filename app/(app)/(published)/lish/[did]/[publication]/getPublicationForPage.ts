@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { supabaseServerClient } from "supabase/serverClient";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { blockedAmong } from "src/review/blocked";
 
 // Memoized per request: the page body, its metadata, and any nested renderer
@@ -16,7 +16,7 @@ export const fetchPublicationForPage = cache(
        publication_pages(id, path, title, record, record_uri, sort_order)`,
       )
       .eq("identity_did", did)
-      .or(publicationNameOrUriFilter(did, publicationName))
+      .or(await resolvePublicationFilter(did, publicationName))
       .order("uri", { ascending: false })
       .limit(1);
     return data?.[0] ?? null;

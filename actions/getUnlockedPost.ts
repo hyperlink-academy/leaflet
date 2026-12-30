@@ -19,6 +19,8 @@ import type { PollData } from "app/(app)/(published)/lish/[did]/[publication]/[r
 import type { StandardSitePostData } from "app/api/rpc/[command]/get_standard_site_posts";
 import type { StandardSitePublicationData } from "app/api/rpc/[command]/get_standard_site_publications";
 import type { PubLeafletContent } from "lexicons/api";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import type { DocumentReply } from "src/documentReplies";
 import type { DocumentQuestion } from "src/documentQuestions";
 
@@ -54,8 +56,26 @@ export async function getUnlockedPost(
     .eq("uri", uri)
     .order("publication", { referencedTable: "documents_in_publications" })
     .maybeSingle();
-  const pub = document?.documents_in_publications[0]?.publications;
-  if (!document || !pub) return { entitled: false };
+  if (!document) return { entitled: false };
+  // Entitlements hang off the publication the post page shows.
+  const [{ documents_in_publications }] = await preferStandardPublications(
+    [document],
+    (uris) =>
+      supabaseServerClient
+        .from("publications")
+        .select(
+          "uri, identity_did, publication_contributors(contributor_did, confirmed)",
+        )
+        .in("uri", uris),
+  );
+  const pub = documents_in_publications[0]?.publications;
+  if (!pub) return { entitled: false };
+  // Readers of a post filed under the legacy publication may have subscribed or
+  // paid there, so either uri entitles them.
+  const publicationUris = new Set([pub.uri]);
+  for (const { publications: filed } of document.documents_in_publications)
+    if (filed && standardPublicationUri(filed.uri) === pub.uri)
+      publicationUris.add(filed.uri);
 
   const record = normalizeDocumentRecord(document.data, document.uri);
   if (!record || !postHasMembersDelimiter(record)) return { entitled: false };
@@ -65,17 +85,22 @@ export async function getUnlockedPost(
     ownerDid: pub.identity_did,
     contributors: pub.publication_contributors,
   };
-  const [paidMembership, isSubscriber] = await Promise.all([
-    getReaderMembership(pub.uri, identity.id),
-    isPublicationSubscriber(pub.uri, identity),
-  ]);
-  const entitled = isEntitledToGatedPost({
-    ...rows,
-    paidMembership,
-    gatePolicy: getGatedPostPolicy(record),
-    isSubscriber,
-  });
-  if (!entitled) return { entitled: false };
+  const gatePolicy = getGatedPostPolicy(record);
+  const entitlements = await Promise.all(
+    [...publicationUris].map(async (publicationUri) => {
+      const [paidMembership, isSubscriber] = await Promise.all([
+        getReaderMembership(publicationUri, identity.id),
+        isPublicationSubscriber(publicationUri, identity),
+      ]);
+      return isEntitledToGatedPost({
+        ...rows,
+        paidMembership,
+        gatePolicy,
+        isSubscriber,
+      });
+    }),
+  );
+  if (!entitlements.some(Boolean)) return { entitled: false };
 
   const pages = getDocumentPages(record);
   if (!pages) return { entitled: false };

@@ -11,7 +11,7 @@ import {
   hasLeafletContent,
   isLeafletPublication,
 } from "src/utils/normalizeRecords";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { getDocumentURL, getPublicationURL } from "src/utils/getPublicationURL";
 import { truncateBlocksAtMembersDelimiter } from "src/membership";
 
@@ -45,7 +45,7 @@ export async function generateFeed(
     .from("publications")
     .select(`uri, record`)
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, publication_name))
+    .or(await resolvePublicationFilter(did, publication_name))
     .order("uri", { ascending: false })
     .limit(1);
   if (error) {

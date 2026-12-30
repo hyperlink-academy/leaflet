@@ -3,7 +3,7 @@ import { IdResolver } from "@atproto/identity";
 import { supabaseServerClient } from "supabase/serverClient";
 import sharp from "sharp";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import {
   DEFAULT_FAVICON_COLORS,
   faviconColorsFromPubTheme,
@@ -38,7 +38,7 @@ export async function GET(
       .from("publications")
       .select("record")
       .eq("identity_did", did)
-      .or(publicationNameOrUriFilter(did, publication_name))
+      .or(await resolvePublicationFilter(did, publication_name))
       .order("uri", { ascending: false })
       .limit(1);
     let publication = publications?.[0];

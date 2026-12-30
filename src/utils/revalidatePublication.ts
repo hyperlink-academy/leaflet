@@ -3,6 +3,8 @@ import { AtUri } from "@atproto/syntax";
 import { supabaseServerClient } from "supabase/serverClient";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { adjacentPosts, sortPostsForPrevNext } from "src/utils/prevNextPosts";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 import { publicationPostsCacheTag } from "src/utils/publicationPrevNextPosts";
 
 // ISR cache tags include the route group segment
@@ -31,6 +33,17 @@ export function revalidatePublicationPaths(
     for (const sub of subpaths) revalidatePath(`${base}${sub}`);
 }
 
+// Every name the publication is addressable by. The legacy row of a migrated
+// publication keeps the name from before the migration, and URLs using it serve
+// the migrated publication.
+export async function publicationNames(pubUri: string) {
+  const { data } = await supabaseServerClient
+    .from("publications")
+    .select("name")
+    .in("uri", publicationUriVariants(pubUri));
+  return (data ?? []).map((row) => row.name);
+}
+
 function postSubpath(rkey: string, docPath: string | null | undefined) {
   return docPath && docPath !== `/${rkey}`
     ? [docPath.startsWith("/") ? docPath : `/${docPath}`]
@@ -44,18 +57,19 @@ function postSubpath(rkey: string, docPath: string | null | undefined) {
 // post) and the neighbouring posts whose prev/next buttons name it.
 function revalidatePostPaths(
   pubUri: string,
-  name: string | null | undefined,
+  names: (string | null | undefined)[],
   rkey: string,
   docPath: string | null | undefined,
   extraPaths: string[] = [],
 ) {
-  revalidatePublicationPaths(pubUri, name, [
-    "",
-    "/archive",
-    `/${rkey}`,
-    ...extraPaths,
-    ...postSubpath(rkey, docPath),
-  ]);
+  for (const name of new Set([null, ...names]))
+    revalidatePublicationPaths(pubUri, name, [
+      "",
+      "/archive",
+      `/${rkey}`,
+      ...extraPaths,
+      ...postSubpath(rkey, docPath),
+    ]);
 }
 
 // Route-serving paths of a publication's published pages. External link tabs
@@ -130,6 +144,23 @@ function neighbourPostPaths(
     });
 }
 
+// Posts still filed under a migrated publication's legacy uri. Their pages
+// page through the migrated publication's posts.
+async function legacyFiledPostPaths(
+  publicationUri: string,
+  ownPosts: NeighbourDoc[],
+) {
+  const legacyUri = publicationUriVariants(publicationUri).find(
+    (uri) => standardPublicationUri(uri) !== uri,
+  );
+  if (!legacyUri || legacyUri === publicationUri) return [];
+  const ownRkeys = new Set(ownPosts.map((d) => new AtUri(d.uri).rkey));
+  return (await postNeighbours(legacyUri)).flatMap((d) => {
+    const rkey = new AtUri(d.uri).rkey;
+    return ownRkeys.has(rkey) ? [] : [`/${rkey}`, ...postSubpath(rkey, d.path)];
+  });
+}
+
 // Every cached page that lists or renders a document: the standalone /p/ URL
 // and, when it belongs to a publication, the post/index/archive paths and the
 // neighbouring posts whose prev/next buttons point at it. Callable before the
@@ -199,17 +230,33 @@ export async function revalidateDocumentPaths(
     }
   }
   if (pub) {
+    const standardUri = standardPublicationUri(pub.uri);
+    if (standardUri !== pub.uri) {
+      // The pages of a post filed under a migrated publication's legacy row
+      // render the migrated one.
+      const { data } = await supabaseServerClient
+        .from("publications")
+        .select("uri, name, record")
+        .eq("uri", standardUri)
+        .maybeSingle();
+      if (data) pub = data;
+    }
     if (opts?.neighbours !== false)
       revalidateTag(publicationPostsCacheTag(pub.uri), { expire: 0 });
     const prefs = neighbourButtonPrefs(pub.record);
     const loadNeighbours =
       opts?.neighbours !== false && (prefs.showPrevNext || prefs.showFirstLast);
-    const [pagePaths, neighbourDocs] = await Promise.all([
+    const [names, pagePaths, neighbourDocs] = await Promise.all([
+      publicationNames(pub.uri),
       publishedPagePaths(pub.uri),
       loadNeighbours ? postNeighbours(pub.uri) : Promise.resolve([]),
     ]);
-    revalidatePostPaths(pub.uri, pub.name, docUri.rkey, docPath, [
+    const legacyFiledPaths = loadNeighbours
+      ? await legacyFiledPostPaths(pub.uri, neighbourDocs)
+      : [];
+    revalidatePostPaths(pub.uri, [pub.name, ...names], docUri.rkey, docPath, [
       ...pagePaths,
+      ...legacyFiledPaths,
       ...(loadNeighbours
         ? neighbourPostPaths(prefs, neighbourDocs, {
             uri: documentUri,
@@ -247,16 +294,21 @@ export async function revalidateAllPublicationPaths(
   pubUri: string,
   names: (string | null | undefined)[],
 ) {
-  const [{ data: pages }, { data: docs }] = await Promise.all([
+  const [{ data: pages }, storedNames, ...docPages] = await Promise.all([
     supabaseServerClient
       .from("publication_pages")
       .select("path")
       .eq("publication", pubUri),
-    supabaseServerClient
-      .from("documents_in_publications")
-      .select("documents(uri, path:data->>path)")
-      .eq("publication", pubUri),
+    publicationNames(pubUri),
+    // Posts still filed under the legacy uri render the migrated publication.
+    ...publicationUriVariants(pubUri).map((uri) =>
+      supabaseServerClient
+        .from("documents_in_publications")
+        .select("documents(uri, path:data->>path)")
+        .eq("publication", uri),
+    ),
   ]);
+  const docs = docPages.flatMap(({ data }) => data ?? []);
   const subpaths = new Set<string>([
     "",
     "/archive",
@@ -269,7 +321,7 @@ export async function revalidateAllPublicationPaths(
       subpaths.add(p.path);
   }
   const standalone: string[] = [];
-  for (const row of docs ?? []) {
+  for (const row of docs) {
     if (!row.documents) continue;
     const docUri = new AtUri(row.documents.uri);
     subpaths.add(`/${docUri.rkey}`);
@@ -279,9 +331,11 @@ export async function revalidateAllPublicationPaths(
     standalone.push(`/p/${docUri.host}/${docUri.rkey}`);
   }
   const subList = [...subpaths];
-  for (const name of new Set(names.filter(Boolean)))
+  const { host, rkey } = new AtUri(pubUri);
+  standalone.push(`/subscribe/${host}/${rkey}`);
+  for (const name of new Set([null, ...names, ...storedNames])) {
     revalidatePublicationPaths(pubUri, name, subList);
-  if (!names.filter(Boolean).length)
-    revalidatePublicationPaths(pubUri, null, subList);
+    if (name) standalone.push(`/subscribe/${host}/${name}`);
+  }
   for (const path of standalone) revalidatePath(path);
 }

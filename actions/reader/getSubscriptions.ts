@@ -12,6 +12,8 @@ import {
   normalizePublicationRecord,
   type NormalizedPublication,
 } from "src/utils/normalizeRecords";
+import { standardPublicationLookup } from "src/utils/preferStandardPublications";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 export async function getSubscriptions(
   did?: string | null,
@@ -21,12 +23,9 @@ export async function getSubscriptions(
   subscriptions: PublicationSubscription[];
 }> {
   // If no DID provided, use logged-in user's DID
-  let identity = did;
-  if (!identity) {
-    const auth_res = await getAuthIdentity();
-    if (!auth_res?.atp_did) return { subscriptions: [], nextCursor: null };
-    identity = auth_res.atp_did;
-  }
+  const viewerDid = (await getAuthIdentity())?.atp_did;
+  const identity = did || viewerDid;
+  if (!identity) return { subscriptions: [], nextCursor: null };
 
   let query = supabaseServerClient
     .from("publication_subscriptions")
@@ -50,9 +49,19 @@ export async function getSubscriptions(
   }
   let { data: pubs, error } = await query;
 
+  // The viewer manages their own subscriptions from this list, so those keep
+  // the uri they're stored under. Anyone else's list is an offer to subscribe.
+  const listed = (pubs ?? []).map((pub) => pub.publications);
+  const prefer =
+    identity === viewerDid
+      ? null
+      : await standardPublicationLookup(listed, fetchListingRows);
+
   const hydratedSubscriptions = (
     await Promise.all(
-      pubs?.map((pub) => hydratePublication(pub.publications)) || [],
+      listed.map((pub) =>
+        hydratePublication(pub && prefer ? prefer(pub) : pub),
+      ),
     )
   ).filter((sub): sub is PublicationSubscription => sub !== null);
   const nextCursor =
@@ -111,7 +120,32 @@ export async function getPublicationsByUris(
   uris: string[],
 ): Promise<PublicationSubscription[]> {
   if (uris.length === 0) return [];
-  let { data: pubs } = await supabaseServerClient
+  let { data: pubs } = await fetchListingRows(uris);
+
+  return (await Promise.all((pubs ?? []).map(hydratePublication))).filter(
+    (pub): pub is PublicationSubscription => pub !== null,
+  );
+}
+
+// Listing data for a publication's recommendations, in their order. The records
+// can still name a legacy publication that has since migrated.
+export async function getRecommendedPublications(
+  uris: string[],
+): Promise<PublicationSubscription[]> {
+  const wanted = [
+    ...new Set(uris.flatMap((uri) => [uri, standardPublicationUri(uri)])),
+  ];
+  const byUri = new Map(
+    (await getPublicationsByUris(wanted)).map((pub) => [pub.uri, pub]),
+  );
+  const listings = uris.flatMap(
+    (uri) => byUri.get(standardPublicationUri(uri)) ?? byUri.get(uri) ?? [],
+  );
+  return [...new Set(listings)];
+}
+
+function fetchListingRows(uris: string[]) {
+  return supabaseServerClient
     .from("publications")
     .select(
       `${PUBLIC_PUBLICATION_COLUMNS}, publication_newsletter_settings(enabled), documents_in_publications(documents(sort_date))`,
@@ -122,10 +156,6 @@ export async function getPublicationsByUris(
       referencedTable: "documents_in_publications",
     })
     .limit(1, { referencedTable: "documents_in_publications" });
-
-  return (await Promise.all((pubs ?? []).map(hydratePublication))).filter(
-    (pub): pub is PublicationSubscription => pub !== null,
-  );
 }
 
 async function hydratePublication<

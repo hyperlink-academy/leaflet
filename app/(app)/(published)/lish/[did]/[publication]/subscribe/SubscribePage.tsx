@@ -1,6 +1,6 @@
 import { savedCtaDefaults } from "src/publicationDefaults";
 import { supabaseServerClient } from "supabase/serverClient";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { notFound } from "next/navigation";
 import {
@@ -11,7 +11,7 @@ import { SubscribeCard } from "./SubscribeCard";
 
 // Canonical subscribe page. Rendered directly at the publication route
 // (/lish/[did]/[publication]/subscribe) and re-rendered at /subscribe/[did]/[rkey].
-// `identifier` may be a publication name or an rkey — publicationNameOrUriFilter
+// `identifier` may be a publication name or an rkey — resolvePublicationFilter
 // matches either.
 export async function SubscribePage(props: {
   did: string;
@@ -27,7 +27,7 @@ export async function SubscribePage(props: {
       publication_newsletter_settings(enabled)`,
     )
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, identifier))
+    .or(await resolvePublicationFilter(did, identifier))
     .order("uri", { ascending: false })
     .limit(1);
 

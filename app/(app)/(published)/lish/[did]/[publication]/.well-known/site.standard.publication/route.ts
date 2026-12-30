@@ -1,4 +1,4 @@
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { supabaseServerClient } from "supabase/serverClient";
 
 export async function GET(
@@ -24,7 +24,7 @@ export async function GET(
       `,
       )
       .eq("identity_did", did)
-      .or(publicationNameOrUriFilter(did, publication_name))
+      .or(await resolvePublicationFilter(did, publication_name))
       .order("uri", { ascending: false })
       .limit(1),
   ]);
