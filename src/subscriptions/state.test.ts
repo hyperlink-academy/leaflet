@@ -84,4 +84,18 @@ describe("publication subscription and membership state", () => {
     expect(subscription.subscribed).toBe(false);
     expect(subscription.membership).toBeNull();
   });
+
+  test("email and paid rows count under either publication uri", () => {
+    const paid = { tier: "t", status: "active", current_period_end: null };
+    expect(
+      deriveSubscriptionState(migrated, {
+        emailSubscribers: [{ publication, state: "confirmed" }],
+        memberships: [{ publication, ...paid }],
+      }),
+    ).toMatchObject({
+      subscribed: true,
+      emailEnabled: true,
+      membership: { kind: "paid" },
+    });
+  });
 });

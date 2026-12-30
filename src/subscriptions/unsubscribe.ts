@@ -1,7 +1,7 @@
 import { getStripe } from "stripe/client";
 import { supabaseServerClient } from "supabase/serverClient";
 import { Ok, Err, type Result } from "src/result";
-import { getReaderMembership } from "src/membership.server";
+import { getReaderMemberships } from "src/membership.server";
 import { deleteAtprotoSubscriptionForDid } from "src/subscriptions/atproto";
 import { disableEmailSubscription } from "src/subscriptions/email";
 import { trackUserEvent } from "src/activeUserAnalytics";
@@ -48,15 +48,24 @@ export async function fullUnsubscribe(args: {
   // paid membership, so the token route leaves Stripe untouched entirely.
   allowStripeCancel?: boolean;
 }): Promise<Result<null, FullUnsubscribeError>> {
-  const membership = args.identity
-    ? await getReaderMembership(args.publication, args.identity.id)
-    : null;
+  const { data: memberships, error: membershipError } = args.identity
+    ? await getReaderMemberships(args.publication, args.identity.id)
+    : { data: [], error: null };
+  if (membershipError) {
+    console.error("[fullUnsubscribe] membership read failed:", membershipError);
+    return Err("database_error");
+  }
 
-  if (membership && isLiveMembership(membership)) {
-    if (!membership.cancel_at_period_end) return Err("membership_active");
-    if (!args.cancelPaidImmediately || !args.allowStripeCancel)
-      return Err("membership_pending_cancellation");
+  const live = memberships.filter(isLiveMembership);
+  if (live.some((m) => !m.cancel_at_period_end))
+    return Err("membership_active");
+  if (
+    live.length > 0 &&
+    (!args.cancelPaidImmediately || !args.allowStripeCancel)
+  )
+    return Err("membership_pending_cancellation");
 
+  for (const membership of live) {
     // End the billing before dropping the records, so a Stripe failure leaves
     // the reader subscribed rather than paying for a publication they no
     // longer follow.

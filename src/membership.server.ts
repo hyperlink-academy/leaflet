@@ -3,6 +3,7 @@ import { v7 } from "uuid";
 import { getStripe } from "stripe/client";
 import { supabaseServerClient } from "supabase/serverClient";
 import { publicationUriVariants } from "src/utils/publicationUriVariants";
+import { isActiveMembership } from "src/membership";
 import {
   type Notification,
   pingIdentityToUpdateNotification,
@@ -122,7 +123,7 @@ export async function isPublicationSubscriber(
     supabaseServerClient
       .from("publication_email_subscribers")
       .select("id")
-      .eq("publication", publicationUri)
+      .in("publication", publicationUriVariants(publicationUri))
       .eq("identity_id", identity.id)
       .eq("state", "confirmed")
       .limit(1),
@@ -130,17 +131,32 @@ export async function isPublicationSubscriber(
   return !!atproto?.data?.length || !!email.data?.length;
 }
 
+// A reader can hold a membership under either of a publication's uris, or one
+// under each.
+export async function getReaderMemberships(
+  publicationUri: string,
+  identityId: string,
+) {
+  return supabaseServerClient
+    .from("publication_memberships")
+    .select(
+      "id, publication, tier, status, current_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id, stripe_invoice_id, stripe_account_id, cadence",
+    )
+    .in("publication", publicationUriVariants(publicationUri))
+    .eq("identity_id", identityId);
+}
+
+// The one that counts for access: an active membership if there is one, else
+// the one under the uri asked about.
 export async function getReaderMembership(
   publicationUri: string,
   identityId: string,
 ) {
-  const { data } = await supabaseServerClient
-    .from("publication_memberships")
-    .select(
-      "id, tier, status, current_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id, stripe_invoice_id, stripe_account_id, cadence",
-    )
-    .eq("publication", publicationUri)
-    .eq("identity_id", identityId)
-    .maybeSingle();
-  return data;
+  const { data } = await getReaderMemberships(publicationUri, identityId);
+  return (
+    data?.find((m) => isActiveMembership(m)) ??
+    data?.find((m) => m.publication === publicationUri) ??
+    data?.[0] ??
+    null
+  );
 }

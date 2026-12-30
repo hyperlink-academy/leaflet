@@ -9,6 +9,7 @@ import {
 } from "lexicons/api";
 import { AtUri } from "@atproto/syntax";
 import { Json } from "supabase/database.types";
+import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
 import {
   normalizePublicationRecord,
@@ -548,20 +549,42 @@ export const migrate_user_to_standard = inngest.createFunction(
           return null;
         }
 
-        const rkey = aturi.rkey;
-        const newRecord: SiteStandardGraphSubscription.Record = {
-          $type: "site.standard.graph.subscription",
-          publication: sub.publication,
-        };
-
-        return { sub, rkey, newRecord };
+        return { sub, rkey: aturi.rkey };
       })
       .filter((x) => x !== null);
 
     // Run PDS + DB writes together for each subscription
     const subResults = await Promise.all(
-      subscriptionsToMigrate.map(({ sub, rkey, newRecord }) =>
+      subscriptionsToMigrate.map(({ sub, rkey }) =>
         step.run(`migrate-subscription-${sub.uri}`, async () => {
+          const publication = await canonicalPublicationUri(
+            sub.publication,
+            supabaseServerClient,
+          );
+          if (publication !== sub.publication) {
+            // Already subscribed to the migrated publication by another record.
+            const { data: other, error } = await supabaseServerClient
+              .from("publication_subscriptions")
+              .select("uri")
+              .eq("publication", publication)
+              .eq("identity", did)
+              .maybeSingle();
+            if (error)
+              throw new Error(
+                `Failed to look up subscription: ${error.message}`,
+              );
+            if (other)
+              return {
+                success: true as const,
+                oldUri: sub.uri,
+                newUri: other.uri,
+              };
+          }
+          const newRecord: SiteStandardGraphSubscription.Record = {
+            $type: "site.standard.graph.subscription",
+            publication,
+          };
+
           // PDS write
           const agent = await createAuthenticatedAgent(did);
           const putResult = await agent.com.atproto.repo.putRecord({
@@ -578,6 +601,7 @@ export const migrate_user_to_standard = inngest.createFunction(
             .from("publication_subscriptions")
             .update({
               uri: newUri,
+              publication,
               record: newRecord as Json,
             })
             .eq("uri", sub.uri);

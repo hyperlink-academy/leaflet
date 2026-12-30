@@ -5,39 +5,59 @@ type Row = Record<string, unknown>;
 // Just enough of PostgREST to hold publication_subscriptions to its two
 // uniqueness constraints: (publication, identity) and uri.
 const store = vi.hoisted(() => {
+  type Row = Record<string, unknown>;
+  type Result = { data: Row[] | null; error: Row | null };
   const state = {
-    tables: {} as Record<string, Record<string, unknown>[]>,
+    tables: {} as Record<string, Row[]>,
     lookupError: null as { message: string } | null,
+    failWrites: false,
   };
+  const DUPLICATE = { message: "duplicate key", code: "23505" };
   function from(table: string) {
-    const filters: ((r: Record<string, unknown>) => boolean)[] = [];
-    let remove = false;
-    const run = () => {
-      const all = (state.tables[table] ??= []);
-      const matches = (r: Record<string, unknown>) =>
-        filters.every((f) => f(r));
-      const data = all.filter(matches);
-      if (remove) state.tables[table] = all.filter((r) => !matches(r));
-      return { data, error: null };
-    };
-    const write = (row: Record<string, unknown>, upsert: boolean) => {
-      const all = (state.tables[table] ??= []);
-      const same = all.find(
+    const filters: ((r: Row) => boolean)[] = [];
+    let op: "select" | "delete" | "update" = "select";
+    let patch: Row = {};
+    const rows = () => (state.tables[table] ??= []);
+    const conflicts = (row: Row, self?: Row) =>
+      table === "publication_subscriptions" &&
+      rows().some(
         (r) =>
-          table === "publication_subscriptions" &&
-          r.publication === row.publication &&
-          r.identity === row.identity,
+          r !== self &&
+          (r.uri === row.uri ||
+            (r.publication === row.publication && r.identity === row.identity)),
       );
-      const uriTaken = all.some((r) => r !== same && r.uri === row.uri);
-      if (uriTaken || (same && !upsert))
-        return { data: null, error: { message: "duplicate key" } };
+    const run = (): Result => {
+      const matches = rows().filter((r) => filters.every((f) => f(r)));
+      if (op === "delete")
+        state.tables[table] = rows().filter((r) => !matches.includes(r));
+      if (op === "update") {
+        if (matches.length > 0 && state.failWrites)
+          return { data: null, error: { message: "write failed" } };
+        if (matches.some((r) => conflicts({ ...r, ...patch }, r)))
+          return { data: null, error: DUPLICATE };
+        for (const r of matches) Object.assign(r, patch);
+      }
+      return { data: matches, error: null };
+    };
+    const write = (row: Row, upsert: boolean): Result => {
+      if (state.failWrites)
+        return { data: null, error: { message: "write failed" } };
+      const same = upsert
+        ? rows().find(
+            (r) =>
+              r.publication === row.publication && r.identity === row.identity,
+          )
+        : undefined;
+      if (conflicts(row, same)) return { data: null, error: DUPLICATE };
       if (same) Object.assign(same, row);
-      else all.push({ ...row });
+      else rows().push({ ...row });
       return { data: null, error: null };
     };
     const query = {
       select: () => query,
-      delete: () => ((remove = true), query),
+      limit: () => query,
+      delete: () => ((op = "delete"), query),
+      update: (p: Row) => ((op = "update"), (patch = p), query),
       eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), query),
       neq: (k: string, v: unknown) => (filters.push((r) => r[k] !== v), query),
       in: (k: string, v: unknown[]) => (
@@ -46,10 +66,10 @@ const store = vi.hoisted(() => {
       maybeSingle: async () =>
         table === "publications" && state.lookupError
           ? { data: null, error: state.lookupError }
-          : { data: run().data[0] ?? null, error: null },
-      then: (resolve: (v: unknown) => unknown) => resolve(run()),
-      insert: async (row: Record<string, unknown>) => write(row, false),
-      upsert: async (row: Record<string, unknown>) => write(row, true),
+          : { data: run().data![0] ?? null, error: null },
+      then: (resolve: (v: Result) => unknown) => resolve(run()),
+      insert: async (row: Row) => write(row, false),
+      upsert: async (row: Row) => write(row, true),
     };
     return query;
   }
@@ -93,7 +113,10 @@ import {
   createAtprotoSubscription,
   deleteAtprotoSubscriptionForDid,
 } from "./atproto";
-import { indexSubscription } from "./indexSubscription";
+import {
+  indexSubscription,
+  removeIndexedSubscription,
+} from "./indexSubscription";
 import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 const READER = "did:plc:reader";
@@ -118,6 +141,7 @@ const index = (publication: string, uri = SUB) =>
 
 beforeEach(() => {
   store.state.lookupError = null;
+  store.state.failWrites = false;
   store.state.tables = {
     publications: [{ uri: LEGACY }, { uri: STANDARD }],
     publication_subscriptions: [],
@@ -151,6 +175,22 @@ describe("subscribing", () => {
     const res = await createAtprotoSubscription(READER, LEGACY);
     expect(res).toEqual({ ok: true, value: null });
     expect(pds.create).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["the legacy row", [LEGACY]],
+    ["rows under both uris", [LEGACY, STANDARD]],
+  ])("%s counts as already subscribed", async (_, stored) => {
+    store.state.tables.publication_subscriptions = stored.map((p, i) =>
+      row(p, `${SUB}${i}`),
+    );
+    for (const uri of [LEGACY, STANDARD])
+      expect(await createAtprotoSubscription(READER, uri)).toEqual({
+        ok: true,
+        value: null,
+      });
+    expect(pds.create).not.toHaveBeenCalled();
+    expect(store.state.tables.notifications ?? []).toEqual([]);
   });
 
   test("a failed lookup writes nothing", async () => {
@@ -204,5 +244,53 @@ describe("indexing from the firehose", () => {
     store.state.lookupError = { message: "timeout" };
     await expect(index(LEGACY)).rejects.toThrow("timeout");
     expect(subs()).toEqual([row(STANDARD)]);
+  });
+
+  test("a failed move keeps the existing row", async () => {
+    store.state.tables.publication_subscriptions = [row(LEGACY)];
+    store.state.failWrites = true;
+    await expect(index(STANDARD)).rejects.toThrow("write failed");
+    expect(subs()).toEqual([row(LEGACY)]);
+  });
+
+  describe("two records for one publication", () => {
+    const [OLD, NEW] = [SUB, `${SUB}2`];
+    const orders = [
+      ["legacy first", [LEGACY, OLD], [STANDARD, NEW]],
+      ["migrated first", [STANDARD, NEW], [LEGACY, OLD]],
+    ] as const;
+
+    test.each(orders)("%s: both are remembered", async (_, a, b) => {
+      await index(a[0], a[1]);
+      await index(b[0], b[1]);
+      expect(
+        Object.fromEntries(subs().map((r) => [r.uri, r.publication])),
+      ).toEqual({ [OLD]: LEGACY, [NEW]: STANDARD });
+      await deleteAtprotoSubscriptionForDid(READER, STANDARD);
+      expect(pds.deleteStandard).toHaveBeenCalledTimes(2);
+      expect(subs()).toEqual([]);
+    });
+
+    test.each([
+      [OLD, NEW],
+      [NEW, OLD],
+    ])("deleting %s leaves %s under the migrated uri", async (gone, left) => {
+      await index(LEGACY, OLD);
+      await index(STANDARD, NEW);
+      await removeIndexedSubscription(store.client as never, gone);
+      expect(subs()).toMatchObject([{ uri: left, publication: STANDARD }]);
+      await removeIndexedSubscription(store.client as never, left);
+      expect(subs()).toEqual([]);
+    });
+
+    test("a record and its migrated copy share a row", async () => {
+      const original = SUB.replace("site.standard.graph", "pub.leaflet.graph");
+      await index(LEGACY, original);
+      await index(STANDARD, SUB);
+      await index(LEGACY, original);
+      expect(subs()).toMatchObject([{ uri: SUB, publication: STANDARD }]);
+      await removeIndexedSubscription(store.client as never, original);
+      expect(subs()).toHaveLength(1);
+    });
   });
 });
