@@ -9,6 +9,7 @@ import { Json } from "supabase/database.types";
 import type { Fact } from "src/replicache";
 import type { Attribute } from "src/replicache/attributes";
 import { scanIndexLocal } from "src/replicache/utils";
+import { imageMimeType } from "src/utils/imageMimeType";
 import { Lock } from "src/utils/lock";
 import { supabaseServerClient } from "supabase/serverClient";
 import {
@@ -118,7 +119,7 @@ export function makePublishUploadHooks(
         const fetchedAt = Date.now();
         try {
           const blob = await agent.com.atproto.repo.uploadBlob(binary, {
-            headers: { "Content-Type": binary.type },
+            headers: { "Content-Type": await imageMimeType(binary) },
             signal: AbortSignal.timeout(BLOB_UPLOAD_TIMEOUT_MS),
           });
           if (Date.now() - started > SLOW_IMAGE_MS)
@@ -226,7 +227,7 @@ export async function extractThemeFromFacts(
     if (imageData.status === 200) {
       const binary = await imageData.blob();
       const blob = await agent.com.atproto.repo.uploadBlob(binary, {
-        headers: { "Content-Type": binary.type },
+        headers: { "Content-Type": await imageMimeType(binary) },
       });
       theme.backgroundImage = {
         $type: "pub.leaflet.theme.backgroundImage",
@@ -249,7 +250,7 @@ export async function extractThemeFromFacts(
     if (imageData.status === 200) {
       const binary = await imageData.blob();
       const blob = await agent.com.atproto.repo.uploadBlob(binary, {
-        headers: { "Content-Type": binary.type },
+        headers: { "Content-Type": await imageMimeType(binary) },
       });
       theme.wordmark = {
         $type: "pub.leaflet.theme.wordmark",
