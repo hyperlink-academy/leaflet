@@ -25,7 +25,7 @@ export function MediaContents(props: {
   mobile: boolean;
   children: React.ReactNode;
   className?: string;
-  style?: {};
+  style?: React.CSSProperties;
 }) {
   let initialRender = useIsInitialRender();
   let isMobile = useIsMobile();
@@ -39,6 +39,10 @@ export function MediaContents(props: {
       </div>
     );
   if ((isMobile && props.mobile) || (!isMobile && !props.mobile))
-    return <div className={props.className}>{props.children}</div>;
+    return (
+      <div className={props.className} style={props.style}>
+        {props.children}
+      </div>
+    );
   return null;
 }
