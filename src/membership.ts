@@ -2,6 +2,7 @@ import { ids } from "lexicons/api/lexicons";
 import type * as AudienceLex from "lexicons/api/types/pub/leaflet/audience";
 import {
   getDocumentPages,
+  normalizeDocument,
   type NormalizedDocument,
 } from "lexicons/src/normalize";
 
@@ -441,6 +442,19 @@ export function truncatePagesAtMembersDelimiter(pages: unknown[]): void {
     const id = (pages[i] as PageLike)?.id;
     if (!id || !reachable.has(id)) pages.splice(i, 1);
   }
+}
+
+// For any response whose viewer hasn't been checked against the gate: the
+// normalized document with its members-only blocks gone. Also cuts `data`
+// itself (they share pages), so the raw record is safe to return alongside it.
+export function normalizeDocumentPreview(
+  data: unknown,
+  uri?: string,
+): NormalizedDocument | null {
+  const doc = normalizeDocument(data, uri);
+  const pages = doc && getDocumentPages(doc);
+  if (pages) truncatePagesAtMembersDelimiter(pages);
+  return doc;
 }
 
 // Statuses under which a member still holds a live Stripe subscription on
