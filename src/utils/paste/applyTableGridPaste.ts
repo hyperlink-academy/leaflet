@@ -19,7 +19,7 @@ import {
   updateSchemaVersion,
 } from "components/Blocks/TextBlock/schemaVersion";
 
-const pasteOrigin = Symbol("table-grid-paste");
+const editOrigin = Symbol("table-cell-edit");
 
 function pastedDocument(value: string) {
   if (!value)
@@ -78,55 +78,63 @@ export async function applyTableGridPaste(
       );
     });
 
-    const edits: { cell: string; doc: Y.Doc; history: Y.UndoManager }[] = [];
-    for (const { cell, current, value } of cells) {
-      if (!current && !value) continue;
-      const update = current ? toByteArray(current) : undefined;
-      if (update && updateSchemaVersion(update) > SCHEMA_VERSION) {
-        markClientStale();
-        continue;
-      }
-      const doc = new Y.Doc();
-      if (update) Y.applyUpdate(doc, update);
-      const fragment = doc.getXmlFragment("prosemirror");
-      const history = new Y.UndoManager(fragment, {
-        trackedOrigins: new Set([pasteOrigin]),
-      });
-      doc.transact(
-        () => prosemirrorToYXmlFragment(pastedDocument(value), fragment),
-        pasteOrigin,
-      );
-      edits.push({ cell, doc, history });
-    }
-    if (!edits.length) return;
+    await applyTableCellEdits(rep, undoManager, cells);
+  });
+}
 
-    const persist = () => {
-      const facts: FactInput[] & { ignoreUndo?: true } = edits.map(
-        ({ cell, doc }) => {
-          stampDocSchemaVersion(doc);
-          return {
-            entity: cell,
-            attribute: "block/text",
-            data: {
-              type: "text",
-              value: fromByteArray(Y.encodeStateAsUpdate(doc)),
-            },
-          };
-        },
-      );
-      facts.ignoreUndo = true;
-      return rep.mutate.assertFact(facts);
-    };
-    await persist();
-    undoManager.add({
-      undo: async () => {
-        for (const { history } of edits) history.undo();
-        await persist();
-      },
-      redo: async () => {
-        for (const { history } of edits) history.redo();
-        await persist();
-      },
+export async function applyTableCellEdits(
+  rep: Replicache<ReplicacheMutators>,
+  undoManager: UndoManager,
+  cells: readonly { cell: string; current?: string; value: string }[],
+) {
+  const edits: { cell: string; doc: Y.Doc; history: Y.UndoManager }[] = [];
+  for (const { cell, current, value } of cells) {
+    if (!current && !value) continue;
+    const update = current ? toByteArray(current) : undefined;
+    if (update && updateSchemaVersion(update) > SCHEMA_VERSION) {
+      markClientStale();
+      continue;
+    }
+    const doc = new Y.Doc();
+    if (update) Y.applyUpdate(doc, update);
+    const fragment = doc.getXmlFragment("prosemirror");
+    const history = new Y.UndoManager(fragment, {
+      trackedOrigins: new Set([editOrigin]),
     });
+    doc.transact(
+      () => prosemirrorToYXmlFragment(pastedDocument(value), fragment),
+      editOrigin,
+    );
+    edits.push({ cell, doc, history });
+  }
+  if (!edits.length) return;
+
+  const persist = () => {
+    const facts: FactInput[] & { ignoreUndo?: true } = edits.map(
+      ({ cell, doc }) => {
+        stampDocSchemaVersion(doc);
+        return {
+          entity: cell,
+          attribute: "block/text",
+          data: {
+            type: "text",
+            value: fromByteArray(Y.encodeStateAsUpdate(doc)),
+          },
+        };
+      },
+    );
+    facts.ignoreUndo = true;
+    return rep.mutate.assertFact(facts);
+  };
+  await persist();
+  undoManager.add({
+    undo: async () => {
+      for (const { history } of edits) history.undo();
+      await persist();
+    },
+    redo: async () => {
+      for (const { history } of edits) history.redo();
+      await persist();
+    },
   });
 }

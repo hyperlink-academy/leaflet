@@ -59,7 +59,7 @@ import { useLinkPopoverStore } from "components/LinkPopover";
 import {
   TableCellEditor,
   type CellCaret,
-  type Navigation,
+  type NavigateCell,
 } from "./TableCellEditor";
 import { focusTableCell, usePendingTableFocus } from "./pendingFocus";
 import { useTablePresence } from "./useTablePresence";
@@ -75,7 +75,10 @@ import {
   useEditorCommentSheetStore,
 } from "components/EditorComments/editorCommentStores";
 
-type Address = { row: string; column: string; caret?: CellCaret };
+import { useTableCellRange, type CellAddress } from "./useTableCellRange";
+import { runTableRangeAction } from "./tableRangeActions";
+
+type Address = CellAddress & { caret?: CellCaret };
 type Axis = "row" | "column";
 type AxisTarget = { axis: Axis; entity: string };
 const menuClass =
@@ -108,6 +111,7 @@ function TableCell(props: {
   pageID: string;
   header: boolean;
   active: boolean;
+  rangeSelected: boolean;
   alignment?: string;
   dragSource: boolean;
   remoteHue?: number;
@@ -116,7 +120,7 @@ function TableCell(props: {
   editable: boolean;
   editorRef: React.RefObject<EditorView | null>;
   activate: (caret: CellCaret) => void;
-  navigate: (direction: Navigation) => boolean;
+  navigate: NavigateCell;
   paste: (grid: TableGrid | "too-large") => void;
 }) {
   const { id: cell, text } = props.cell ?? {};
@@ -195,6 +199,7 @@ function TableCell(props: {
     <Tag
       scope={props.header ? "col" : undefined}
       data-table-drag-source={props.dragSource ? "" : undefined}
+      data-table-cell-selected={props.rangeSelected ? "" : undefined}
       data-table-width-sample={widthSample}
       className={`relative min-w-[6em] max-w-[24em] px-2 py-1.5 align-top wrap-break-word whitespace-pre-wrap ${props.header ? "font-semibold bg-[var(--accent-light)]" : ""}`}
       style={{
@@ -279,6 +284,12 @@ function TableCell(props: {
           {props.columnHandle}
         </div>
       )}
+      {props.rangeSelected && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-3 bg-accent-contrast/15 ring-1 ring-inset ring-accent-contrast [border-radius:inherit]"
+        />
+      )}
       {props.active && (
         <div
           aria-hidden
@@ -343,8 +354,6 @@ export function TableBlock(
     widths: number[];
   } | null>(null);
   const columnOrder = columns.join(" ");
-  const locked =
-    active && widthLock?.columns === columnOrder ? widthLock : null;
   const toast = useToaster();
   const selected = useUIState(
     (s) =>
@@ -379,6 +388,52 @@ export function TableBlock(
     context && rows.includes(context.row) ? context.row : rows[0];
   const contextColumn =
     context && columns.includes(context.column) ? context.column : columns[0];
+  const cellRange = useTableCellRange({
+    table: tableElement,
+    rows,
+    columns,
+    editable: editable && !!rep,
+    enabled: editable && !!rep && selected,
+    context: { row: contextRow, column: contextColumn },
+    onSelect: (end) => {
+      setContext(end);
+      setActive(null);
+      frame.current?.focus({ preventScroll: true });
+    },
+  });
+  const locked =
+    (active || cellRange.selection) && widthLock?.columns === columnOrder
+      ? widthLock
+      : null;
+
+  const rangeActionPending = useRef(false);
+  function rangeAction(action: "copy" | "cut" | "clear") {
+    const bounds = cellRange.bounds;
+    if (!rep || !bounds || rangeActionPending.current) return;
+    rangeActionPending.current = true;
+    void runTableRangeAction(
+      rep,
+      undoManager,
+      action,
+      table,
+      rows.slice(bounds.top, bounds.bottom + 1),
+      columns.slice(bounds.left, bounds.right + 1),
+    )
+      .catch(() =>
+        toast({
+          type: "error",
+          content: {
+            copy: "Could not copy the selected cells.",
+            cut: "Could not cut the selected cells.",
+            clear: "Could not clear the selected cells.",
+          }[action],
+        }),
+      )
+      .finally(() => {
+        rangeActionPending.current = false;
+      });
+  }
+
   const [dragged, setDragged] = useState<AxisTarget | null>(null);
   const [destination, setDestination] = useState<AxisTarget | null>(null);
   const [dragPreview, setDragPreview] =
@@ -440,6 +495,7 @@ export function TableBlock(
       });
     }
     useUIState.getState().focusAndSelectBlock(props);
+    cellRange.clear();
     setContext(address);
     setActive(address);
   }
@@ -605,13 +661,17 @@ export function TableBlock(
     );
   }
 
-  function navigate(direction: Navigation) {
+  const navigate: NavigateCell = (direction, extend) => {
     if (direction === "Escape") {
       setActive(null);
       frame.current?.focus();
       return true;
     }
     if (activeRow < 0 || activeColumn < 0) return false;
+    if (extend && active) {
+      cellRange.move(direction, true, active);
+      return true;
+    }
     if (direction === "Delete") {
       const row = rows[activeRow];
       if (
@@ -665,7 +725,7 @@ export function TableBlock(
       caret: direction === "ArrowLeft" ? "end" : "start",
     });
     return true;
-  }
+  };
 
   function exitToNeighbor(previous: boolean, left?: number) {
     const block = previous ? props.previousBlock : props.nextBlock;
@@ -810,6 +870,13 @@ export function TableBlock(
       presence={presence}
       loaded={loaded}
       rowIndex={rowIndex}
+      selectedColumns={
+        cellRange.bounds &&
+        rowIndex >= cellRange.bounds.top &&
+        rowIndex <= cellRange.bounds.bottom
+          ? cellRange.bounds
+          : undefined
+      }
       columns={columns}
       alignments={alignments}
       header={headerRow}
@@ -914,7 +981,23 @@ export function TableBlock(
           if (editable && e.target === e.currentTarget)
             useUIState.getState().focusAndSelectBlock(props);
         }}
+        onPointerDownCapture={cellRange.onPointerDownCapture}
+        onClickCapture={cellRange.onClickCapture}
+        onCopy={(e) => {
+          if (!cellRange.selection || e.target !== frame.current) return;
+          e.preventDefault();
+          e.stopPropagation();
+          rangeAction("copy");
+        }}
+        onCut={(e) => {
+          if (!cellRange.selection || e.target !== frame.current) return;
+          e.preventDefault();
+          e.stopPropagation();
+          rangeAction("cut");
+        }}
         onBlur={(e) => {
+          if (e.target === e.currentTarget && e.relatedTarget)
+            cellRange.clear();
           const draft = useEditorCommentDraftStore.getState().draft;
           const { anchorElement } = useLinkPopoverStore.getState();
           if (
@@ -939,9 +1022,56 @@ export function TableBlock(
           )
             return;
           setActive(null);
+          cellRange.clear();
         }}
         onKeyDown={(e) => {
           if (e.defaultPrevented || e.target !== frame.current) return;
+          const range = cellRange.selection;
+          const modifier = e.metaKey || e.ctrlKey || e.altKey;
+          const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+          const trap = () => {
+            e.preventDefault();
+            e.stopPropagation();
+          };
+          if (
+            editable &&
+            selected &&
+            !modifier &&
+            arrows.includes(e.key) &&
+            (range || e.shiftKey)
+          ) {
+            trap();
+            cellRange.move(e.key, e.shiftKey);
+            return;
+          }
+          if (range) {
+            if (e.key === "Escape") {
+              trap();
+              cellRange.clear();
+              return;
+            }
+            if (!modifier && (e.key === "Backspace" || e.key === "Delete")) {
+              trap();
+              if (!e.repeat) rangeAction("clear");
+              return;
+            }
+            const key = e.key.toLowerCase();
+            if (
+              (e.metaKey || e.ctrlKey) &&
+              !e.altKey &&
+              !e.shiftKey &&
+              (key === "c" || key === "x")
+            ) {
+              trap();
+              if (!e.repeat) rangeAction(key === "c" ? "copy" : "cut");
+              return;
+            }
+            if (!modifier && (e.key === "Enter" || e.key === "F2")) {
+              trap();
+              activate(range.end);
+              return;
+            }
+          }
           if (e.key === "Escape" && rep) {
             e.stopPropagation();
             setActive(null);
@@ -1085,6 +1215,7 @@ function TableRow(props: {
   loaded: boolean;
   columnHandle?: (column: string, index: number) => React.ReactNode;
   rowIndex: number;
+  selectedColumns?: { left: number; right: number };
   columns: readonly string[];
   alignments: readonly string[];
   header: boolean;
@@ -1095,7 +1226,7 @@ function TableRow(props: {
   editorRef: React.RefObject<EditorView | null>;
   openComment: (id: string) => void;
   canvas: boolean;
-  navigate: (direction: Navigation) => boolean;
+  navigate: NavigateCell;
   paste: (grid: TableGrid | "too-large") => void;
   activate: (column: string, caret: CellCaret) => void;
   ensure: (column: string) => void;
@@ -1131,6 +1262,11 @@ function TableRow(props: {
           dragSource={props.dragSource === true || props.dragSource === column}
           header={props.header}
           active={currentColumn === column}
+          rangeSelected={
+            !!props.selectedColumns &&
+            i >= props.selectedColumns.left &&
+            i <= props.selectedColumns.right
+          }
           caret={currentColumn === column ? props.caret : undefined}
           editable={props.editable}
           activate={(caret) => props.activate(column, caret)}

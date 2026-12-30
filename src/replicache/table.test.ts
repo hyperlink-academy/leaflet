@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { v7 } from "uuid";
 import { mutations, type MutationContext } from "./mutations";
 import { tableCellID } from "./table";
@@ -18,7 +18,12 @@ import type { ReplicacheMutators } from ".";
 import * as Y from "yjs";
 import { fromByteArray, toByteArray } from "base64-js";
 import { applyTableGridPaste } from "src/utils/paste/applyTableGridPaste";
+import { runTableRangeAction } from "components/Blocks/TableBlock/tableRangeActions";
 import { yjsUpdateToPlaintext } from "src/utils/yjsFragmentToString";
+
+vi.mock("components/Blocks/TextBlock/useCollabText", () => ({
+  flushPendingTextWrites: async () => {},
+}));
 
 function appendText(value: string, suffix: string) {
   const doc = new Y.Doc();
@@ -260,6 +265,93 @@ describe("table mutations", () => {
         comments: 0,
         thread: 0,
         reply: 0,
+      });
+    } finally {
+      await rep.close();
+    }
+  });
+  test("clears only the selected table cells and restores their formatting and comment in one undo", async () => {
+    const { rep, undoManager, permissionSet } = testReplicache();
+    try {
+      const table = v7();
+      const rows = [axis(), axis()];
+      const columns = [axis(), axis()];
+      const commentEntityID = v7();
+      const original = commentedText(commentEntityID);
+      const ids = rows.map((row) =>
+        columns.map((column) => tableCellID(row.entityID, column.entityID)),
+      );
+      await rep.mutate.createTable({
+        table,
+        parent: v7(),
+        permission_set: permissionSet,
+        tableFactID: v7(),
+        position: "a0",
+        rows,
+        columns,
+        values: [
+          [createYjsText("keep"), original],
+          [createYjsText("also keep"), createYjsText("remove")],
+        ],
+      });
+      await rep.mutate.createEditorComment({
+        commentEntityID,
+        blockID: ids[0][1],
+        permission_set: permissionSet,
+        commentFactID: v7(),
+        position: "a0",
+        authorDid: "did:plc:author",
+        createdAt: "2026-12-01T00:00:00Z",
+        anchorStart: 1,
+        anchorEnd: 4,
+        content: createYjsText("Private"),
+      });
+      const snapshot = () =>
+        rep.query(async (tx) => {
+          const scan = scanIndex(tx);
+          return {
+            rows: (await scan.eav(table, "table/row")).length,
+            columns: (await scan.eav(table, "table/column")).length,
+            values: await Promise.all(
+              ids
+                .flat()
+                .map(async (id) =>
+                  yjsUpdateToPlaintext(
+                    (await scan.eav(id, "block/text"))[0].data.value,
+                  ),
+                ),
+            ),
+            format: (await scan.eav(ids[0][1], "block/text"))[0].data.value,
+            comments: (await scan.eav(ids[0][1], "block/comment")).map(
+              (fact) => fact.data.value,
+            ),
+          };
+        });
+      await runTableRangeAction(
+        rep,
+        undoManager,
+        "clear",
+        table,
+        rows.map((row) => row.entityID),
+        [columns[1].entityID],
+      );
+      expect(await snapshot()).toMatchObject({
+        rows: 2,
+        columns: 2,
+        values: ["keep", "", "also keep", ""],
+        comments: [],
+      });
+      await undoManager.undo();
+      const restored = await snapshot();
+      expect(restored.values).toEqual(["keep", "one", "also keep", "remove"]);
+      expect(restored.comments).toEqual([commentEntityID]);
+      expect(observeText(restored.format)).toEqual(observeText(original));
+      await undoManager.redo();
+      expect(await snapshot()).toMatchObject({
+        rows: 2,
+        columns: 2,
+        values: ["keep", "", "also keep", ""],
+        comments: [],
       });
     } finally {
       await rep.close();
