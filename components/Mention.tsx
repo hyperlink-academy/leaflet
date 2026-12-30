@@ -13,6 +13,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { EditorView } from "prosemirror-view";
 import { callRPC } from "app/api/rpc/client";
 import type * as SearchService from "lexicons/api/types/parts/page/mention/search";
+import { atUriToUrl } from "src/utils/mentionUtils";
 import { ArrowRightTiny } from "components/Icons/ArrowRightTiny";
 import { GoBackSmall } from "components/Icons/GoBackSmall";
 import { SearchTiny } from "components/Icons/SearchTiny";
@@ -28,10 +29,19 @@ export function MentionAutocomplete(props: {
   onEmbed?: (mention: Mention & { type: "service_result" }) => void;
   coords: { top: number; left: number } | null;
   placeholder?: string;
+  // Searches only the viewer's published posts. Fixed for the menu's lifetime.
+  writerPosts?: boolean;
+  // Called with the typed text when a writerPosts menu closes without a
+  // selection.
+  onDismiss?: (query: string) => void;
+  // Text typed into the editor before the input took focus.
+  initialQuery?: () => string;
 }) {
+  const initialScope = props.writerPosts ? WRITER_POSTS_SCOPE : DEFAULT_SCOPE;
   const [searchQuery, setSearchQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const tookInitialQuery = useRef(false);
 
   const {
     suggestionIndex,
@@ -40,8 +50,9 @@ export function MentionAutocomplete(props: {
     scope,
     setScope,
     searchComplete,
+    searchFailed,
     hasDidScopableServices,
-  } = useMentionSuggestions(searchQuery, props.open);
+  } = useMentionSuggestions(searchQuery, props.open, initialScope);
 
   const noResults =
     searchComplete && searchQuery !== "" && suggestions.length === 0;
@@ -80,17 +91,26 @@ export function MentionAutocomplete(props: {
   // Reset state when closed
   useEffect(() => {
     if (!props.open) {
+      tookInitialQuery.current = false;
       setSearchQuery("");
-      setScope({ type: "default" });
+      setScope(initialScope);
       setSuggestionIndex(0);
     }
-  }, [props.open, setScope, setSuggestionIndex]);
+  }, [props.open, setScope, setSuggestionIndex, initialScope]);
+
+  const dismiss = (query: string) => {
+    props.onDismiss?.(query);
+    props.onOpenChange(false);
+  };
 
   // Handle keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // These keys belong to the IME until the composition is committed.
+    if (e.nativeEvent.isComposing) return;
+
     if (e.key === "Escape") {
       e.preventDefault();
-      props.onOpenChange(false);
+      dismiss(searchQuery);
       props.view.current?.focus();
       return;
     }
@@ -98,7 +118,7 @@ export function MentionAutocomplete(props: {
     if (e.key === "Backspace" && searchQuery === "") {
       // Backspace at the start of input closes autocomplete and refocuses editor
       e.preventDefault();
-      props.onOpenChange(false);
+      dismiss("");
       props.view.current?.focus();
       return;
     }
@@ -202,6 +222,14 @@ export function MentionAutocomplete(props: {
     } else if (
       e.key === " " &&
       searchQuery === "" &&
+      scope.type === "writer_posts"
+    ) {
+      e.preventDefault();
+      dismiss(" ");
+      props.view.current?.focus();
+    } else if (
+      e.key === " " &&
+      searchQuery === "" &&
       scope.type === "default"
     ) {
       // Space immediately after opening closes the autocomplete
@@ -259,7 +287,9 @@ export function MentionAutocomplete(props: {
       case "publication":
         return "Publications";
       case "post":
-        return "Posts";
+        return scope?.type === "writer_posts"
+          ? "Your published posts"
+          : "Posts";
       case "service":
         return "Services";
       case "service_result":
@@ -304,10 +334,33 @@ export function MentionAutocomplete(props: {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => {
-                  setSearchQuery(e.target.value);
+                  const value = e.target.value;
+                  if (scope.type === "writer_posts" && value.endsWith("]]")) {
+                    dismiss(value);
+                    props.view.current?.focus();
+                    return;
+                  }
+                  setSearchQuery(value);
                   setSuggestionIndex(0);
                 }}
                 onKeyDown={handleKeyDown}
+                onFocus={() => {
+                  if (tookInitialQuery.current) return;
+                  tookInitialQuery.current = true;
+                  const initial = props.initialQuery?.();
+                  if (initial) setSearchQuery((query) => initial + query);
+                }}
+                onBlur={(e) => {
+                  if (scope.type !== "writer_posts") return;
+                  const input = e.currentTarget;
+                  // The input stays active when the whole window loses focus.
+                  if (document.activeElement === input) return;
+                  if (contentRef.current?.contains(e.relatedTarget)) {
+                    setTimeout(() => input.focus(), 0);
+                    return;
+                  }
+                  dismiss(searchQuery);
+                }}
                 autoFocus
                 placeholder={scopePlaceholder(scope, props.placeholder)}
                 className="flex-1 w-full min-w-0 bg-transparent border-none outline-none text-sm placeholder:text-tertiary"
@@ -315,11 +368,27 @@ export function MentionAutocomplete(props: {
             </div>
           </div>
           <div className="overflow-y-auto flex-1 min-h-0">
-            {sortedSuggestions.length === 0 && noResults && (
-              <div className="text-sm text-tertiary italic px-3 py-1 text-center">
-                No results found
-              </div>
-            )}
+            {scope.type === "writer_posts"
+              ? sortedSuggestions.length === 0 && (
+                  <div
+                    role="status"
+                    className="text-sm text-tertiary italic px-3 py-1 text-center"
+                  >
+                    {searchFailed
+                      ? "Couldn't search your posts. Try again."
+                      : !searchComplete
+                        ? "Searching your posts…"
+                        : searchQuery.trim()
+                          ? "No published posts match. Drafts can't be linked yet."
+                          : "No published posts yet. Drafts can't be linked yet."}
+                  </div>
+                )
+              : sortedSuggestions.length === 0 &&
+                noResults && (
+                  <div className="text-sm text-tertiary italic px-3 py-1 text-center">
+                    No results found
+                  </div>
+                )}
             <ul className="list-none p-0 text-sm flex flex-col group-data-[side=top]/mention-menu:flex-col-reverse">
               {sortedSuggestions.map((result, index) => {
                 const prevResult = sortedSuggestions[index - 1];
@@ -453,6 +522,11 @@ export function MentionAutocomplete(props: {
                         }}
                         onMouseDown={(e) => e.preventDefault()}
                         title={result.title}
+                        subtext={
+                          scope.type === "writer_posts"
+                            ? result.publicationName ?? "Looseleaf"
+                            : undefined
+                        }
                         selected={index === suggestionIndex}
                       />
                     )}
@@ -603,6 +677,7 @@ const PublicationResult = (props: {
 
 const PostResult = (props: {
   title: string;
+  subtext?: string;
   onClick: () => void;
   onMouseDown: (e: React.MouseEvent) => void;
   selected?: boolean;
@@ -610,6 +685,7 @@ const PostResult = (props: {
   return (
     <Result
       result={<div className="truncate w-full">{props.title}</div>}
+      subtext={props.subtext && <div className="truncate">{props.subtext}</div>}
       onClick={props.onClick}
       onMouseDown={props.onMouseDown}
       selected={props.selected}
@@ -742,7 +818,8 @@ const ScopeHeader = (props: {
   scope: MentionScope;
   handleScopeChange: () => void;
 }) => {
-  if (props.scope.type === "default") return;
+  if (props.scope.type === "default" || props.scope.type === "writer_posts")
+    return;
 
   const label =
     props.scope.type === "identities"
@@ -776,7 +853,13 @@ export type Mention =
       avatar?: string;
     }
   | { type: "publication"; uri: string; name: string; url: string }
-  | { type: "post"; uri: string; title: string; url: string }
+  | {
+      type: "post";
+      uri: string;
+      title: string;
+      url: string;
+      publicationName?: string | null;
+    }
   | {
       type: "service";
       serviceUri: string;
@@ -798,6 +881,7 @@ export type Mention =
 
 type MentionScope =
   | { type: "default" }
+  | { type: "writer_posts" }
   | { type: "identities" }
   | { type: "publications" }
   | { type: "publication"; uri: string; name: string }
@@ -812,6 +896,9 @@ type MentionScope =
     }
   | { type: "did_services"; did: string; name: string };
 
+const DEFAULT_SCOPE: MentionScope = { type: "default" };
+const WRITER_POSTS_SCOPE: MentionScope = { type: "writer_posts" };
+
 function scopePlaceholder(scope: MentionScope, fallback?: string): string {
   switch (scope.type) {
     case "identities":
@@ -820,6 +907,8 @@ function scopePlaceholder(scope: MentionScope, fallback?: string): string {
       return "Search publications…";
     case "publication":
       return "Search posts…";
+    case "writer_posts":
+      return "Search your posts…";
     case "service":
       return `Search ${scope.name}...`;
     case "did_services":
@@ -888,6 +977,22 @@ async function searchPublications(
   }));
 }
 
+async function searchWriterPosts(query: string): Promise<Mention[]> {
+  const response = await callRPC(`search_writer_documents`, {
+    query,
+    limit: 20,
+  });
+  // The RPC client resolves with an error body rather than throwing.
+  if (!response.result) throw new Error("Failed to search posts");
+  return response.result.documents.map((d) => ({
+    type: "post" as const,
+    uri: d.uri,
+    title: d.title,
+    url: atUriToUrl(d.uri),
+    publicationName: d.publicationName,
+  }));
+}
+
 const EMPTY_SERVICES: Array<Mention> = [];
 function useMentionServices(enabled: boolean): Array<Mention> {
   const { data } = useSWR(
@@ -922,12 +1027,28 @@ function useMentionServices(enabled: boolean): Array<Mention> {
   return data || EMPTY_SERVICES;
 }
 
-function useMentionSuggestions(query: string | null, open: boolean) {
+function useMentionSuggestions(
+  query: string | null,
+  open: boolean,
+  initialScope: MentionScope,
+) {
   const [suggestionIndex, setSuggestionIndex] = useState(0);
-  const [suggestions, setSuggestions] = useState<Array<Mention>>([]);
-  const [scope, setScope] = useState<MentionScope>({ type: "default" });
+  const [results, setSuggestions] = useState<Array<Mention>>([]);
+  const [scope, setScope] = useState<MentionScope>(initialScope);
   const [searchComplete, setSearchComplete] = useState(false);
-  const externalServices = useMentionServices(open);
+  const [searchFailed, setSearchFailed] = useState(false);
+  // Results lag the query, so a quick Enter could otherwise pick a post that
+  // doesn't match what was typed.
+  const suggestions = useMemo(() => {
+    if (scope.type !== "writer_posts") return results;
+    const text = (query ?? "").trim().toLowerCase();
+    return results.filter(
+      (r) => r.type === "post" && r.title.toLowerCase().includes(text),
+    );
+  }, [results, scope, query]);
+  const externalServices = useMentionServices(
+    open && initialScope.type !== "writer_posts",
+  );
   const allServices = useMemo(
     () =>
       externalServices.length > 0
@@ -954,6 +1075,7 @@ function useMentionSuggestions(query: string | null, open: boolean) {
   useEffect(() => {
     let stale = false;
     setSearchComplete(false);
+    setSearchFailed(false);
     // DID services scope: show DID-scopable services filtered locally
     if (scope.type === "did_services") {
       const filtered = didScopableServices.filter((s) =>
@@ -986,7 +1108,16 @@ function useMentionSuggestions(query: string | null, open: boolean) {
 
       let results: Array<Mention>;
 
-      if (scope.type === "identities") {
+      if (scope.type === "writer_posts") {
+        try {
+          results = await searchWriterPosts(query || "");
+        } catch {
+          if (stale) return;
+          setSuggestions([]);
+          setSearchFailed(true);
+          return;
+        }
+      } else if (scope.type === "identities") {
         results = await searchIdentities(query || "", 10);
       } else if (scope.type === "publications") {
         results = await searchPublications(query || "", 10);
@@ -1059,6 +1190,7 @@ function useMentionSuggestions(query: string | null, open: boolean) {
     scope,
     setScope: setScopeAndClear,
     searchComplete,
+    searchFailed,
     hasDidScopableServices,
   };
 }

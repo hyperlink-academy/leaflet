@@ -20,6 +20,25 @@ export const runtime = "nodejs";
 const PLACEHOLDER_BG = "#57822B";
 const PLACEHOLDER_FG = "#FFFFFF";
 
+const LOOSELEAF_GLYPH = `<path d="M32 24h22l12 12v36H32z" fill="${PLACEHOLDER_FG}"/>
+  <path d="M40 46h18M40 58h18" stroke="${PLACEHOLDER_BG}" stroke-width="5" stroke-linecap="round"/>`;
+
+function placeholderIcon(glyph: string) {
+  const svg = `<svg width="96" height="96" xmlns="http://www.w3.org/2000/svg">
+  <rect width="96" height="96" rx="48" ry="48" fill="${PLACEHOLDER_BG}"/>
+  ${glyph}
+</svg>`;
+
+  return new NextResponse(svg, {
+    headers: {
+      "Content-Type": "image/svg+xml",
+      "Cache-Control":
+        "public, max-age=3600, s-maxage=3600, stale-while-revalidate=2592000",
+      "CDN-Cache-Control": "s-maxage=3600, stale-while-revalidate=2592000",
+    },
+  });
+}
+
 export async function GET(req: NextRequest) {
   const searchParams = req.nextUrl.searchParams;
 
@@ -50,9 +69,8 @@ export async function GET(req: NextRequest) {
         .eq("document", at_uri)
         .single();
 
-      if (!docInPub || !docInPub.publications) {
-        return new NextResponse(null, { status: 404 });
-      }
+      if (!docInPub || !docInPub.publications)
+        return placeholderIcon(LOOSELEAF_GLYPH);
 
       publicationUri = docInPub.publication;
       normalizedPub = normalizePublicationRecord(docInPub.publications.record);
@@ -87,20 +105,9 @@ export async function GET(req: NextRequest) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
 
-      // Create a simple SVG placeholder with theme colors
-      const svg = `<svg width="96" height="96" xmlns="http://www.w3.org/2000/svg">
-  <rect width="96" height="96" rx="48" ry="48" fill="${PLACEHOLDER_BG}"/>
-  <text x="50%" y="50%" font-size="64" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="${PLACEHOLDER_FG}" text-anchor="middle" dominant-baseline="central">${firstLetter}</text>
-</svg>`;
-
-      return new NextResponse(svg, {
-        headers: {
-          "Content-Type": "image/svg+xml",
-          "Cache-Control":
-            "public, max-age=3600, s-maxage=3600, stale-while-revalidate=2592000",
-          "CDN-Cache-Control": "s-maxage=3600, stale-while-revalidate=2592000",
-        },
-      });
+      return placeholderIcon(
+        `<text x="50%" y="50%" font-size="64" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="${PLACEHOLDER_FG}" text-anchor="middle" dominant-baseline="central">${firstLetter}</text>`,
+      );
     }
 
     // Parse the publication URI to get the DID

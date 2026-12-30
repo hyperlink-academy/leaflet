@@ -16,6 +16,7 @@ import { get_standard_site_publications } from "./get_standard_site_publications
 import { get_publication_recommendations } from "./get_publication_recommendations";
 import { search_publication_names } from "./search_publication_names";
 import { search_publication_documents } from "./search_publication_documents";
+import { search_writer_documents } from "./search_writer_documents";
 import { get_profile_data } from "./get_profile_data";
 import { get_profiles } from "./get_profiles";
 import { get_user_recommendations } from "./get_user_recommendations";
@@ -54,6 +55,7 @@ let Routes = [
   get_publication_recommendations,
   search_publication_names,
   search_publication_documents,
+  search_writer_documents,
   get_profile_data,
   get_profiles,
   get_user_recommendations,

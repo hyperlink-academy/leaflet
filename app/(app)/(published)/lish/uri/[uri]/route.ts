@@ -11,6 +11,7 @@ import {
   isDocumentCollection,
   isPublicationCollection,
 } from "src/utils/collectionHelpers";
+import { isMainSiteHost, MAIN_SITE_URL } from "src/utils/customDomain";
 
 /**
  * Redirect route for AT URIs (publications and documents)
@@ -86,9 +87,15 @@ export async function GET(
         .single();
 
       if (doc) {
-        // Standalone document - redirect to /p/did/rkey (temporary redirect)
+        // Standalone document - redirect to /p/did/rkey (temporary redirect).
+        // A publication's custom domain serves only that publication, so /p
+        // has to resolve on the main site.
+        const host = request.headers.get("host") ?? request.nextUrl.host;
         return NextResponse.redirect(
-          new URL(`/p/${uri.host}/${uri.rkey}`, request.url),
+          new URL(
+            `/p/${uri.host}/${uri.rkey}`,
+            isMainSiteHost(host) ? request.url : MAIN_SITE_URL,
+          ),
           307,
         );
       }

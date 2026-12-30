@@ -55,9 +55,11 @@ function commentAnchor(event: Event) {
 export function useMountProsemirror({
   props,
   openMentionAutocomplete,
+  openWikilinkAutocomplete,
 }: {
   props: BlockProps;
   openMentionAutocomplete: () => void;
+  openWikilinkAutocomplete: () => void;
 }) {
   let { entityID } = props;
   let rep = useReplicache();
@@ -93,7 +95,13 @@ export function useMountProsemirror({
         cursorPlugin,
         revealCaretAfterKeyboard,
         keymap(km),
-        inputrules(propsRef, repRef, undoManager, openMentionAutocomplete),
+        inputrules(
+          propsRef,
+          repRef,
+          undoManager,
+          openMentionAutocomplete,
+          openWikilinkAutocomplete,
+        ),
         keymap(baseKeymap),
         highlightSelectionPlugin,
         commentDraftPlugin,
