@@ -307,6 +307,15 @@ export async function GET(
             });
         }
 
+        if (
+          metadata?.needsPublicationLinkRepair &&
+          process.env.NODE_ENV === "production"
+        )
+          await inngest.send({
+            name: "user/repair-publication-links",
+            data: { did: session.did, dryRun: false },
+          });
+
         let { data: token } = await supabaseServerClient
           .from("email_auth_tokens")
           .insert({

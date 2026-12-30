@@ -41,6 +41,14 @@ export async function writeRecommendations(
     record,
     validate: false,
   });
+  await replaceRecommendationRows(recordUri, publicationUri, recommendations);
+}
+
+export async function replaceRecommendationRows(
+  recordUri: string,
+  publicationUri: string,
+  recommendations: string[],
+) {
   await supabaseServerClient
     .from("publication_recommendations")
     .delete()

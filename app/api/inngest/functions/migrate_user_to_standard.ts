@@ -9,6 +9,8 @@ import {
 } from "lexicons/api";
 import { AtUri } from "@atproto/syntax";
 import { Json } from "supabase/database.types";
+import { setIdentityFlag } from "src/utils/setIdentityFlag";
+import { findAccountsLinkingTo } from "src/publicationLinkRepair/lookup";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
 import {
   normalizePublicationRecord,
@@ -52,12 +54,7 @@ export const migrate_user_to_standard = inngest.createFunction(
       const result = await restoreOAuthSession(did);
       if (!result.ok) {
         // Mark identity as needing migration so we can retry later
-        await supabaseServerClient
-          .from("identities")
-          .update({
-            metadata: { needsStandardSiteMigration: true },
-          })
-          .eq("atp_did", did);
+        await setIdentityFlag(did, "needsStandardSiteMigration", true);
 
         return { success: false, error: result.error.message };
       }
@@ -607,6 +604,16 @@ export const migrate_user_to_standard = inngest.createFunction(
       }
     }
 
+    // Records in other people's repos still link to the legacy publications.
+    const linkingDids = await step.run("find-linking-accounts", () =>
+      findAccountsLinkingTo(publicationUriMap, did),
+    );
+    if (linkingDids.length > 0)
+      await step.sendEvent("repair-linking-accounts", {
+        name: "publications/repair-links",
+        data: { dids: linkingDids, dryRun: false },
+      });
+
     // NOTE: We intentionally keep old documents, publications, and documents_in_publications entries.
     // New entries are created with the new URIs, but the old entries remain so that:
     // 1. Notifications referencing old document/publication URIs can still resolve
@@ -617,10 +624,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Clear the migration flag on success
     if (stats.errors.length === 0) {
       await step.run("clear-migration-flag", async () => {
-        await supabaseServerClient
-          .from("identities")
-          .update({ metadata: null })
-          .eq("atp_did", did);
+        await setIdentityFlag(did, "needsStandardSiteMigration", false);
       });
     }
 
