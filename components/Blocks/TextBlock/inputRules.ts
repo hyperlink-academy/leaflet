@@ -134,6 +134,7 @@ export const inputrules = (
   repRef: MutableRefObject<Replicache<ReplicacheMutators> | null>,
   undoManager: UndoManager,
   openMentionAutocomplete?: () => void,
+  openWikilinkAutocomplete?: () => void,
 ) =>
   inputRules({
     rules: [
@@ -311,6 +312,14 @@ export const inputrules = (
           );
         }, 0);
         return tr;
+      }),
+
+      // Link to one of the writer's own posts - [[
+      new InputRule(/(?:^|[^[])\[\[$/, (state, match, start, end) => {
+        if (!openWikilinkAutocomplete) return null;
+        if (anchorInCodeMark(state, end, end)) return null;
+        setTimeout(() => openWikilinkAutocomplete(), 0);
+        return null; // Let the bracket be inserted normally
       }),
 
       // Mention - @ at start of line, after space, or after hard break

@@ -75,6 +75,12 @@ MentionScope union includes:
   | { type: "service"; serviceUri; name }
 ```
 
+### Linking to your own posts with `[[`
+
+Typing `[[` in a text block opens the same menu in the `writer_posts` scope, which searches only the signed-in account's published posts and Looseleafs, including posts in other people's publications that credit them on the byline (`src/writerDocuments.ts`, via the `search_writer_documents` RPC). Drafts are never listed.
+
+The chosen post is inserted as an `atMention` without an `href`, so the link resolves through `/lish/uri/<at-uri>` and follows domain and path changes. Closing the menu any other way puts the query back into the text (`components/Blocks/TextBlock/wikilink.ts`).
+
 ### `useMentionSuggestions` hook
 
 - **Default scope**: fetches actors + publications as before, also calls `get_user_mention_services` (cached in a ref so it doesn't re-fetch per keystroke). Services always appear in the list regardless of query.

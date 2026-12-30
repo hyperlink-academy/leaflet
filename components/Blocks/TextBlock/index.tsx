@@ -38,6 +38,12 @@ import { blockTextSize } from "src/utils/blockTextSize";
 import { getAspectRatio } from "src/utils/aspectRatio";
 
 import { Mention, MentionAutocomplete } from "components/Mention";
+import { useIdentityData } from "components/IdentityProvider";
+import {
+  insertWikilink,
+  restoreWikilinkQuery,
+  wikilinkRange,
+} from "./wikilink";
 import { addMentionToEditor } from "app/(app)/(identity)/[leaflet_id]/publish/BskyPostEditorProsemirror";
 
 const HeadingStyle = {
@@ -262,15 +268,21 @@ function BaseTextBlock(props: BlockProps & { className?: string }) {
     viewRef,
     mentionOpen,
     mentionCoords,
+    mentionTrigger,
     openMentionAutocomplete,
+    openWikilinkAutocomplete,
     handleMentionSelect,
     handleMentionEmbed,
     handleMentionOpenChange,
+    handleWikilinkSelect,
+    handleWikilinkDismiss,
+    getWikilinkQuery,
   } = useMentionState(props.entityID, props);
 
   let { mountRef, overlay } = useMountProsemirror({
     props,
     openMentionAutocomplete,
+    openWikilinkAutocomplete,
   });
 
   return (
@@ -323,7 +335,19 @@ function BaseTextBlock(props: BlockProps & { className?: string }) {
           ${props.className}`}
           ref={mountRef}
         />
-        {focused && (
+        {focused && mentionTrigger === "[[" && (
+          <MentionAutocomplete
+            writerPosts
+            open={mentionOpen}
+            onOpenChange={handleMentionOpenChange}
+            view={viewRef}
+            onSelect={handleWikilinkSelect}
+            onDismiss={handleWikilinkDismiss}
+            initialQuery={getWikilinkQuery}
+            coords={mentionCoords}
+          />
+        )}
+        {focused && mentionTrigger === "@" && (
           <MentionAutocomplete
             open={mentionOpen}
             onOpenChange={handleMentionOpenChange}
@@ -581,6 +605,7 @@ const useMentionState = (entityID: string, blockProps: BlockProps) => {
     left: number;
   } | null>(null);
   const [mentionInsertPos, setMentionInsertPos] = useState<number | null>(null);
+  const [mentionTrigger, setMentionTrigger] = useState<"@" | "[[">("@");
 
   // Close autocomplete when this block is no longer focused
   const isFocused = useUIState((s) => s.focusedEntity?.entityID === entityID);
@@ -592,35 +617,88 @@ const useMentionState = (entityID: string, blockProps: BlockProps) => {
     }
   }, [isFocused]);
 
+  const openAutocomplete = useCallback(
+    (trigger: "@" | "[[", from: number) => {
+      const view = useEditorStates.getState().editorStates[entityID]?.view;
+      if (!view) return;
+
+      // Get the position right after the trigger we just inserted
+      const pos = view.state.selection.from;
+      setMentionInsertPos(pos);
+      setMentionTrigger(trigger);
+
+      // Get coordinates for the popup relative to the positioned parent
+      const coords = view.coordsAtPos(from);
+
+      // Find the relative positioned parent container
+      const editorEl = view.dom;
+      const container = editorEl.closest(".relative") as HTMLElement | null;
+
+      if (container) {
+        const containerRect = container.getBoundingClientRect();
+        setMentionCoords({
+          top: coords.bottom - containerRect.top,
+          left: coords.left - containerRect.left,
+        });
+      } else {
+        setMentionCoords({
+          top: coords.bottom,
+          left: coords.left,
+        });
+      }
+      setMentionOpen(true);
+    },
+    [entityID],
+  );
+
   const openMentionAutocomplete = useCallback(() => {
     const view = useEditorStates.getState().editorStates[entityID]?.view;
-    if (!view) return;
+    if (view) openAutocomplete("@", view.state.selection.from - 1);
+  }, [entityID, openAutocomplete]);
 
-    // Get the position right after the @ we just inserted
-    const pos = view.state.selection.from;
-    setMentionInsertPos(pos);
+  let { identity } = useIdentityData();
+  let canPublishRef = useRef(false);
+  canPublishRef.current = !!identity?.atp_did;
+  // Selecting and dismissing both blur the menu's input, which dismisses it.
+  let wikilinkPendingRef = useRef(false);
+  const openWikilinkAutocomplete = useCallback(() => {
+    const view = useEditorStates.getState().editorStates[entityID]?.view;
+    const range = view && wikilinkRange(view.state);
+    if (!canPublishRef.current || !range) return;
+    wikilinkPendingRef.current = true;
+    openAutocomplete("[[", range.from);
+  }, [entityID, openAutocomplete]);
 
-    // Get coordinates for the popup relative to the positioned parent
-    const coords = view.coordsAtPos(pos - 1); // Position of the @
+  const handleWikilinkSelect = useCallback(
+    (mention: Mention) => {
+      const view = useEditorStates.getState().editorStates[entityID]?.view;
+      if (!view || mention.type !== "post") return;
+      wikilinkPendingRef.current = false;
+      const tr = insertWikilink(view.state, mention);
+      if (tr)
+        undoManager.withUndoGroup(() =>
+          view.dispatch(tr.setMeta("externalUndoGroup", true)),
+        );
+      view.focus();
+    },
+    [entityID, undoManager],
+  );
 
-    // Find the relative positioned parent container
-    const editorEl = view.dom;
-    const container = editorEl.closest(".relative") as HTMLElement | null;
-
-    if (container) {
-      const containerRect = container.getBoundingClientRect();
-      setMentionCoords({
-        top: coords.bottom - containerRect.top,
-        left: coords.left - containerRect.left,
-      });
-    } else {
-      setMentionCoords({
-        top: coords.bottom,
-        left: coords.left,
-      });
-    }
-    setMentionOpen(true);
+  const getWikilinkQuery = useCallback(() => {
+    const view = useEditorStates.getState().editorStates[entityID]?.view;
+    return (view && wikilinkRange(view.state)?.query) ?? "";
   }, [entityID]);
+
+  const handleWikilinkDismiss = useCallback(
+    (query: string) => {
+      if (!wikilinkPendingRef.current) return;
+      wikilinkPendingRef.current = false;
+      const view = useEditorStates.getState().editorStates[entityID]?.view;
+      const tr = view && restoreWikilinkQuery(view.state, query);
+      if (tr) view.dispatch(tr);
+    },
+    [entityID],
+  );
 
   const handleMentionSelect = useCallback(
     (mention: Mention) => {
@@ -733,9 +811,14 @@ const useMentionState = (entityID: string, blockProps: BlockProps) => {
     viewRef,
     mentionOpen,
     mentionCoords,
+    mentionTrigger,
     openMentionAutocomplete,
+    openWikilinkAutocomplete,
     handleMentionSelect,
     handleMentionEmbed,
     handleMentionOpenChange,
+    handleWikilinkSelect,
+    handleWikilinkDismiss,
+    getWikilinkQuery,
   };
 };
