@@ -1,4 +1,7 @@
-import { revalidatePublicationPaths } from "src/utils/revalidatePublication";
+import {
+  publicationNames,
+  revalidatePublicationPaths,
+} from "src/utils/revalidatePublication";
 import { TID } from "@atproto/common";
 import { AtUri } from "@atproto/syntax";
 import { AtpBaseClient } from "lexicons/api";
@@ -237,13 +240,15 @@ export async function publishPublicationPages({
 
   // Bust the cached reader routes so edits to existing pages show up — without
   // this only brand-new (uncached) page paths would reflect the latest content.
-  revalidatePublicationPaths(publication_uri, normalizedPub?.name, [
-    "",
-    "/archive",
-    ...contentPages
-      .filter((p) => p.route && p.route !== "/")
-      .map((p) => p.route as string),
-  ]);
+  const names = await publicationNames(publication_uri);
+  for (const name of new Set([normalizedPub?.name, ...names]))
+    revalidatePublicationPaths(publication_uri, name, [
+      "",
+      "/archive",
+      ...contentPages
+        .filter((p) => p.route && p.route !== "/")
+        .map((p) => p.route as string),
+    ]);
 
   return { success: true, published };
 }

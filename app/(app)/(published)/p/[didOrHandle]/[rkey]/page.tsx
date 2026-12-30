@@ -5,6 +5,7 @@ import { BLOCKED_METADATA, blockedAmong } from "src/review/blocked";
 import { resolveDid } from "../resolveDid";
 import { DocumentPageRenderer } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/DocumentPageRenderer";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import { documentUriFilter } from "src/utils/uriHelpers";
 import { getDocumentURL } from "src/utils/getPublicationURL";
 import { documentDescription } from "app/(app)/(published)/lish/[did]/[publication]/[rkey]/postPageMetadata";
@@ -38,6 +39,9 @@ export async function generateMetadata(props: {
   let document = documents?.[0];
 
   if (!document) return { title: "404" };
+  [document] = await preferStandardPublications([document], (uris) =>
+    supabaseServerClient.from("publications").select("*").in("uri", uris),
+  );
 
   const docRecord = normalizeDocumentRecord(document.data);
   if (!docRecord) return { title: "404" };

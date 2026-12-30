@@ -1,6 +1,9 @@
 import { cache } from "react";
 import { supabaseServerClient } from "supabase/serverClient";
-import { documentUriFilter } from "src/utils/uriHelpers";
+import {
+  documentUriFilter,
+  publicationUriVariants,
+} from "src/utils/uriHelpers";
 
 /**
  * Resolves the trailing segment of a publication post URL to a documents
@@ -23,17 +26,19 @@ export const resolveDocumentFilter = cache(async function resolveDocumentFilter(
   segment: string,
 ): Promise<string> {
   const path = segment.startsWith("/") ? segment : "/" + segment;
+  // Posts can still be filed under the legacy uri of a migrated publication.
+  const publicationUris = publicationUriVariants(publicationUri);
   const { data } = await supabaseServerClient
     .from("documents_in_publications")
-    .select("document, documents!inner(uri)")
-    .eq("publication", publicationUri)
+    .select("document, publication, documents!inner(uri)")
+    .in("publication", publicationUris)
     // Record paths may be stored with or without the leading slash
     .in("documents.data->>path", [path, path.slice(1)]);
 
   // A path can legally appear on more than one document; the newest uri wins.
-  const uri = data?.reduce<string | undefined>(
-    (max, row) => (!max || row.document > max ? row.document : max),
-    undefined,
-  );
+  const filedHere = data?.filter((row) => row.publication === publicationUri);
+  const uri = (filedHere?.length ? filedHere : data)?.reduce<
+    string | undefined
+  >((max, row) => (!max || row.document > max ? row.document : max), undefined);
   return uri ? `uri.eq.${uri}` : documentUriFilter(did, segment);
 });

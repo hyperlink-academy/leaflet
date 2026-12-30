@@ -8,6 +8,7 @@ import {
   normalizePublicationRecord,
 } from "src/utils/normalizeRecords";
 import { AtUri } from "@atproto/syntax";
+import { standardPublicationLookup } from "src/utils/preferStandardPublications";
 import { getProfiles } from "src/identity";
 import { getDocumentPages } from "src/utils/normalizeRecords";
 import { truncatePagesAtMembersDelimiter } from "src/membership";
@@ -54,7 +55,11 @@ export const get_document_interactions = makeRoute({
       if (pages) truncatePagesAtMembersDelimiter(pages);
     }
 
-    const pub = document.documents_in_publications?.[0]?.publications;
+    const filedPub = document.documents_in_publications?.[0]?.publications;
+    const prefer = await standardPublicationLookup([filedPub], (uris) =>
+      supabase.from("publications").select("*").in("uri", uris),
+    );
+    const pub = filedPub && prefer(filedPub);
     const normalizedPubRecord = pub
       ? normalizePublicationRecord(pub.record)
       : null;

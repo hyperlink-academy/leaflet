@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { supabaseServerClient } from "supabase/serverClient";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { getPublicationURL } from "src/utils/getPublicationURL";
 import { buildMembershipTiers } from "src/membership";
@@ -21,7 +21,7 @@ async function fetchPublicationForJoin(did: string, publicationName: string) {
        publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order)`,
     )
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, publicationName))
+    .or(await resolvePublicationFilter(did, publicationName))
     .order("uri", { ascending: false })
     .limit(1);
   return data?.[0] ?? null;

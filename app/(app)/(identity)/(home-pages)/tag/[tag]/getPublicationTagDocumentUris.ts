@@ -1,8 +1,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
-import { AtUri } from "@atproto/api";
 import { pool } from "supabase/pool";
 import { TRENDING_RANK } from "src/utils/trendingRank";
+import { publicationUriVariants } from "src/utils/uriHelpers";
 
 export async function getPublicationTagDocumentUris(
   tag: string,
@@ -30,17 +30,5 @@ export async function getPublicationTagDocumentUris(
     return [];
   } finally {
     client.release();
-  }
-}
-
-function publicationUriVariants(publicationUri: string): string[] {
-  try {
-    const { host, rkey } = new AtUri(publicationUri);
-    return [
-      `at://${host}/pub.leaflet.publication/${rkey}`,
-      `at://${host}/site.standard.publication/${rkey}`,
-    ];
-  } catch {
-    return [publicationUri];
   }
 }

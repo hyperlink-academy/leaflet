@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { supabaseServerClient } from "supabase/serverClient";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { getIdentityData } from "actions/getIdentityData";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { blobRefToSrc } from "src/utils/blobRefToSrc";
@@ -26,7 +26,7 @@ export default async function ContributorAcceptPage(props: {
     .from("publications")
     .select("uri, name, identity_did, record")
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, publication_name))
+    .or(await resolvePublicationFilter(did, publication_name))
     .order("uri", { ascending: false })
     .limit(1);
   let publication = publications?.[0];

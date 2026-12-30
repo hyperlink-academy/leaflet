@@ -13,6 +13,7 @@ import {
 import { truncatePagesAtMembersDelimiter } from "src/membership";
 import { deduplicateByUriOrdered } from "src/utils/deduplicateRecords";
 import { resolveBylineProfiles } from "src/utils/resolveBylineProfiles";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import { dropHeld } from "src/review/held";
 import { getTagDocumentUrisByTrending } from "./getTagDocumentUrisByTrending";
 import { getPublicationTagDocumentUris } from "./getPublicationTagDocumentUris";
@@ -111,7 +112,10 @@ async function getPostsInOrder(uris: string[]): Promise<Post[]> {
   );
 }
 
-async function toPosts(documents: DocumentRow[]): Promise<Post[]> {
+async function toPosts(rows: DocumentRow[]): Promise<Post[]> {
+  const documents = await preferStandardPublications(rows, (uris) =>
+    supabaseServerClient.from("publications").select("*").in("uri", uris),
+  );
   const posts = await Promise.all(
     documents.map(async (doc) => {
       const pub = doc.documents_in_publications[0]?.publications;

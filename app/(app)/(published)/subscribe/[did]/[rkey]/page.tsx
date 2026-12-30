@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { idResolver } from "src/identity";
 import { supabaseServerClient } from "supabase/serverClient";
-import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
+import { resolvePublicationFilter } from "src/utils/resolvePublicationFilter";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 
 // On-demand ISR: rendered on first request, then served from the CDN and
@@ -45,7 +45,7 @@ export async function generateMetadata(props: {
     .from("publications")
     .select("record")
     .eq("identity_did", did)
-    .or(publicationNameOrUriFilter(did, rkey))
+    .or(await resolvePublicationFilter(did, rkey))
     .order("uri", { ascending: false })
     .limit(1);
 

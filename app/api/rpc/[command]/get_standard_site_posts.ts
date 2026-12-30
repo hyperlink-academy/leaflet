@@ -10,6 +10,7 @@ import {
   type NormalizedPublication,
 } from "src/utils/normalizeRecords";
 import { truncatePagesAtMembersDelimiter } from "src/membership";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import { getProfiles } from "src/identity";
 import {
   getBylineDids,
@@ -54,7 +55,7 @@ export const get_standard_site_posts = makeRoute({
   handler: async ({ uris }, { supabase }: Pick<Env, "supabase">) => {
     if (uris.length === 0) return { result: { posts: [] } };
 
-    const { data: documents } = await supabase
+    const { data: rows } = await supabase
       .from("documents")
       .select(
         `
@@ -67,6 +68,14 @@ export const get_standard_site_posts = makeRoute({
         `,
       )
       .in("uri", uris);
+    const documents = await preferStandardPublications(
+      rows ?? [],
+      (publicationUris) =>
+        supabase
+          .from("publications")
+          .select("uri, record")
+          .in("uri", publicationUris),
+    );
 
     // Normalize once up front so we can collect both author (URI host) and
     // contributor DIDs into a single batched profile lookup.
@@ -83,7 +92,7 @@ export const get_standard_site_posts = makeRoute({
 
     const dids = Array.from(
       new Set(
-        (documents || []).flatMap((d) => {
+        documents.flatMap((d) => {
           const out: string[] = [];
           try {
             out.push(new AtUri(d.uri).host);
@@ -99,14 +108,17 @@ export const get_standard_site_posts = makeRoute({
 
     const profiles = await getProfiles(dids);
 
-    const posts: StandardSitePostData[] = (documents || [])
+    const posts: StandardSitePostData[] = documents
       .map((d): StandardSitePostData | null => {
         const normalized = normalizedByUri.get(d.uri);
         if (!normalized) return null;
 
         const pubRow = d.documents_in_publications?.[0]?.publications;
         const publication = pubRow
-          ? { uri: pubRow.uri, record: normalizePublicationRecord(pubRow.record) }
+          ? {
+              uri: pubRow.uri,
+              record: normalizePublicationRecord(pubRow.record),
+            }
           : null;
 
         let did: string | null;
@@ -115,9 +127,7 @@ export const get_standard_site_posts = makeRoute({
         } catch {
           did = null;
         }
-        const author = did
-          ? toBylineProfiles([did], profiles)[0]
-          : null;
+        const author = did ? toBylineProfiles([did], profiles)[0] : null;
         // Only expose contributors when the byline is more than just the
         // single author/owner; otherwise consumers fall back to `author`
         // (byte-for-byte identical to the previous single-author behavior).

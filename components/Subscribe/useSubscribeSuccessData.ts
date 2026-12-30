@@ -2,7 +2,7 @@
 
 import useSWR from "swr";
 import { callRPC } from "app/api/rpc/client";
-import { getPublicationsByUris } from "actions/reader/getSubscriptions";
+import { getRecommendedPublications } from "actions/reader/getSubscriptions";
 import { useStandardSitePublication } from "components/StandardSitePublicationDataProvider";
 export function useSubscribeSuccessData(publicationUri: string | undefined) {
   let { data: publication, isLoading: publicationLoading } =
@@ -35,12 +35,7 @@ export function usePublicationRecommendationListings(
     recommendedUris?.length
       ? ["recommended_pub_listings", recommendedUris.join(",")]
       : null,
-    async () => {
-      let uris = recommendedUris!;
-      let listings = await getPublicationsByUris(uris);
-      // Preserve the recommended order; drop pubs that no longer resolve.
-      return uris.flatMap((uri) => listings.find((l) => l.uri === uri) ?? []);
-    },
+    () => getRecommendedPublications(recommendedUris!),
     { revalidateOnFocus: false },
   );
 

@@ -19,6 +19,7 @@ import type { PollData } from "app/(app)/(published)/lish/[did]/[publication]/[r
 import type { StandardSitePostData } from "app/api/rpc/[command]/get_standard_site_posts";
 import type { StandardSitePublicationData } from "app/api/rpc/[command]/get_standard_site_publications";
 import type { PubLeafletContent } from "lexicons/api";
+import { preferStandardPublications } from "src/utils/preferStandardPublications";
 import type { DocumentReply } from "src/documentReplies";
 import type { DocumentQuestion } from "src/documentQuestions";
 
@@ -54,8 +55,20 @@ export async function getUnlockedPost(
     .eq("uri", uri)
     .order("publication", { referencedTable: "documents_in_publications" })
     .maybeSingle();
-  const pub = document?.documents_in_publications[0]?.publications;
-  if (!document || !pub) return { entitled: false };
+  if (!document) return { entitled: false };
+  // Entitlements hang off the publication the post page shows.
+  const [{ documents_in_publications }] = await preferStandardPublications(
+    [document],
+    (uris) =>
+      supabaseServerClient
+        .from("publications")
+        .select(
+          "uri, identity_did, publication_contributors(contributor_did, confirmed)",
+        )
+        .in("uri", uris),
+  );
+  const pub = documents_in_publications[0]?.publications;
+  if (!pub) return { entitled: false };
 
   const record = normalizeDocumentRecord(document.data, document.uri);
   if (!record || !postHasMembersDelimiter(record)) return { entitled: false };

@@ -6,6 +6,7 @@ import {
   normalizePublicationRecord,
   type NormalizedPublication,
 } from "src/utils/normalizeRecords";
+import { standardPublicationLookup } from "src/utils/preferStandardPublications";
 import { getProfiles } from "src/identity";
 import { toBylineProfiles } from "src/utils/byline";
 
@@ -36,6 +37,14 @@ export const get_standard_site_publications = makeRoute({
       .from("publications")
       .select("uri, record")
       .in("uri", uris);
+    const prefer = await standardPublicationLookup(
+      rows ?? [],
+      (publicationUris) =>
+        supabase
+          .from("publications")
+          .select("uri, record")
+          .in("uri", publicationUris),
+    );
 
     const dids = Array.from(
       new Set(
@@ -53,7 +62,7 @@ export const get_standard_site_publications = makeRoute({
 
     const publications: StandardSitePublicationData[] = (rows || [])
       .map((r): StandardSitePublicationData | null => {
-        const record = normalizePublicationRecord(r.record);
+        const record = normalizePublicationRecord(prefer(r).record);
         if (!record) return null;
 
         let did: string | null;
@@ -64,6 +73,7 @@ export const get_standard_site_publications = makeRoute({
         }
         const author = did ? toBylineProfiles([did], profiles)[0] : null;
 
+        // Callers look the result up by the uri they asked for.
         return { uri: r.uri, record, author };
       })
       .filter((p): p is StandardSitePublicationData => p !== null);

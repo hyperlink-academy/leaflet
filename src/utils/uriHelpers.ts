@@ -28,6 +28,21 @@ export function publicationUriFilter(did: string, rkey: string): string {
 }
 
 /**
+ * Both URIs a publication may be stored under, the site.standard one first.
+ */
+export function publicationUriVariants(publicationUri: string): string[] {
+  try {
+    const { host, rkey } = new AtUri(publicationUri);
+    return [
+      AtUri.make(host, ids.SiteStandardPublication, rkey).toString(),
+      AtUri.make(host, ids.PubLeafletPublication, rkey).toString(),
+    ];
+  } catch {
+    return [publicationUri];
+  }
+}
+
+/**
  * Returns an OR filter string for Supabase queries to match a publication by name
  * or by either namespace URI. Used when the rkey might be the publication name.
  */
