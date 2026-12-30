@@ -10,10 +10,12 @@ import { UnassignButton } from "./UnassignButton";
 import { AssignedDomainMenu } from "./AssignedDomainMenu";
 import { getLeafletTitle } from "src/utils/getLeafletTitle";
 import { SpeedyLink } from "components/SpeedyLink";
+import { useDomainStatus } from "./useDomainStatus";
 
 export function LeafletDomain(props: { domain: CustomDomain }) {
   let { mutate: mutateIdentity } = useIdentityData();
   let domain = props.domain.domain;
+  let { pending } = useDomainStatus(domain);
   let routes = props.domain.custom_domain_routes;
   let titleOf = (route: (typeof routes)[number]) =>
     route.leaflet ? getLeafletTitle(route.leaflet) : "Untitled";
@@ -22,7 +24,11 @@ export function LeafletDomain(props: { domain: CustomDomain }) {
     <>
       <div className="flex flex-col w-full opaque-container px-2 py-1">
         <div className="flex gap-2 items-center  ">
-          <div className="grow truncate min-w-0 font-bold">{domain}</div>
+          <div
+            className={`grow truncate min-w-0 ${pending ? "animate-pulse" : "font-bold"}`}
+          >
+            {domain}
+          </div>
           <AssignedDomainMenu
             domain={domain}
             unlinkLabel={

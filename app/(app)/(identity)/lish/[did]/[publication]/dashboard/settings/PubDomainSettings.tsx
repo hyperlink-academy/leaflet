@@ -30,7 +30,6 @@ import {
   removeDomainAssignment,
 } from "actions/domains";
 import { PinTiny } from "components/Icons/PinTiny";
-import { LoadingTiny } from "components/Icons/LoadingTiny";
 import { UnlinkTiny } from "components/Icons/UnlinkTiny";
 import { DotLoader } from "components/utils/DotLoader";
 import { useToaster } from "components/Toast";
@@ -272,16 +271,22 @@ function PubDomainRow(props: {
 
   return (
     <div className=" opaque-container text-secondary relative w-full flex items-center justify-between px-[6px] py-1 border rounded-md border-border-light">
-      <span className="pr-8 truncate text-left">{props.domain}</span>
-      <div className="flex justify-end items-center">
-        {pending ? (
-          <div className="px-1 py-0.5 flex gap-1 items-center">
-            <p className="w-max pl-1 font-bold text-sm text-tertiary">
-              pending
-            </p>
-            <LoadingTiny className="animate-spin text-accent-contrast" />
-          </div>
-        ) : loading || unlinking ? (
+      <span
+        className={`pr-8 truncate text-left ${pending ? "animate-pulse" : ""}`}
+      >
+        {props.domain}
+      </span>
+      <div className="flex justify-end items-center gap-2">
+        {pending && (
+          <button
+            type="button"
+            className="text-accent-contrast text-xs font-bold shrink-0"
+            onClick={() => setVerificationOpen(true)}
+          >
+            Verify
+          </button>
+        )}
+        {loading || unlinking ? (
           <DotLoader className="h-[16px]! text-xs" />
         ) : (
           !(isDefault && isLeafletSubdomain) && (

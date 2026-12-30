@@ -8,6 +8,7 @@ import { DeleteDomainModal } from "./DeleteDomainButton";
 import { DomainVerificationDetailsModal } from "./DomainVerification";
 import { DeleteTiny } from "components/Icons/DeleteTiny";
 import { CheckTiny } from "components/Icons/CheckTiny";
+import { useDomainStatus } from "./useDomainStatus";
 
 export function AssignedDomainMenu(props: {
   domain: string;
@@ -16,6 +17,7 @@ export function AssignedDomainMenu(props: {
   onUnassign: () => void;
 }) {
   let [modal, setModal] = useState<"unassign" | "verification" | "delete">();
+  let { pending } = useDomainStatus(props.domain);
   let modalProps = (name: typeof modal) => ({
     open: modal === name,
     onOpenChange: (open: boolean) => setModal(open ? name : undefined),
@@ -23,6 +25,15 @@ export function AssignedDomainMenu(props: {
 
   return (
     <>
+      {pending && (
+        <button
+          type="button"
+          className="text-accent-contrast text-xs font-bold shrink-0"
+          onClick={() => setModal("verification")}
+        >
+          Verify
+        </button>
+      )}
       <Menu
         align="end"
         trigger={
