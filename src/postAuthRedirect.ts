@@ -9,6 +9,8 @@ export async function postAuthRedirect(
   authToken: string | null,
 ): Promise<string> {
   let target = new URL(finalUrl);
+  if (target.protocol !== "https:" && target.protocol !== "http:")
+    return MAIN_SITE_URL;
   // Only the canonical origin — where the auth_token cookie was just set
   // first-party — can skip the handoff. Vercel preview deployments count as
   // main-site hosts elsewhere, but their cookies are host-only, so a login
@@ -19,9 +21,10 @@ export async function postAuthRedirect(
   // send the browser there without one rather than 401 it.
   if (process.env.NODE_ENV === "development") return finalUrl;
 
-  let token = await encryptCrossSiteToken({
-    redirect: finalUrl,
-    auth_token: authToken,
-  });
-  return `${target.origin}${receive_auth_callback_route}?token=${encodeURIComponent(token)}`;
+  let token = await encryptCrossSiteToken(
+    { redirect: finalUrl, auth_token: authToken },
+    target.host,
+  );
+  // Always https: over plain http the token would be readable on the network.
+  return `https://${target.host}${receive_auth_callback_route}?token=${encodeURIComponent(token)}`;
 }

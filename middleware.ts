@@ -175,7 +175,10 @@ async function receiveAuthCallback(req: NextRequest) {
   let token = req.nextUrl.searchParams.get("token");
   if (typeof token !== "string") return new NextResponse(null, { status: 401 });
 
-  let payload = await decryptCrossSiteToken(token);
+  let payload = await decryptCrossSiteToken(
+    token,
+    req.headers.get("host") ?? "",
+  );
   if (!payload) return new NextResponse(null, { status: 401 });
 
   let url = new URL(payload.redirect);

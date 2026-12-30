@@ -23,8 +23,17 @@ async function getKey(): Promise<CryptoKey> {
   ]);
 }
 
+// The token is a bearer capability: whoever submits it to a receiving host gets
+// the session back as a cookie. Handoff targets are arbitrary origins, so the
+// destination host is authenticated as AES-GCM additional data. A host that is
+// sent a token can't redeem it anywhere but on itself.
+function hostBinding(host: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`host:${host.toLowerCase()}`);
+}
+
 export async function encryptCrossSiteToken(
   data: CROSS_SITE_AUTH_RESPONSE,
+  host: string,
 ): Promise<string> {
   const key = await getKey();
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -32,7 +41,11 @@ export async function encryptCrossSiteToken(
     JSON.stringify({ ...data, iat: Date.now() }),
   );
   const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt({ name: ALGO, iv }, key, plaintext),
+    await crypto.subtle.encrypt(
+      { name: ALGO, iv, additionalData: hostBinding(host) },
+      key,
+      plaintext,
+    ),
   );
   const combined = new Uint8Array(iv.length + ciphertext.length);
   combined.set(iv, 0);
@@ -42,6 +55,7 @@ export async function encryptCrossSiteToken(
 
 export async function decryptCrossSiteToken(
   token: string,
+  host: string,
 ): Promise<CROSS_SITE_AUTH_RESPONSE | null> {
   try {
     const key = await getKey();
@@ -49,7 +63,7 @@ export async function decryptCrossSiteToken(
     const iv = combined.slice(0, IV_BYTES);
     const ciphertext = combined.slice(IV_BYTES);
     const plaintext = await crypto.subtle.decrypt(
-      { name: ALGO, iv },
+      { name: ALGO, iv, additionalData: hostBinding(host) },
       key,
       ciphertext,
     );
