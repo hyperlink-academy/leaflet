@@ -30,9 +30,43 @@ async function createAuthenticatedAgent(did: string): Promise<AtpBaseClient> {
   );
 }
 
+async function setNeedsMigration(did: string, needed: boolean) {
+  const { error } = await supabaseServerClient
+    .from("identities")
+    .update({ metadata: needed ? { needsStandardSiteMigration: true } : null })
+    .eq("atp_did", did);
+  if (error)
+    throw new Error(`Failed to update migration flag: ${error.message}`);
+}
+
+const standardUri = (uri: string) =>
+  uri.replace("/pub.leaflet.", "/site.standard.");
+
+// The legacy uris that already have a site.standard copy, which its owner may
+// have edited since. Runs in its own step ahead of the writes, so a retried
+// write isn't mistaken for a finished one.
+async function findCopied(
+  table: "publications" | "documents",
+  legacyUris: string[],
+): Promise<string[]> {
+  const existing = new Set<string>();
+  // The uris go in the query string, so a long list needs several requests.
+  for (let i = 0; i < legacyUris.length; i += 50) {
+    const { data, error } = await supabaseServerClient
+      .from(table)
+      .select("uri")
+      .in("uri", legacyUris.slice(i, i + 50).map(standardUri));
+    if (error)
+      throw new Error(`Failed to look up copied ${table}: ${error.message}`);
+    for (const { uri } of data) existing.add(uri);
+  }
+  return legacyUris.filter((uri) => existing.has(standardUri(uri)));
+}
+
 export const migrate_user_to_standard = inngest.createFunction(
   {
     id: "migrate_user_to_standard",
+    onFailure: ({ event }) => setNeedsMigration(event.data.event.data.did, true),
     triggers: [events.userMigrateToStandard],
   },
   async ({ event, step }) => {
@@ -47,17 +81,24 @@ export const migrate_user_to_standard = inngest.createFunction(
       errors: [] as string[],
     };
 
+    // One record that can't be written is reported, and the rest still migrate.
+    const attempt = <T, K extends object>(
+      id: string,
+      key: K,
+      write: () => Promise<T>,
+    ) =>
+      step.run(id, write).catch((e) => ({
+        ...key,
+        success: false as const,
+        error: e instanceof Error ? e.message : String(e),
+      }));
+
     // Step 1: Verify OAuth session is valid
     const oauthValid = await step.run("verify-oauth-session", async () => {
       const result = await restoreOAuthSession(did);
       if (!result.ok) {
         // Mark identity as needing migration so we can retry later
-        await supabaseServerClient
-          .from("identities")
-          .update({
-            metadata: { needsStandardSiteMigration: true },
-          })
-          .eq("atp_did", did);
+        await setNeedsMigration(did, true);
 
         return { success: false, error: result.error.message };
       }
@@ -94,8 +135,18 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Step 3: Migrate all publications in parallel
     const publicationUriMap: Record<string, string> = {}; // old URI -> new URI
 
+    const copiedPublications = await step.run("find-copied-publications", () =>
+      findCopied(
+        "publications",
+        oldPublications.map((p) => p.uri),
+      ),
+    );
+    for (const uri of copiedPublications)
+      publicationUriMap[uri] = standardUri(uri);
+
     // Prepare publications that need migration
     const publicationsToMigrate = oldPublications
+      .filter((pub) => !copiedPublications.includes(pub.uri))
       .map((pub) => {
         const aturi = new AtUri(pub.uri);
 
@@ -133,7 +184,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Run PDS + DB writes together for each publication
     const pubResults = await Promise.all(
       publicationsToMigrate.map(({ pub, rkey, normalized, newRecord }) =>
-        step.run(`migrate-publication-${pub.uri}`, async () => {
+        attempt(`migrate-publication-${pub.uri}`, { oldUri: pub.uri }, async () => {
           // PDS write
           const agent = await createAuthenticatedAgent(did);
           const putResult = await agent.com.atproto.repo.putRecord({
@@ -175,7 +226,7 @@ export const migrate_user_to_standard = inngest.createFunction(
         stats.publicationsMigrated++;
       } else {
         stats.errors.push(
-          `Publication ${result.oldUri}: Database error: ${result.error}`,
+          `Publication ${result.oldUri}: ${result.error}`,
         );
       }
     }
@@ -214,8 +265,19 @@ export const migrate_user_to_standard = inngest.createFunction(
 
     const documentUriMap: Record<string, string> = {}; // old URI -> new URI
 
+    const copiedDocuments = new Set(
+      await step.run("find-copied-documents", () =>
+        findCopied(
+          "documents",
+          oldDocuments.map((d) => d.uri),
+        ),
+      ),
+    );
+    for (const uri of copiedDocuments) documentUriMap[uri] = standardUri(uri);
+
     // Prepare documents that need migration
     const documentsToMigrate = oldDocuments
+      .filter((doc) => !copiedDocuments.has(doc.uri))
       .map((doc) => {
         const aturi = new AtUri(doc.uri);
 
@@ -270,7 +332,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Run PDS + DB writes together for each document
     const docResults = await Promise.all(
       documentsToMigrate.map(({ doc, rkey, newRecord, oldPubUri }) =>
-        step.run(`migrate-document-${doc.uri}`, async () => {
+        attempt(`migrate-document-${doc.uri}`, { oldUri: doc.uri }, async () => {
           // PDS write
           const agent = await createAuthenticatedAgent(did);
           const putResult = await agent.com.atproto.repo.putRecord({
@@ -324,7 +386,7 @@ export const migrate_user_to_standard = inngest.createFunction(
         stats.documentsMigrated++;
       } else {
         stats.errors.push(
-          `Document ${result.oldUri}: Database error: ${result.error}`,
+          `Document ${result.oldUri}: ${result.error}`,
         );
       }
     }
@@ -395,7 +457,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     if (standardDocsToFix.length > 0) {
       const fixResults = await Promise.all(
         standardDocsToFix.map(({ doc, rkey, oldSite, newSite, updatedRecord }) =>
-          step.run(`fix-standard-document-${doc.uri}`, async () => {
+          attempt(`fix-standard-document-${doc.uri}`, { uri: doc.uri }, async () => {
             // PDS write to update the site field
             const agent = await createAuthenticatedAgent(did);
             await agent.com.atproto.repo.putRecord({
@@ -449,14 +511,14 @@ export const migrate_user_to_standard = inngest.createFunction(
           stats.standardDocumentsFixed++;
         } else {
           stats.errors.push(
-            `Fix standard document ${result.uri}: Database error: ${result.error}`,
+            `Fix standard document ${result.uri}: ${result.error}`,
           );
         }
       }
     }
 
     // Step 5: Update references in database tables (all in parallel)
-    await step.run("update-references", async () => {
+    const references = await step.run("update-references", async () => {
       const pubEntries = Object.entries(publicationUriMap);
       const docEntries = Object.entries(documentUriMap);
 
@@ -513,9 +575,14 @@ export const migrate_user_to_standard = inngest.createFunction(
       ];
 
       const results = await Promise.all(updatePromises);
-      stats.referencesUpdated = results.filter((r) => !r.error).length;
-      return stats.referencesUpdated;
+      return {
+        updated: results.filter((r) => !r.error).length,
+        errors: results.flatMap((r) => (r.error ? [r.error.message] : [])),
+      };
     });
+    stats.referencesUpdated = references.updated;
+    for (const error of references.errors)
+      stats.errors.push(`Updating references: ${error}`);
 
     // Step 6: Migrate user's own subscriptions - subscriptions BY this user to other publications
     const userSubscriptions = await step.run(
@@ -561,7 +628,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Run PDS + DB writes together for each subscription
     const subResults = await Promise.all(
       subscriptionsToMigrate.map(({ sub, rkey, newRecord }) =>
-        step.run(`migrate-subscription-${sub.uri}`, async () => {
+        attempt(`migrate-subscription-${sub.uri}`, { oldUri: sub.uri }, async () => {
           // PDS write
           const agent = await createAuthenticatedAgent(did);
           const putResult = await agent.com.atproto.repo.putRecord({
@@ -602,7 +669,7 @@ export const migrate_user_to_standard = inngest.createFunction(
         stats.userSubscriptionsMigrated++;
       } else {
         stats.errors.push(
-          `User subscription ${result.oldUri}: Database error: ${result.error}`,
+          `User subscription ${result.oldUri}: ${result.error}`,
         );
       }
     }
@@ -614,15 +681,10 @@ export const migrate_user_to_standard = inngest.createFunction(
     // 3. The normalization layer handles both schemas transparently for reads
     // Old records are also kept on the user's PDS so existing AT-URI references remain valid.
 
-    // Clear the migration flag on success
-    if (stats.errors.length === 0) {
-      await step.run("clear-migration-flag", async () => {
-        await supabaseServerClient
-          .from("identities")
-          .update({ metadata: null })
-          .eq("atp_did", did);
-      });
-    }
+    // Anything that failed is retried when the owner next signs in.
+    await step.run("set-migration-flag", () =>
+      setNeedsMigration(did, stats.errors.length > 0),
+    );
 
     return {
       success: stats.errors.length === 0,
