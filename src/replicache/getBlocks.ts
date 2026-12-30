@@ -190,18 +190,19 @@ export function getPageReadingOrder(scan: SyncScan, pageID: string): Block[] {
 }
 
 // A block placed on a canvas outside of a group, as the one-item document it
-// would be. Groups are left to their children.
+// would be. Copy can opt in to the group container itself.
 export const getCanvasBlock = (
   rep: Replicache<ReplicacheMutators>,
   pageID: string,
   entityID: string,
+  includeGroup = false,
 ): Block | null => {
   let scan = getBlockStructureMirror(rep);
   let fact = scan
     .eav(pageID, "canvas/block")
     .find((b) => b.data.value === entityID);
   let type = scan.eav(entityID, "block/type")[0]?.data.value;
-  if (!fact || !type || type === "group") return null;
+  if (!fact || !type || (type === "group" && !includeGroup)) return null;
   let headingLevel =
     type === "heading"
       ? scan.eav(entityID, "block/heading-level")[0]?.data.value
