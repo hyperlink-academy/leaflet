@@ -15,7 +15,9 @@ import { useInlineDrawer } from "./Interactions/useDrawerOpen";
 import { BookendSpacer, SandwichSpacer } from "components/LeafletLayout";
 import { PageOptionButton } from "components/Pages/PageOptions";
 import { CloseTiny } from "components/Icons/CloseTiny";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
+import { postOutline, type PostOutline } from "src/utils/postOutline";
+import { useFollowPageInUrl } from "./sectionNavigation";
 import { PollData } from "./fetchPollData";
 import type { StandardSitePostData } from "app/api/rpc/[command]/get_standard_site_posts";
 import type { StandardSitePublicationData } from "app/api/rpc/[command]/get_standard_site_publications";
@@ -59,6 +61,7 @@ export type SharedPageProps = {
   pageOptions?: React.ReactNode;
   allPages: (PubLeafletPagesLinearDocument.Main | PubLeafletPagesCanvas.Main)[];
   hasContentToRight?: boolean;
+  outline?: PostOutline | null;
 };
 
 // Component that renders either Canvas or Linear page based on page type
@@ -127,6 +130,16 @@ export function PostPages({
   } = usePostResources();
   const { quotesAndMentions } = useDocument();
   const record = document?.normalizedDocument;
+  const title = record?.title ?? "";
+  const outline = useMemo(
+    () => postOutline(pages as SharedPageProps["allPages"], title),
+    [pages, title],
+  );
+  const pageIds = useMemo(
+    () => pages.flatMap((p) => ("id" in p && p.id ? [p.id as string] : [])),
+    [pages],
+  );
+  useFollowPageInUrl(document_uri, pageIds);
   if (!document || !record) return null;
 
   let theme = pubRecord?.theme || record.theme || null;
@@ -155,6 +168,7 @@ export function PostPages({
     pollData,
     document_uri,
     hasPageBackground,
+    outline,
     allPages: pages as (
       | PubLeafletPagesLinearDocument.Main
       | PubLeafletPagesCanvas.Main

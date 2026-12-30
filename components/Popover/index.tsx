@@ -20,6 +20,7 @@ export const Popover = (props: {
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   onOpenAutoFocus?: (e: Event) => void;
+  onCloseAutoFocus?: (e: Event) => void;
   asChild?: boolean;
   arrowFill?: string;
   noArrow?: boolean;
@@ -65,6 +66,7 @@ export const Popover = (props: {
               sideOffset={props.sideOffset ? props.sideOffset : 4}
               collisionPadding={16}
               onOpenAutoFocus={props.onOpenAutoFocus}
+              onCloseAutoFocus={props.onCloseAutoFocus}
               arrowPadding={12}
             >
               {props.children}

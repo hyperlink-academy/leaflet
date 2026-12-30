@@ -44,6 +44,7 @@ export function PostHeader(props: {
   };
   isCanvas?: boolean;
   compact?: boolean;
+  clearCorner?: boolean;
 }) {
   let document = props.data;
 
@@ -66,6 +67,7 @@ export function PostHeader(props: {
   return (
     <PostHeaderLayout
       compact={props.compact}
+      clearCorner={props.clearCorner}
       below={
         <ReplyingTo
           targets={ownReplyTargets ?? document.replyingTo}
@@ -226,6 +228,8 @@ export const PostHeaderLayout = (props: {
   // Rendered under the info row, inside the header.
   below?: React.ReactNode;
   compact?: boolean;
+  // Leaves the top right corner to a button floating over it.
+  clearCorner?: boolean;
 }) => {
   return (
     <header
@@ -233,7 +237,7 @@ export const PostHeaderLayout = (props: {
       id="post-header"
     >
       <div
-        className={`pubInfo relative flex text-accent-contrast font-bold justify-between w-full ${props.compact ? "text-sm" : ""}`}
+        className={`pubInfo relative flex text-accent-contrast font-bold justify-between ${props.clearCorner ? "mr-11 min-h-7" : "w-full"} ${props.compact ? "text-sm" : ""}`}
       >
         {props.pubLink}
       </div>
