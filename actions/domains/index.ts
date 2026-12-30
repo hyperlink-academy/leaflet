@@ -3,7 +3,12 @@ import { Database } from "supabase/database.types";
 import { createServerClient } from "@supabase/ssr";
 import { getCache } from "@vercel/functions";
 import { getAuthIdentity } from "src/auth";
-import { vercel, VERCEL_PROJECT, VERCEL_TEAM } from "src/vercel";
+import {
+  vercel,
+  VERCEL_PROJECT,
+  VERCEL_TEAM,
+  removeProjectDomain,
+} from "src/vercel";
 
 let supabase = createServerClient<Database>(
   process.env.NEXT_PUBLIC_SUPABASE_API_URL as string,
@@ -233,22 +238,11 @@ export async function removeDomainRoute({ routeId }: { routeId: string }) {
 export async function deleteDomain({ domain }: { domain: string }) {
   if (!(await assertOwnsDomain(domain))) return null;
 
+  // Vercel first: once the row is gone nothing could retry a failed removal.
+  await removeProjectDomain(domain);
+  await removeProjectDomain(`www.${domain}`);
   await clearAllAssignments(domain);
-  await Promise.all([
-    supabase.from("custom_domains").delete().eq("domain", domain),
-    vercel.projects.removeProjectDomain({
-      idOrName: VERCEL_PROJECT,
-      teamId: VERCEL_TEAM,
-      domain,
-    }),
-    vercel.projects
-      .removeProjectDomain({
-        idOrName: VERCEL_PROJECT,
-        teamId: VERCEL_TEAM,
-        domain: `www.${domain}`,
-      })
-      .catch(() => {}),
-  ]);
+  await supabase.from("custom_domains").delete().eq("domain", domain);
   await expireDomainCache(domain);
 
   return true;
