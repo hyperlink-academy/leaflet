@@ -17,6 +17,7 @@ import { ResumeMembershipModal } from "components/Memberships/ResumeMembershipMo
 import {
   updateWalletCard,
   updateWalletCardFromSetupIntent,
+  type CardUpdateResult,
   type MyMembership,
   type MyMembershipsData,
 } from "actions/memberships";
@@ -50,15 +51,7 @@ export function BillingTab(props: { initial: MyMembershipsData }) {
         });
         return;
       }
-      if (res.value.failedPublications.length > 0) {
-        toaster({
-          type: "error",
-          content:
-            "Card saved, but it couldn't be applied to some memberships. Please retry.",
-        });
-      } else {
-        toaster({ type: "success", content: "Card updated." });
-      }
+      toaster(cardUpdateToast(res.value));
       router.refresh();
     });
   }, []);
@@ -78,6 +71,22 @@ export function BillingTab(props: { initial: MyMembershipsData }) {
       </SettingsSection>
     </>
   );
+}
+
+function cardUpdateToast(result: CardUpdateResult) {
+  if (result.unpaidPublications.length > 0)
+    return {
+      type: "error" as const,
+      content:
+        "Card saved, but an overdue membership payment didn't go through. Please try another card.",
+    };
+  if (result.failedPublications.length > 0)
+    return {
+      type: "error" as const,
+      content:
+        "Card saved, but it couldn't be applied to some memberships. Please retry.",
+    };
+  return { type: "success" as const, content: "Card updated." };
 }
 
 function WalletCardSection(props: {
@@ -105,15 +114,7 @@ function WalletCardSection(props: {
       });
       return;
     }
-    if (res.value.failedPublications.length > 0) {
-      toaster({
-        type: "error",
-        content:
-          "Card saved, but it couldn't be applied to some memberships. Please retry.",
-      });
-    } else {
-      toaster({ type: "success", content: "Card updated." });
-    }
+    toaster(cardUpdateToast(res.value));
     router.refresh();
   };
 
