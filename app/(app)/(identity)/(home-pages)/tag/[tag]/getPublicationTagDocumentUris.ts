@@ -2,7 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
 import { pool } from "supabase/pool";
 import { TRENDING_RANK } from "src/utils/trendingRank";
-import { publicationUriVariants } from "src/utils/uriHelpers";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 
 export async function getPublicationTagDocumentUris(
   tag: string,

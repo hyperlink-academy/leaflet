@@ -1,9 +1,7 @@
 import { cache } from "react";
 import { supabaseServerClient } from "supabase/serverClient";
-import {
-  documentUriFilter,
-  publicationUriVariants,
-} from "src/utils/uriHelpers";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
+import { documentUriFilter } from "src/utils/uriHelpers";
 
 /**
  * Resolves the trailing segment of a publication post URL to a documents

@@ -3,7 +3,7 @@ import { AtUri } from "@atproto/syntax";
 import { supabaseServerClient } from "supabase/serverClient";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { adjacentPosts, sortPostsForPrevNext } from "src/utils/prevNextPosts";
-import { publicationUriVariants } from "src/utils/uriHelpers";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 import { standardPublicationUri } from "src/utils/standardPublicationUri";
 import { publicationPostsCacheTag } from "src/utils/publicationPrevNextPosts";
 
