@@ -103,7 +103,7 @@ describe("relinking", () => {
 
 test("subscriptions we have no row for are left out", () => {
   const document = {
-    uri: "at://did:plc:me/site.standard.document/1",
+    uri: "at://did:plc:owner/site.standard.document/1",
     value: { site: LEGACY },
   };
   const planned = planLinkRepairs(
@@ -117,4 +117,16 @@ test("subscriptions we have no row for are left out", () => {
   const { repairs, notSubscribed } = splitUnsubscribed(planned, new Set());
   expect(repairs.map((r) => r.uri)).toEqual([document.uri]);
   expect(notSubscribed).toHaveLength(2);
+});
+
+test("posts and recommendations for someone else's publication are left out", () => {
+  const me = "at://did:plc:me";
+  const foreign = [
+    { uri: `${me}/site.standard.document/1`, value: { site: LEGACY } },
+    {
+      uri: `${me}/pub.leaflet.graph.recommendations/1`,
+      value: { publication: LEGACY, recommendations: [] },
+    },
+  ];
+  expect(planLinkRepairs(foreign, migrated)).toEqual([]);
 });

@@ -14,6 +14,7 @@ import { pool } from "supabase/pool";
 import { setNeedsStandardSiteMigration } from "src/utils/identityMetadata";
 import { autoRepairEnabled } from "src/publicationLinkRepair/autoRepair";
 import { findAccountsLinkingTo } from "src/publicationLinkRepair/lookup";
+import { replaceWithMigratedCopy } from "src/subscriptions/indexSubscription";
 import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
 import {
@@ -561,6 +562,11 @@ export const migrate_user_to_standard = inngest.createFunction(
             sub.publication,
             supabaseServerClient,
           );
+          const copyUri = AtUri.make(
+            did,
+            "site.standard.graph.subscription",
+            rkey,
+          ).toString();
           if (publication !== sub.publication) {
             // Already subscribed to the migrated publication by another record.
             const { data: other, error } = await supabaseServerClient
@@ -573,12 +579,24 @@ export const migrate_user_to_standard = inngest.createFunction(
               throw new Error(
                 `Failed to look up subscription: ${error.message}`,
               );
-            if (other)
+            if (other) {
+              // Indexed from the firehose before an earlier attempt finished.
+              if (other.uri === copyUri)
+                await replaceWithMigratedCopy(supabaseServerClient, {
+                  original: sub.uri,
+                  copy: copyUri,
+                  publication,
+                  record: {
+                    $type: "site.standard.graph.subscription",
+                    publication,
+                  },
+                });
               return {
                 success: true as const,
                 oldUri: sub.uri,
                 newUri: other.uri,
               };
+            }
           }
           const newRecord: SiteStandardGraphSubscription.Record = {
             $type: "site.standard.graph.subscription",
@@ -597,21 +615,19 @@ export const migrate_user_to_standard = inngest.createFunction(
           const newUri = putResult.data.uri;
 
           // DB write
-          const { error: dbError } = await supabaseServerClient
-            .from("publication_subscriptions")
-            .update({
-              uri: newUri,
+          try {
+            await replaceWithMigratedCopy(supabaseServerClient, {
+              original: sub.uri,
+              copy: newUri,
               publication,
               record: newRecord as Json,
-            })
-            .eq("uri", sub.uri);
-
-          if (dbError) {
+            });
+          } catch (e) {
             return {
               success: false as const,
               oldUri: sub.uri,
               newUri,
-              error: dbError.message,
+              error: e instanceof Error ? e.message : String(e),
             };
           }
           return { success: true as const, oldUri: sub.uri, newUri };

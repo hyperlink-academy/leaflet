@@ -11,6 +11,8 @@ const store = vi.hoisted(() => {
     tables: {} as Record<string, Row[]>,
     lookupError: null as { message: string } | null,
     failWrites: false,
+    failDeletes: false,
+    failAfterConflict: false,
   };
   const DUPLICATE = { message: "duplicate key", code: "23505" };
   function from(table: string) {
@@ -28,13 +30,17 @@ const store = vi.hoisted(() => {
       );
     const run = (): Result => {
       const matches = rows().filter((r) => filters.every((f) => f(r)));
+      if (op === "delete" && matches.length > 0 && state.failDeletes)
+        return { data: null, error: { message: "write failed" } };
       if (op === "delete")
         state.tables[table] = rows().filter((r) => !matches.includes(r));
       if (op === "update") {
         if (matches.length > 0 && state.failWrites)
           return { data: null, error: { message: "write failed" } };
-        if (matches.some((r) => conflicts({ ...r, ...patch }, r)))
+        if (matches.some((r) => conflicts({ ...r, ...patch }, r))) {
+          if (state.failAfterConflict) state.failWrites = true;
           return { data: null, error: DUPLICATE };
+        }
         for (const r of matches) Object.assign(r, patch);
       }
       return { data: matches, error: null };
@@ -66,7 +72,7 @@ const store = vi.hoisted(() => {
       maybeSingle: async () =>
         table === "publications" && state.lookupError
           ? { data: null, error: state.lookupError }
-          : { data: run().data![0] ?? null, error: null },
+          : { data: structuredClone(run().data![0] ?? null), error: null },
       then: (resolve: (v: Result) => unknown) => resolve(run()),
       insert: async (row: Row) => write(row, false),
       upsert: async (row: Row) => write(row, true),
@@ -116,12 +122,14 @@ import {
 import {
   indexSubscription,
   removeIndexedSubscription,
+  replaceWithMigratedCopy,
 } from "./indexSubscription";
 import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 const READER = "did:plc:reader";
 const LEGACY = "at://did:plc:owner/pub.leaflet.publication/3abc";
 const STANDARD = "at://did:plc:owner/site.standard.publication/3abc";
+const OTHER = "at://did:plc:other/site.standard.publication/3xyz";
 const SUB = `at://${READER}/site.standard.graph.subscription/3sub`;
 
 const subs = () => store.state.tables.publication_subscriptions as Row[];
@@ -142,8 +150,10 @@ const index = (publication: string, uri = SUB) =>
 beforeEach(() => {
   store.state.lookupError = null;
   store.state.failWrites = false;
+  store.state.failDeletes = false;
+  store.state.failAfterConflict = false;
   store.state.tables = {
-    publications: [{ uri: LEGACY }, { uri: STANDARD }],
+    publications: [{ uri: LEGACY }, { uri: STANDARD }, { uri: OTHER }],
     publication_subscriptions: [],
   };
   vi.clearAllMocks();
@@ -292,5 +302,92 @@ describe("indexing from the firehose", () => {
       await removeIndexedSubscription(store.client as never, original);
       expect(subs()).toHaveLength(1);
     });
+
+    test.each([
+      [OLD, NEW],
+      [NEW, OLD],
+    ])(
+      "repointing %s leaves %s under the migrated uri",
+      async (moved, left) => {
+        await index(LEGACY, OLD);
+        await index(STANDARD, NEW);
+        await index(OTHER, moved);
+        expect(
+          Object.fromEntries(subs().map((r) => [r.uri, r.publication])),
+        ).toEqual({ [moved]: OTHER, [left]: STANDARD });
+      },
+    );
+
+    test("records that swap which uri they name both keep a row", async () => {
+      await index(LEGACY, OLD);
+      await index(STANDARD, NEW);
+      await index(LEGACY, NEW);
+      await index(STANDARD, OLD);
+      expect(
+        subs()
+          .map((r) => r.uri)
+          .sort(),
+      ).toEqual([OLD, NEW].sort());
+      expect(new Set(subs().map((r) => r.publication))).toEqual(
+        new Set([LEGACY, STANDARD]),
+      );
+    });
+  });
+
+  describe("moving to a publication another record holds", () => {
+    const HOLDER = `${SUB}2`;
+    beforeEach(() => {
+      store.state.tables.publication_subscriptions = [
+        row(OTHER),
+        row(STANDARD, HOLDER),
+      ];
+    });
+
+    test("leaves the account's one subscription to it", async () => {
+      await index(STANDARD);
+      expect(subs()).toEqual([row(STANDARD, HOLDER)]);
+    });
+
+    test("a failed delete keeps every row", async () => {
+      store.state.failDeletes = true;
+      await expect(index(STANDARD)).rejects.toThrow("write failed");
+      expect(subs()).toHaveLength(2);
+    });
+
+    test("a failure after the conflict keeps the subscription", async () => {
+      const original = SUB.replace("site.standard.graph", "pub.leaflet.graph");
+      store.state.tables.publication_subscriptions = [
+        row(OTHER),
+        row(STANDARD, original),
+      ];
+      store.state.failAfterConflict = true;
+      await expect(index(STANDARD)).rejects.toThrow("take over failed");
+      expect(subs()).toEqual([row(STANDARD, original)]);
+      store.state.failAfterConflict = store.state.failWrites = false;
+      await index(STANDARD);
+      expect(subs()).toMatchObject([{ uri: SUB, publication: STANDARD }]);
+    });
+  });
+});
+
+describe("migrating a pub.leaflet record", () => {
+  const original = SUB.replace("site.standard.graph", "pub.leaflet.graph");
+  const migrate = () =>
+    replaceWithMigratedCopy(store.client as never, {
+      original,
+      copy: SUB,
+      publication: STANDARD,
+      record: { publication: STANDARD },
+    });
+
+  test.each([
+    ["before", [() => index(STANDARD), migrate]],
+    ["after", [migrate, () => index(STANDARD)]],
+  ])("the copy's firehose event arriving %s it", async (_, steps) => {
+    store.state.tables.publication_subscriptions = [row(LEGACY, original)];
+    for (const step of steps) await step();
+    await migrate();
+    expect(subs()).toMatchObject([{ uri: SUB, publication: STANDARD }]);
+    expect(subs()).toHaveLength(1);
   });
 });

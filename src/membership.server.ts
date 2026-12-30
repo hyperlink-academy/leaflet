@@ -3,7 +3,7 @@ import { v7 } from "uuid";
 import { getStripe } from "stripe/client";
 import { supabaseServerClient } from "supabase/serverClient";
 import { publicationUriVariants } from "src/utils/publicationUriVariants";
-import { isActiveMembership } from "src/membership";
+import { pickActiveMembership } from "src/membership";
 import {
   type Notification,
   pingIdentityToUpdateNotification,
@@ -146,17 +146,17 @@ export async function getReaderMemberships(
     .eq("identity_id", identityId);
 }
 
-// The one that counts for access: an active membership if there is one, else
-// the one under the uri asked about.
+// The one to show and act on: an active membership if there is one, carrying
+// every active tier for access checks, else the one under the uri asked about.
 export async function getReaderMembership(
   publicationUri: string,
   identityId: string,
 ) {
   const { data } = await getReaderMemberships(publicationUri, identityId);
+  const inactive =
+    data?.find((m) => m.publication === publicationUri) ?? data?.[0];
   return (
-    data?.find((m) => isActiveMembership(m)) ??
-    data?.find((m) => m.publication === publicationUri) ??
-    data?.[0] ??
-    null
+    pickActiveMembership(data ?? [], publicationUri) ??
+    (inactive ? { ...inactive, activeTiers: [] } : null)
   );
 }

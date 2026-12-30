@@ -97,6 +97,7 @@ export const repair_publication_links = inngest.createFunction(
     const outcomes: Partial<Record<RepairOutcome, number>> =
       notSubscribed.length > 0 ? { not_subscribed: notSubscribed.length } : {};
     const failed: { uri: string; error: string }[] = [];
+    let signedOut = false;
     for (const repair of repairs) {
       try {
         const result = await step.run(`repair-${repair.uri}`, () =>
@@ -132,19 +133,8 @@ export const repair_publication_links = inngest.createFunction(
           }),
         );
         if (result === "signed_out") {
-          const pending = await step.run("repair-at-next-sign-in", () =>
-            addPendingLinkRepair(drizzle(pool), did, publications),
-          );
-          return {
-            did,
-            dryRun,
-            // Without an identity there's nothing to resume from at sign-in.
-            status: pending
-              ? ("needs_sign_in" as const)
-              : ("no_identity" as const),
-            outcomes,
-            failed,
-          };
+          signedOut = true;
+          break;
         }
         outcomes[result] = (outcomes[result] ?? 0) + 1;
         if (
@@ -162,11 +152,26 @@ export const repair_publication_links = inngest.createFunction(
       }
     }
 
+    const pending =
+      signedOut &&
+      (await step.run("repair-at-next-sign-in", () =>
+        addPendingLinkRepair(drizzle(pool), did, publications),
+      ));
     // Everything that failed is still in the next plan.
     if (failed.length > 0)
       throw new NonRetriableError(
-        `${failed.length} of ${repairs.length} repairs failed for ${did}: ${JSON.stringify(failed)}`,
+        `${failed.length} of ${repairs.length} repairs failed for ${did}${
+          signedOut ? ", which also needs to sign in" : ""
+        }: ${JSON.stringify({ failed, outcomes })}`,
       );
+    if (signedOut)
+      return {
+        did,
+        dryRun,
+        // Without an identity there's nothing to resume from at sign-in.
+        status: pending ? ("needs_sign_in" as const) : ("no_identity" as const),
+        outcomes,
+      };
     await step.run("clear-pending", () =>
       clearPendingLinkRepair(drizzle(pool), did, publications),
     );

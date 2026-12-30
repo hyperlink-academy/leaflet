@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AtUri } from "@atproto/syntax";
-import { and, eq, inArray, like } from "drizzle-orm";
+import { and, eq, inArray, like, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import {
   documents,
@@ -18,6 +18,7 @@ import {
   clearPendingLinkRepair,
   setNeedsStandardSiteMigration,
 } from "src/utils/identityMetadata";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { applyLinkRepair } from "./apply";
 
@@ -50,13 +51,21 @@ class FakeRepo {
 
   put(uri: string, value: any) {
     this.commit++;
-    this.records.set(uri, { cid: `cid${this.commit}`, value });
+    this.records.set(uri, {
+      cid: `cid${this.commit}`,
+      value: { $type: new AtUri(uri).collection, ...value },
+    });
   }
   latestCommit = async () => {
     const commit = String(this.commit);
     return commit;
   };
-  private check(uri: string, swapRecord?: string, swapCommit?: string) {
+  // Runs once, after the repair's own reads and database work.
+  beforeWrite: (() => unknown) | null = null;
+  private async check(uri: string, swapRecord?: string, swapCommit?: string) {
+    const hook = this.beforeWrite;
+    this.beforeWrite = null;
+    await hook?.();
     if (this.failWrites) throw new Error("PDS down");
     if (
       (swapRecord && this.records.get(uri)?.cid !== swapRecord) ||
@@ -83,12 +92,12 @@ class FakeRepo {
           },
           putRecord: async (p: any) => {
             const uri = AtUri.make(p.repo, p.collection, p.rkey).toString();
-            this.check(uri, p.swapRecord, p.swapCommit);
+            await this.check(uri, p.swapRecord, p.swapCommit);
             this.put(uri, p.record);
           },
           deleteRecord: async (p: any) => {
             const uri = AtUri.make(p.repo, p.collection, p.rkey).toString();
-            this.check(uri, p.swapRecord, p.swapCommit);
+            await this.check(uri, p.swapRecord, p.swapCommit);
             this.commit++;
             this.records.delete(uri);
           },
@@ -204,19 +213,58 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
     expect(repo.records.size).toBe(2);
   });
 
-  test("keeps a duplicate when the kept record goes mid-repair", async () => {
-    repo.put(sub("old"), { publication: LEGACY });
-    repo.put(sub("new"), { publication: STANDARD });
-    await subscribeRow("new", STANDARD);
-    const { agent } = repo;
-    const deleteRecord = agent.com.atproto.repo.deleteRecord;
-    agent.com.atproto.repo.deleteRecord = (async (p: any) => {
+  describe("when the kept record goes mid-repair", () => {
+    const deleteKept = async (indexed: boolean) => {
       repo.commit++;
       repo.records.delete(sub("new"));
-      return deleteRecord(p);
-    }) as unknown as typeof deleteRecord;
-    await expect(dedupe()).rejects.toThrow("InvalidSwap");
-    expect([...repo.records.keys()]).toEqual([sub("old")]);
+      if (indexed)
+        await db
+          .delete(publication_subscriptions)
+          .where(eq(publication_subscriptions.uri, sub("new")));
+    };
+    beforeEach(async () => {
+      repo.put(sub("old"), { publication: LEGACY });
+      repo.put(sub("new"), { publication: STANDARD });
+    });
+
+    test.each([true, false])(
+      "the duplicate and its row survive (deletion indexed: %s)",
+      async (indexed) => {
+        await subscribeRow("new", STANDARD);
+        repo.beforeWrite = () => deleteKept(indexed);
+        await expect(dedupe()).rejects.toThrow("InvalidSwap");
+        expect([...repo.records.keys()]).toEqual([sub("old")]);
+        expect(await dedupe()).toBe("changed");
+        expect(await subscriptionRows()).toEqual([
+          { uri: sub("old"), publication: STANDARD },
+        ]);
+        expect(await update(sub("old"))).toBe("repaired");
+      },
+    );
+
+    test("no row is left for it if the appview had already dropped it", async () => {
+      await subscribeRow("old", STANDARD);
+      repo.beforeWrite = () => deleteKept(false);
+      await expect(dedupe()).rejects.toThrow("InvalidSwap");
+      expect(await subscriptionRows()).toHaveLength(2);
+      expect(await dedupe()).toBe("changed");
+      expect(await subscriptionRows()).toEqual([
+        { uri: sub("old"), publication: STANDARD },
+      ]);
+    });
+
+    test("an unsubscribe of both stays unsubscribed", async () => {
+      await subscribeRow("new", STANDARD);
+      repo.beforeWrite = async () => {
+        await deleteKept(false);
+        await db
+          .delete(publication_subscriptions)
+          .where(eq(publication_subscriptions.identity, did));
+      };
+      await expect(dedupe()).rejects.toThrow("InvalidSwap");
+      expect(await dedupe()).toBe("changed");
+      expect(await subscriptionRows()).toEqual([]);
+    });
   });
 
   test("won't write without a cid to guard with", async () => {
@@ -229,8 +277,9 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
 
   describe("posts", () => {
     const uri = () => `at://${did}/site.standard.document/d`;
+    const post = { title: "t", publishedAt: "2026-01-01T00:00:00.000Z" };
     const seed = async (members_only: boolean, blocks: unknown[] = []) => {
-      repo.put(uri(), { site: LEGACY, title: "t", content: { pages: [] } });
+      repo.put(uri(), { ...post, site: LEGACY });
       await db.insert(documents).values({
         uri: uri(),
         data: { site: LEGACY, title: "t", content: { pages: [{ blocks }] } },
@@ -288,9 +337,93 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
     });
 
     test("we have no copy of are left alone", async () => {
-      repo.put(uri(), { site: LEGACY });
+      repo.put(uri(), { ...post, site: LEGACY });
       expect(await update(uri())).toBe("not_indexed");
       expect(repo.records.get(uri())?.value.site).toBe(LEGACY);
+    });
+
+    describe("moved to another publication mid-repair", () => {
+      const elsewhere = () => `at://${did}/site.standard.publication/q`;
+      const editRecord = () => repo.put(uri(), { ...post, site: elsewhere() });
+      const indexEdit = async (withData: boolean) => {
+        if (withData)
+          await db
+            .update(documents)
+            .set({ data: { ...post, site: elsewhere() } })
+            .where(eq(documents.uri, uri()));
+        await db
+          .insert(documents_in_publications)
+          .values({ document: uri(), publication: elsewhere() });
+        await db
+          .delete(documents_in_publications)
+          .where(
+            and(
+              eq(documents_in_publications.document, uri()),
+              ne(documents_in_publications.publication, elsewhere()),
+            ),
+          );
+      };
+      const settled = () => [{ publication: elsewhere(), members_only: false }];
+      beforeEach(async () => {
+        await seed(false);
+        await db
+          .insert(publications)
+          .values({ uri: elsewhere(), name: "q", identity_did: did });
+      });
+
+      test.each([true, false])(
+        "indexed before our rows change (post data updated: %s)",
+        async (withData) => {
+          await indexEdit(withData);
+          expect(await update(uri())).toBe("changed");
+          expect(await memberships()).toEqual(settled());
+        },
+      );
+
+      test("indexed after our rows change", async () => {
+        repo.beforeWrite = async () => {
+          editRecord();
+          await indexEdit(true);
+        };
+        await expect(update(uri())).rejects.toThrow("InvalidSwap");
+        expect(await update(uri())).toBe("changed");
+        expect(await memberships()).toEqual(settled());
+      });
+
+      test("a membership we added is taken back", async () => {
+        repo.beforeWrite = editRecord;
+        await expect(update(uri())).rejects.toThrow("InvalidSwap");
+        await db
+          .insert(documents_in_publications)
+          .values({ document: uri(), publication: elsewhere() });
+        expect(await update(uri())).toBe("changed");
+        expect(await memberships()).toEqual(settled());
+      });
+    });
+
+    test("naming someone else's publication get no membership", async () => {
+      const foreign = "at://did:plc:x/pub.leaflet.publication/p";
+      repo.put(uri(), { ...post, site: foreign });
+      await db
+        .insert(documents)
+        .values({ uri: uri(), data: { ...post, site: foreign } });
+      expect(
+        await run({
+          action: "update",
+          uri: uri(),
+          links: { [foreign]: standardPublicationUri(foreign) },
+        }),
+      ).toBe("invalid");
+      expect(await memberships()).toEqual([]);
+    });
+
+    test("the appview would reject are left alone", async () => {
+      await seed(false);
+      repo.put(uri(), { site: LEGACY });
+      expect(await update(uri())).toBe("invalid");
+      expect(await memberships()).toEqual([
+        { publication: LEGACY, members_only: false },
+      ]);
     });
   });
 
@@ -317,6 +450,39 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
     expect(rows).toMatchObject([
       { publication: STANDARD, recommendation: other },
     ]);
+  });
+
+  describe("recommendations", () => {
+    const uri = () => `at://${did}/pub.leaflet.graph.recommendations/p`;
+    const [a, b] = ["a", "b"].map(
+      (rkey) => `at://did:plc:x/site.standard.publication/${rkey}`,
+    );
+    const edges = () =>
+      db
+        .select({
+          publication: publication_recommendations.publication,
+          recommendation: publication_recommendations.recommendation,
+        })
+        .from(publication_recommendations)
+        .where(eq(publication_recommendations.uri, uri()));
+
+    test("match the newer record after an edit mid-repair", async () => {
+      repo.put(uri(), { publication: LEGACY, recommendations: [a] });
+      repo.beforeWrite = () =>
+        repo.put(uri(), { publication: STANDARD, recommendations: [b] });
+      await expect(update(uri())).rejects.toThrow("InvalidSwap");
+      expect(await update(uri())).toBe("changed");
+      expect(await edges()).toEqual([
+        { publication: STANDARD, recommendation: b },
+      ]);
+    });
+
+    test("made for someone else's publication are left alone", async () => {
+      const foreign = "at://did:plc:x/site.standard.publication/p";
+      repo.put(uri(), { publication: foreign, recommendations: [LEGACY] });
+      expect(await update(uri())).toBe("invalid");
+      expect(await edges()).toEqual([]);
+    });
   });
 
   test("keeps concurrent metadata changes apart", async () => {

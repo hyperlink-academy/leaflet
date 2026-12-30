@@ -58,6 +58,20 @@ export function legacyPublicationRefs(records: RepoRecord[]): string[] {
   ];
 }
 
+// Posts and recommendations count only for publications in their author's own
+// repo, as the appview has it. Anyone can subscribe to anything.
+export function namesOwnPublication({ uri, value }: RepoRecord): boolean {
+  const { host, collection } = new AtUri(uri);
+  if (collection === "site.standard.graph.subscription") return true;
+  const publication =
+    collection === "site.standard.document" ? value.site : value.publication;
+  return (
+    typeof publication === "string" &&
+    publication.startsWith("at://") &&
+    new AtUri(publication).host === host
+  );
+}
+
 // `migrated` holds the legacy uris whose site.standard publication exists;
 // links to anything else are left alone.
 export function planLinkRepairs(
@@ -79,7 +93,7 @@ export function planLinkRepairs(
 
   for (const record of ordered) {
     const stale = publicationRefs(record).filter((r) => migrated.has(r));
-    if (stale.length === 0) continue;
+    if (stale.length === 0 || !namesOwnPublication(record)) continue;
     if (isSubscription(record)) {
       const publication = standardPublicationUri(stale[0]);
       const keep = subscriptionFor.get(publication);

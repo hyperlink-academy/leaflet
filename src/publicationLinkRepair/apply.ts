@@ -1,12 +1,24 @@
 import { AtUri } from "@atproto/syntax";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { AtpBaseClient } from "lexicons/api";
-import { replaceRecommendationRows } from "src/utils/writeRecommendations";
-import { relinkRecord, type LinkRepair, type RepoRecord } from "./plan";
 import {
-  mergeSubscriptionRows,
+  type AtpBaseClient,
+  PubLeafletGraphRecommendations,
+  SiteStandardDocument,
+  SiteStandardGraphSubscription,
+} from "lexicons/api";
+import { replaceRecommendationRows } from "src/utils/writeRecommendations";
+import {
+  namesOwnPublication,
+  relinkRecord,
+  type LinkRepair,
+  type RepoRecord,
+} from "./plan";
+import {
+  dropSubscriptionRows,
   moveDocumentRows,
   moveSubscriptionRow,
+  pairSubscriptionRows,
+  removeDocumentMembership,
 } from "./tables";
 
 export type RepairOutcome =
@@ -18,7 +30,9 @@ export type RepairOutcome =
   // reach the PDS. Left alone, see ./tables.
   | "not_subscribed"
   // A post we have no copy of.
-  | "not_indexed";
+  | "not_indexed"
+  // A record the appview wouldn't index.
+  | "invalid";
 
 export type RepairContext = {
   agent: AtpBaseClient;
@@ -78,14 +92,30 @@ async function deleteDuplicate(
     getRecord(agent, repair.keep),
   ]);
   if (
-    kept?.value.publication !== repair.publication ||
-    duplicate?.value.publication !== repair.legacy
-  )
+    !duplicate ||
+    !kept ||
+    kept.value.publication !== repair.publication ||
+    duplicate.value.publication !== repair.legacy
+  ) {
+    const namesIt = (record: RepoRecord | null) =>
+      record?.value.publication === repair.publication ||
+      record?.value.publication === repair.legacy;
+    await dropSubscriptionRows(db, {
+      did: repo,
+      publication: repair.publication,
+      gone: [
+        ...(namesIt(duplicate) ? [] : [repair.uri]),
+        ...(namesIt(kept) ? [] : [repair.keep]),
+      ],
+    });
     return "changed";
+  }
+  if (!isIndexable(duplicate) || !isIndexable(kept)) return "invalid";
 
-  const subscribed = await mergeSubscriptionRows(db, {
+  const subscribed = await pairSubscriptionRows(db, {
     did: repo,
     duplicate: repair.uri,
+    legacy: repair.legacy,
     keep: repair.keep,
     publication: repair.publication,
   });
@@ -97,6 +127,11 @@ async function deleteDuplicate(
     swapRecord: duplicate.cid,
     swapCommit,
   });
+  await dropSubscriptionRows(db, {
+    did: repo,
+    publication: repair.publication,
+    gone: [repair.uri],
+  });
   return "deleted";
 }
 
@@ -107,7 +142,11 @@ async function updateLinks(
   const { host: repo, collection, rkey } = new AtUri(repair.uri);
   const current = await getRecord(agent, repair.uri);
   const relinked = current && relinkRecord(current, repair.links);
-  if (!current || !relinked) return "changed";
+  if (!current || !relinked) {
+    if (current) await matchRowsToRecord(db, current, repair.links);
+    return "changed";
+  }
+  if (!isIndexable({ uri: repair.uri, value: relinked })) return "invalid";
 
   switch (collection) {
     case "site.standard.graph.subscription": {
@@ -120,11 +159,11 @@ async function updateLinks(
       break;
     }
     case "site.standard.document": {
-      const indexed = await moveDocumentRows(db, {
+      const result = await moveDocumentRows(db, {
         uri: repair.uri,
         legacySite: current.value.site as string,
       });
-      if (!indexed) return "not_indexed";
+      if (result !== "moved") return result;
       break;
     }
     case "pub.leaflet.graph.recommendations":
@@ -145,4 +184,48 @@ async function updateLinks(
     validate: false,
   });
   return "repaired";
+}
+
+// For a record edited while it was being repaired: an earlier attempt can have
+// moved our rows after the appview had already handled the edit.
+async function matchRowsToRecord(
+  db: NodePgDatabase,
+  record: RepoRecord,
+  links: Record<string, string>,
+): Promise<void> {
+  const { uri, value } = record;
+  switch (new AtUri(uri).collection) {
+    case "site.standard.document":
+      for (const publication of Object.values(links))
+        if (value.site !== publication)
+          await removeDocumentMembership(db, { uri, publication });
+      break;
+    case "pub.leaflet.graph.recommendations":
+      if (isIndexable(record))
+        await replaceRecommendationRows(
+          db,
+          uri,
+          value.publication as string,
+          [...new Set(value.recommendations as string[])].filter(
+            (r) => r !== value.publication,
+          ),
+        );
+  }
+}
+
+// Whether the appview would index the record. Our rows mustn't say more than
+// it would.
+function isIndexable(record: RepoRecord): boolean {
+  if (!namesOwnPublication(record)) return false;
+  const { value } = record;
+  switch (new AtUri(record.uri).collection) {
+    case "site.standard.graph.subscription":
+      return SiteStandardGraphSubscription.validateRecord(value).success;
+    case "site.standard.document":
+      return SiteStandardDocument.validateRecord(value).success;
+    case "pub.leaflet.graph.recommendations":
+      return PubLeafletGraphRecommendations.validateRecord(value).success;
+    default:
+      return false;
+  }
 }

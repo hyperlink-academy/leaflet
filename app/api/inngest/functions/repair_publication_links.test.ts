@@ -116,6 +116,20 @@ test("a signed-out account is left for its next sign-in", async () => {
   expect((await repair({ dryRun: false })).status).toBe("no_identity");
 });
 
+test("a failure isn't hidden by a sign-in that's needed later", async () => {
+  vi.mocked(applyLinkRepair).mockRejectedValueOnce(new Error("PDS down"));
+  vi.mocked(restoreOAuthSession)
+    .mockResolvedValueOnce({
+      ok: true,
+      value: { fetchHandler: () => {} },
+    } as never)
+    .mockResolvedValue({ ok: false } as never);
+  await expect(repair({ dryRun: false })).rejects.toThrow(
+    /1 of 2.*needs to sign in.*PDS down/,
+  );
+  expect(addPendingLinkRepair).toHaveBeenCalled();
+});
+
 test("a batch reports each account, failures included", async () => {
   step.invoke
     .mockResolvedValueOnce({ status: "done", outcomes: { repaired: 2 } })
