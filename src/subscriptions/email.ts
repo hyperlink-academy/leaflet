@@ -6,6 +6,7 @@ import {
   deleteSuppression,
 } from "src/utils/postmarkSuppressions";
 import { Ok, Err, type Result } from "src/result";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 import { queueOnSubscribeEmail } from "src/emailPosts/onSubscribe";
 import {
   subscriptionSourceProperties,
@@ -162,7 +163,7 @@ export async function disableEmailSubscription(
     const { data, error } = await supabaseServerClient
       .from("publication_email_subscribers")
       .select("id, state")
-      .eq("publication", publicationUri)
+      .in("publication", publicationUriVariants(publicationUri))
       .eq("identity_id", identity.id);
     if (error) {
       console.error("[disableEmailSubscription] read failed:", error);

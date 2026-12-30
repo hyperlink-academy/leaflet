@@ -25,8 +25,8 @@ export async function findMigrated(legacyUris: string[]): Promise<Set<string>> {
 }
 
 // Accounts whose subscriptions or recommendations name a just-migrated
-// publication. By now our subscription rows carry the migrated uri, but the
-// subscribers' own records may not.
+// publication. Our subscription rows mostly carry the migrated uri by now, but
+// the subscribers' own records may not.
 export async function findAccountsLinkingTo(
   publicationUriMap: Record<string, string>,
   ownerDid: string,
@@ -38,7 +38,7 @@ export async function findAccountsLinkingTo(
       const { data, error } = await supabaseServerClient
         .from("publication_subscriptions")
         .select("identity")
-        .eq("publication", migratedUri)
+        .in("publication", [migratedUri, legacyUri])
         .order("identity")
         .range(from, from + PAGE - 1);
       if (error)

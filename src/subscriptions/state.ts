@@ -42,11 +42,11 @@ export function deriveSubscriptionState(
     uris.includes(s.publication),
   );
   const emailEnabled = (rows.emailSubscribers ?? []).some(
-    (s) => s.publication === publicationUri && s.state === "confirmed",
+    (s) => uris.includes(s.publication) && s.state === "confirmed",
   );
   const paidMembership =
     (rows.memberships ?? []).find(
-      (m) => m.publication === publicationUri && isActiveMembership(m),
+      (m) => uris.includes(m.publication) && isActiveMembership(m),
     ) ?? null;
   const subscribed = atprotoSubscribed || emailEnabled || !!paidMembership;
   return {

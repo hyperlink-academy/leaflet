@@ -29,7 +29,8 @@ function setLocalEmailState(
   state: "confirmed" | "unsubscribed",
 ) {
   const rows = (draft.publication_email_subscribers ??= []);
-  const existing = rows.filter((r) => r.publication === publicationUri);
+  const uris = publicationUriVariants(publicationUri);
+  const existing = rows.filter((r) => uris.includes(r.publication));
   if (existing.length === 0) {
     if (state === "confirmed")
       rows.push({
@@ -78,7 +79,7 @@ export function markLocallyUnsubscribed(publicationUri: string) {
       if (uris.includes(subs[i].publication)) subs.splice(i, 1);
     setLocalEmailState(draft, publicationUri, "unsubscribed");
     for (const m of draft.publication_memberships ?? [])
-      if (m.publication === publicationUri) m.status = "canceled";
+      if (uris.includes(m.publication)) m.status = "canceled";
   });
 }
 

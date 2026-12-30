@@ -82,6 +82,7 @@ async function publicationMembership(
   if (publicationError) throw publicationError;
   const publication = inPublication?.[0]?.publication;
   if (!publication) return null;
+  const publicationUris = publicationUriVariants(publication);
   const { data: identities, error } = await supabase
     .from("identities")
     .select(
@@ -90,12 +91,9 @@ async function publicationMembership(
        publication_memberships(publication, tier, status, current_period_end)`,
     )
     .eq("atp_did", did)
-    .in(
-      "publication_subscriptions.publication",
-      publicationUriVariants(publication),
-    )
-    .eq("publication_email_subscribers.publication", publication)
-    .eq("publication_memberships.publication", publication);
+    .in("publication_subscriptions.publication", publicationUris)
+    .in("publication_email_subscribers.publication", publicationUris)
+    .in("publication_memberships.publication", publicationUris);
   if (error) throw error;
   const memberships = (identities ?? []).map(
     (identity) =>

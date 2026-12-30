@@ -20,7 +20,7 @@ import { publicationUriVariants } from "src/utils/publicationUriVariants";
 // Writes the subscription record to the DID's PDS, mirrors it into
 // publication_subscriptions, and notifies the publication owner. Idempotent:
 // an existing row short-circuits to Ok(null), so no caller has to check first.
-// Throws on a failed PDS write — subscribeToPublication surfaces that to the
+// Throws on a failed lookup or PDS write — subscribeToPublication surfaces that to the
 // reader; publishAtprotoSubscriptionForDid is the best-effort wrapper.
 export async function createAtprotoSubscription(
   atp_did: string,
@@ -30,13 +30,18 @@ export async function createAtprotoSubscription(
     publicationUri,
     supabaseServerClient,
   );
-  let { data: existingSubscription } = await supabaseServerClient
-    .from("publication_subscriptions")
-    .select("uri")
-    .eq("identity", atp_did)
-    .eq("publication", publication)
-    .maybeSingle();
-  if (existingSubscription) return Ok(null);
+  let { data: existingSubscriptions, error: existingError } =
+    await supabaseServerClient
+      .from("publication_subscriptions")
+      .select("uri")
+      .eq("identity", atp_did)
+      .in("publication", publicationUriVariants(publication))
+      .limit(1);
+  if (existingError)
+    throw new Error(
+      `Failed to look up existing subscription: ${existingError.message}`,
+    );
+  if (existingSubscriptions?.length) return Ok(null);
 
   const sessionResult = await restoreOAuthSession(atp_did);
   if (!sessionResult.ok) return Err(sessionResult.error);
