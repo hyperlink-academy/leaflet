@@ -12,10 +12,7 @@ export function matchesConfirmationCode(stored: string, submitted: string) {
   return stored === submitted.trim().toUpperCase();
 }
 
-export type ConfirmationError =
-  | "invalid_code"
-  | "email_send_failed"
-  | "database_error";
+export type ConfirmationError = "email_send_failed" | "database_error";
 
 export async function sendConfirmationEmail(args: {
   to: string;

@@ -15,6 +15,7 @@ import {
   useNormalizedPublicationRecord,
   usePublicationData,
 } from "../PublicationSWRProvider";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 import { useToaster } from "components/Toast";
 import { SubscribePageLinkInput } from "./SubscribePageSettings";
 import {
@@ -303,9 +304,11 @@ function NewsletterOptions(props: {
                 content:
                   res.error === "invalid_code"
                     ? "That code didn't match. Try again."
-                    : res.error === "no_pending_verification"
-                      ? "No pending verification."
-                      : "Something went wrong. Try again.",
+                    : res.error === "code_expired"
+                      ? AUTH_CODE_ERROR_MESSAGES.code_expired
+                      : res.error === "no_pending_verification"
+                        ? "No pending verification."
+                        : "Something went wrong. Try again.",
               });
               return;
             }
@@ -321,7 +324,7 @@ function NewsletterOptions(props: {
 }
 
 // Saves the reply-to address (or clears it when blank). Once saved, an
-// unverified address swaps this for the button that reopens the code modal.
+// unverified address keeps the button, which sends a code and reopens the modal.
 function ReplyToButton(props: {
   publicationUri: string;
   replyToValue: string;
@@ -333,12 +336,7 @@ function ReplyToButton(props: {
   let toaster = useToaster();
   let [saving, setSaving] = useState(false);
 
-  if (!props.dirty)
-    return props.pendingVerification ? (
-      <ButtonPrimary compact onClick={props.openVerify} className="text-sm">
-        Verify
-      </ButtonPrimary>
-    ) : null;
+  if (!props.dirty && !props.pendingVerification) return null;
 
   return (
     <ButtonPrimary
@@ -375,7 +373,7 @@ function ReplyToButton(props: {
               res.error === "invalid_email"
                 ? "Please enter a valid email address."
                 : res.error === "email_send_failed"
-                  ? "We couldn't send the confirmation email."
+                  ? "We couldn't send the confirmation email. Wait a minute, then try again."
                   : "Something went wrong. Try again.",
           });
           return;
@@ -389,7 +387,7 @@ function ReplyToButton(props: {
         await props.mutate();
       }}
     >
-      {saving ? <DotLoader /> : "Save"}
+      {saving ? <DotLoader /> : props.dirty ? "Save" : "Verify"}
     </ButtonPrimary>
   );
 }

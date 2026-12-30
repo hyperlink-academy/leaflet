@@ -1,5 +1,6 @@
 "use server";
 
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { supabaseServerClient } from "supabase/serverClient";
 import { Tables, TablesInsert } from "supabase/database.types";
 import { AtUri } from "@atproto/syntax";
@@ -16,6 +17,7 @@ import {
   normalizeDocumentRecord,
   normalizePublicationRecord,
 } from "src/utils/normalizeRecords";
+import { normalizeDocumentPreview } from "src/membership";
 
 type NotificationRow = Tables<"notifications">;
 
@@ -131,9 +133,12 @@ async function hydrateCommentNotifications(notifications: NotificationRow[]) {
   const { data: comments } = await supabaseServerClient
     .from("comments_on_documents")
     .select(
-      "*, documents(*, documents_in_publications(publications(*)))",
+      `*, documents(*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS})))`,
     )
     .in("uri", commentUris);
+  // The rows ship whole, the parent comment's included.
+  for (const c of comments ?? [])
+    normalizeDocumentPreview(c.documents?.data, c.documents?.uri);
 
   const commenterDids = Array.from(
     new Set((comments ?? []).map((c) => new AtUri(c.uri).host)),
@@ -162,7 +167,7 @@ async function hydrateCommentNotifications(notifications: NotificationRow[]) {
         comment_uri: notification.data.comment_uri,
         parentData: parentRow ? attachProfile(parentRow) : undefined,
         commentData,
-        normalizedDocument: normalizeDocumentRecord(commentData.documents?.data, commentData.documents?.uri),
+        normalizedDocument: normalizeDocumentPreview(commentData.documents?.data, commentData.documents?.uri),
         normalizedPublication: normalizePublicationRecord(
           commentData.documents?.documents_in_publications[0]?.publications?.record,
         ),
@@ -193,7 +198,7 @@ async function hydrateSubscribeNotifications(notifications: NotificationRow[]) {
   );
   const { data: subscriptions } = await supabaseServerClient
     .from("publication_subscriptions")
-    .select("*, identities(atp_did), publications(*)")
+    .select(`*, identities(atp_did), publications(${PUBLIC_PUBLICATION_COLUMNS})`)
     .in("uri", subscriptionUris);
 
   const subscriberDids = Array.from(
@@ -253,7 +258,7 @@ async function hydrateQuoteNotifications(notifications: NotificationRow[]) {
 
   const { data: documents } = await supabaseServerClient
     .from("documents")
-    .select("*, documents_in_publications(publications(*))")
+    .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
     .in("uri", documentUris);
 
   return quoteNotifications
@@ -270,7 +275,7 @@ async function hydrateQuoteNotifications(notifications: NotificationRow[]) {
         document_uri: notification.data.document_uri,
         bskyPost,
         document,
-        normalizedDocument: normalizeDocumentRecord(document.data, document.uri),
+        normalizedDocument: normalizeDocumentPreview(document.data, document.uri),
         normalizedPublication: normalizePublicationRecord(
           document.documents_in_publications[0]?.publications?.record,
         ),
@@ -300,7 +305,7 @@ async function hydrateBskyPostEmbedNotifications(notifications: NotificationRow[
   const [{ data: documents }, { data: cachedBskyPosts }] = await Promise.all([
     supabaseServerClient
       .from("documents")
-      .select("*, documents_in_publications(publications(*))")
+      .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
       .in("uri", documentUris),
     supabaseServerClient
       .from("bsky_posts")
@@ -371,7 +376,7 @@ async function hydrateBskyPostEmbedNotifications(notifications: NotificationRow[
         document,
         documentCreatorHandle,
         bskyPostText,
-        normalizedDocument: normalizeDocumentRecord(document.data, document.uri),
+        normalizedDocument: normalizeDocumentPreview(document.data, document.uri),
         normalizedPublication: normalizePublicationRecord(
           document.documents_in_publications[0]?.publications?.record,
         ),
@@ -398,7 +403,7 @@ async function hydrateMentionNotifications(notifications: NotificationRow[]) {
   const documentUris = mentionNotifications.map((n) => n.data.document_uri);
   const { data: documents } = await supabaseServerClient
     .from("documents")
-    .select("*, documents_in_publications(publications(*))")
+    .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
     .in("uri", documentUris);
 
   // Extract unique DIDs from document URIs to resolve handles
@@ -440,7 +445,7 @@ async function hydrateMentionNotifications(notifications: NotificationRow[]) {
     mentionedDocumentUris.length > 0
       ? supabaseServerClient
           .from("documents")
-          .select("*, documents_in_publications(publications(*))")
+          .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
           .in("uri", mentionedDocumentUris)
       : Promise.resolve({ data: [] }),
   ]);
@@ -472,12 +477,12 @@ async function hydrateMentionNotifications(notifications: NotificationRow[]) {
         documentCreatorHandle,
         mentionedPublication,
         mentionedDocument: mentionedDoc,
-        normalizedDocument: normalizeDocumentRecord(document.data, document.uri),
+        normalizedDocument: normalizeDocumentPreview(document.data, document.uri),
         normalizedPublication: normalizePublicationRecord(
           document.documents_in_publications[0]?.publications?.record,
         ),
         normalizedMentionedPublication: normalizePublicationRecord(mentionedPublication?.record),
-        normalizedMentionedDocument: normalizeDocumentRecord(mentionedDoc?.data, mentionedDoc?.uri),
+        normalizedMentionedDocument: normalizeDocumentPreview(mentionedDoc?.data, mentionedDoc?.uri),
       };
     })
     .filter((n) => n !== null);
@@ -502,7 +507,7 @@ async function hydrateCommentMentionNotifications(notifications: NotificationRow
   const { data: comments } = await supabaseServerClient
     .from("comments_on_documents")
     .select(
-      "*, documents(*, documents_in_publications(publications(*)))",
+      `*, documents(*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS})))`,
     )
     .in("uri", commentUris);
 
@@ -548,7 +553,7 @@ async function hydrateCommentMentionNotifications(notifications: NotificationRow
     mentionedDocumentUris.length > 0
       ? supabaseServerClient
           .from("documents")
-          .select("*, documents_in_publications(publications(*))")
+          .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
           .in("uri", mentionedDocumentUris)
       : Promise.resolve({ data: [] }),
   ]);
@@ -584,12 +589,12 @@ async function hydrateCommentMentionNotifications(notifications: NotificationRow
         commenterHandle,
         mentionedPublication,
         mentionedDocument: mentionedDoc,
-        normalizedDocument: normalizeDocumentRecord(commentData.documents?.data, commentData.documents?.uri),
+        normalizedDocument: normalizeDocumentPreview(commentData.documents?.data, commentData.documents?.uri),
         normalizedPublication: normalizePublicationRecord(
           commentData.documents?.documents_in_publications[0]?.publications?.record,
         ),
         normalizedMentionedPublication: normalizePublicationRecord(mentionedPublication?.record),
-        normalizedMentionedDocument: normalizeDocumentRecord(mentionedDoc?.data, mentionedDoc?.uri),
+        normalizedMentionedDocument: normalizeDocumentPreview(mentionedDoc?.data, mentionedDoc?.uri),
       };
     })
     .filter((n) => n !== null);
@@ -620,7 +625,7 @@ async function hydrateRecommendNotifications(notifications: NotificationRow[]) {
       .in("uri", recommendUris),
     supabaseServerClient
       .from("documents")
-      .select("*, documents_in_publications(publications(*))")
+      .select(`*, documents_in_publications(publications(${PUBLIC_PUBLICATION_COLUMNS}))`)
       .in("uri", documentUris),
   ]);
 
@@ -653,7 +658,7 @@ async function hydrateRecommendNotifications(notifications: NotificationRow[]) {
         document_uri: notification.data.document_uri,
         recommendData,
         document,
-        normalizedDocument: normalizeDocumentRecord(document.data, document.uri),
+        normalizedDocument: normalizeDocumentPreview(document.data, document.uri),
         normalizedPublication: normalizePublicationRecord(
           document.documents_in_publications[0]?.publications?.record,
         ),
@@ -726,7 +731,7 @@ async function hydrateReplyNotifications<T extends "post_reply" | "post_reply_ac
         reply_uri: notification.data.reply_uri,
         document_uri: notification.data.document_uri,
         profile: toNotificationProfile(profiles.get(profileDid(reply))),
-        normalizedDocument,
+        normalizedDocument: previewCopy(document),
         // The reply block it was submitted through
         anchor: interactionBlockAnchor("replies", block?.key),
         normalizedPublication: normalizePublicationRecord(
@@ -737,6 +742,12 @@ async function hydrateReplyNotifications<T extends "post_reply" | "post_reply_ac
     })
     .filter((n) => n !== null);
 }
+
+// The block a reply or question came through can sit below the members-only
+// delimiter, so its anchor is resolved on the full record and only a cut copy
+// is sent.
+const previewCopy = (document: { data: unknown; uri: string }) =>
+  normalizeDocumentPreview(structuredClone(document.data), document.uri);
 
 export type HydratedPostQuestionNotification = Awaited<
   ReturnType<typeof hydratePostQuestionNotifications>
@@ -801,7 +812,7 @@ async function hydrateQuestionNotifications<T extends "post_question" | "questio
         question_uri: notification.data.question_uri,
         document_uri: notification.data.document_uri,
         profile: toNotificationProfile(profiles.get(profileDid(question))),
-        normalizedDocument,
+        normalizedDocument: previewCopy(document),
         // The questions block it was asked through
         anchor: interactionBlockAnchor("questions", block?.key),
         normalizedPublication: normalizePublicationRecord(

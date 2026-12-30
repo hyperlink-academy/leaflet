@@ -1,11 +1,12 @@
 "use server";
 
-import { randomBytes } from "crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 
 import { email_auth_tokens, identities } from "drizzle/schema";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getAuthIdentity, setAuthToken } from "src/auth";
+import type { AuthCodeError } from "src/authCodeErrors";
+import { checkAuthCode, issueAuthCode } from "src/emailAuthCode";
 import { Err, Ok, type Result } from "src/result";
 import { mergeEmailIdentityIntoAtpIdentity } from "src/mergeIdentity";
 import { backfillAtprotoSubscriptionsForIdentity } from "src/subscriptions/atproto";
@@ -19,7 +20,6 @@ import { LeafletConfirmEmail } from "emails/leafletConfirmEmail";
 import { PubConfirmEmail } from "emails/pubConfirmEmail";
 import {
   EMAIL_REGEX,
-  matchesConfirmationCode,
   sendConfirmationEmail,
 } from "src/utils/confirmationEmail";
 import { linkOrphanedEmailSubscribers } from "src/utils/linkOrphanedEmailSubscribers";
@@ -80,13 +80,6 @@ async function sendSubscriptionAuthCode(
   });
 }
 
-// Throttle window for sending auth codes to a given email. Exposed via an
-// unauthenticated GET endpoint (see app/api/auth/email-login), so without this a
-// crafted link could spam a victim's inbox. Within the window we hand back the
-// existing unconfirmed token instead of minting a new one and sending again —
-// the code from the first email still works.
-const AUTH_CODE_THROTTLE_MS = 60 * 1000;
-
 export async function requestAuthEmailToken(
   emailNonNormalized: string,
   subscription?: AuthEmailSubscription,
@@ -103,44 +96,9 @@ async function mintAuthEmailToken(
   send: (email: string, code: string) => Promise<void>,
 ) {
   let email = emailNonNormalized.toLowerCase();
-  const client = await pool.connect();
-  const db = drizzle(client);
-
-  try {
-    let cutoff = new Date(Date.now() - AUTH_CODE_THROTTLE_MS).toISOString();
-    const [recent] = await db
-      .select({ id: email_auth_tokens.id })
-      .from(email_auth_tokens)
-      .where(
-        and(
-          eq(email_auth_tokens.email, email),
-          eq(email_auth_tokens.confirmed, false),
-          gt(email_auth_tokens.created_at, cutoff),
-        ),
-      )
-      .orderBy(desc(email_auth_tokens.created_at))
-      .limit(1);
-    if (recent) return recent.id;
-
-    const code = randomBytes(3).toString("hex").toUpperCase();
-
-    const [token] = await db
-      .insert(email_auth_tokens)
-      .values({
-        email,
-        confirmation_code: code,
-        confirmed: false,
-      })
-      .returning({
-        id: email_auth_tokens.id,
-      });
-
-    await send(email, code);
-
-    return token.id;
-  } finally {
-    client.release();
-  }
+  const { id, code } = await issueAuthCode(drizzle(pool), email, "sign_in");
+  if (code) await send(email, code);
+  return id;
 }
 
 // `signup` describes where the sign-in was entered from, for the signup event.
@@ -148,39 +106,22 @@ export async function confirmEmailAuthToken(
   tokenId: string,
   code: string,
   signup: Parameters<typeof signupSourceProperties>[0] = {},
-) {
-  const client = await pool.connect();
-  const db = drizzle(client);
+): Promise<Result<typeof email_auth_tokens.$inferSelect, AuthCodeError>> {
+  const db = drizzle(pool);
 
-  const [token] = await db
-    .select()
-    .from(email_auth_tokens)
-    .where(eq(email_auth_tokens.id, tokenId));
-
-  if (!token || !token.email) {
-    client.release();
-    return null;
-  }
-
-  if (token.confirmation_code !== code) {
-    client.release();
-    return null;
-  }
-
-  if (token.confirmed) {
-    client.release();
-    return null;
-  }
+  const checked = await checkAuthCode(db, tokenId, code);
+  if (!checked.ok) return checked;
+  const { email } = checked.value;
 
   let identityID;
   let [identity] = await db
     .select()
     .from(identities)
-    .where(eq(identities.email, token.email));
+    .where(eq(identities.email, email));
   if (!identity) {
     const { data: newIdentity } = await supabaseServerClient
       .from("identities")
-      .insert({ email: token.email })
+      .insert({ email })
       .select()
       .single();
     identityID = newIdentity!.id;
@@ -192,7 +133,7 @@ export async function confirmEmailAuthToken(
     identityID = identity.id;
   }
 
-  await linkOrphanedEmailSubscribers(identityID, token.email);
+  await linkOrphanedEmailSubscribers(identityID, email);
 
   const [confirmedToken] = await db
     .update(email_auth_tokens)
@@ -200,18 +141,12 @@ export async function confirmEmailAuthToken(
       confirmed: true,
       identity: identityID,
     })
-    .where(
-      and(
-        eq(email_auth_tokens.id, tokenId),
-        eq(email_auth_tokens.confirmation_code, code),
-      ),
-    )
+    .where(eq(email_auth_tokens.id, tokenId))
     .returning();
 
   await setAuthToken(confirmedToken.id);
 
-  client.release();
-  return confirmedToken;
+  return Ok(confirmedToken);
 }
 
 // Confirms a code and returns where to send the browser. The session is minted
@@ -222,12 +157,13 @@ export async function confirmEmailLogin(
   code: string,
   redirect: string,
   action: string | null = null,
-): Promise<{ ok: false } | { ok: true; url: string }> {
-  let confirmed = await confirmEmailAuthToken(tokenId, code, {
+): Promise<Result<{ url: string }, AuthCodeError>> {
+  let res = await confirmEmailAuthToken(tokenId, code, {
     action: parseActionFromSearchParam(action),
     page: redirect,
   });
-  if (!confirmed) return { ok: false };
+  if (!res.ok) return res;
+  let confirmed = res.value;
 
   let finalRedirect = await applyAfterSignInAction(
     action,
@@ -235,7 +171,7 @@ export async function confirmEmailLogin(
     confirmed.email,
     confirmed.identity,
   );
-  return { ok: true, url: await postAuthRedirect(finalRedirect, confirmed.id) };
+  return Ok({ url: await postAuthRedirect(finalRedirect, confirmed.id) });
 }
 
 async function sendEmailChangeCode(email: string, code: string) {
@@ -260,7 +196,7 @@ export type AccountEmailChangeError =
   | "unauthorized"
   | "invalid_email"
   | "same_email"
-  | "invalid_code"
+  | AuthCodeError
   | "email_belongs_to_other_account"
   | "database_error";
 
@@ -283,18 +219,9 @@ export async function confirmAccountEmailChange(
   const identity = await getAuthIdentity();
   if (!identity) return Err("unauthorized");
 
-  const { data: token } = await supabaseServerClient
-    .from("email_auth_tokens")
-    .select("id, email, confirmation_code, confirmed")
-    .eq("id", tokenId)
-    .maybeSingle();
-  if (
-    !token?.email ||
-    token.confirmed ||
-    !matchesConfirmationCode(token.confirmation_code, code)
-  )
-    return Err("invalid_code");
-  const email = token.email;
+  const checked = await checkAuthCode(drizzle(pool), tokenId, code);
+  if (!checked.ok) return checked;
+  const { email } = checked.value;
 
   const { data: existing } = await supabaseServerClient
     .from("identities")

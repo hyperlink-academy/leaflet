@@ -15,12 +15,13 @@ import {
   requestAccountEmailChange,
   type AccountEmailChangeError,
 } from "actions/emailAuth";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 
 const ERROR_MESSAGES: Record<AccountEmailChangeError, string> = {
   unauthorized: "You need to be logged in to do that.",
   invalid_email: "That doesn't look like a valid email.",
   same_email: "That's already the email on your account.",
-  invalid_code: "Incorrect code!",
+  ...AUTH_CODE_ERROR_MESSAGES,
   email_belongs_to_other_account:
     "That email is already linked to another Leaflet account.",
   database_error: "Something went wrong. Please try again.",

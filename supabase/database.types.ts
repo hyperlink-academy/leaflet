@@ -785,28 +785,34 @@ export type Database = {
       }
       email_auth_tokens: {
         Row: {
+          attempts: number
           confirmation_code: string
           confirmed: boolean
           created_at: string
           email: string | null
           id: string
           identity: string | null
+          purpose: string
         }
         Insert: {
+          attempts?: number
           confirmation_code: string
           confirmed?: boolean
           created_at?: string
           email?: string | null
           id?: string
           identity?: string | null
+          purpose?: string
         }
         Update: {
+          attempts?: number
           confirmation_code?: string
           confirmed?: boolean
           created_at?: string
           email?: string | null
           id?: string
           identity?: string | null
+          purpose?: string
         }
         Relationships: [
           {

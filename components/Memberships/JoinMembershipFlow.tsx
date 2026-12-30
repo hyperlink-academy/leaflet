@@ -51,6 +51,7 @@ import {
   requestAuthEmailToken,
   confirmEmailAuthToken,
 } from "actions/emailAuth";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 import { loginWithEmailToken } from "actions/login";
 import { getHomeDocs } from "src/utils/homeDocsStorage";
 import { subscribeToPublication } from "actions/publications/subscribeToPublication";
@@ -439,7 +440,7 @@ export function JoinMembershipFlow(props: {
     setConfirming(true);
     const plan = confirmStep.plan;
     if (confirmStep.kind === "authToken") {
-      const token = await confirmEmailAuthToken(confirmStep.tokenId, code, {
+      const res = await confirmEmailAuthToken(confirmStep.tokenId, code, {
         flow: "membership",
         action: {
           action: "subscribe",
@@ -448,9 +449,12 @@ export function JoinMembershipFlow(props: {
         },
         page: window.location.href,
       });
-      if (!token) {
+      if (!res.ok) {
         setConfirming(false);
-        toaster({ type: "error", content: "Incorrect code!" });
+        toaster({
+          type: "error",
+          content: AUTH_CODE_ERROR_MESSAGES[res.error],
+        });
         return;
       }
       // Local pre-login drafts belong to whoever first signs in on this browser.

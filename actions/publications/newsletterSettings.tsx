@@ -1,5 +1,13 @@
 "use server";
 
+import { drizzle } from "drizzle-orm/node-postgres";
+import { pool } from "supabase/pool";
+import type { AuthCodeError } from "src/authCodeErrors";
+import {
+  checkLatestAuthCode,
+  deleteAuthCode,
+  issueAuthCode,
+} from "src/emailAuthCode";
 import { getAuthIdentity } from "src/auth";
 import { supabaseServerClient } from "supabase/serverClient";
 import { revalidatePublicationSettingsPaths } from "src/utils/revalidatePublication";
@@ -9,8 +17,6 @@ import { loadPaidMembers } from "src/emailPosts/broadcast";
 import { disableEmailSubscription } from "src/subscriptions/email";
 import {
   EMAIL_REGEX,
-  generateConfirmationCode,
-  matchesConfirmationCode,
   sendConfirmationEmail,
   type ConfirmationError,
 } from "src/utils/confirmationEmail";
@@ -25,6 +31,7 @@ type RemoveSubscriberError = "unauthorized" | "paid_member" | "database_error";
 type ConfirmError =
   | "unauthorized"
   | "no_pending_verification"
+  | AuthCodeError
   | ConfirmationError;
 
 async function assertPublicationOwner(publicationUri: string) {
@@ -110,7 +117,6 @@ export async function setReplyToEmail(
           publication: publicationUri,
           reply_to_email: email,
           reply_to_verified_at: new Date().toISOString(),
-          confirmation_code: null,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "publication" },
@@ -125,7 +131,6 @@ export async function setReplyToEmail(
     return Ok({ verification_required: false });
   }
 
-  const code = generateConfirmationCode();
   const { error } = await supabaseServerClient
     .from("publication_newsletter_settings")
     .upsert(
@@ -133,7 +138,6 @@ export async function setReplyToEmail(
         publication: publicationUri,
         reply_to_email: email,
         reply_to_verified_at: null,
-        confirmation_code: code,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "publication" },
@@ -142,6 +146,9 @@ export async function setReplyToEmail(
     console.error("[newsletterSettings] reply-to upsert failed:", error);
     return Err("database_error");
   }
+
+  const { code } = await issueAuthCode(drizzle(pool), email, "reply_to");
+  if (!code) return Ok({ verification_required: true });
 
   const sent = await sendConfirmationEmail({
     to: email,
@@ -170,29 +177,35 @@ export async function confirmReplyToVerification(
 
   const { data: settings } = await supabaseServerClient
     .from("publication_newsletter_settings")
-    .select("confirmation_code, reply_to_email")
+    .select("reply_to_email, reply_to_verified_at")
     .eq("publication", publicationUri)
     .maybeSingle();
 
-  if (!settings || !settings.confirmation_code || !settings.reply_to_email) {
+  if (!settings?.reply_to_email || settings.reply_to_verified_at)
     return Err("no_pending_verification");
-  }
-  if (!matchesConfirmationCode(settings.confirmation_code, code)) {
-    return Err("invalid_code");
-  }
+
+  const db = drizzle(pool);
+  const checked = await checkLatestAuthCode(
+    db,
+    settings.reply_to_email,
+    code,
+    "reply_to",
+  );
+  if (!checked.ok) return checked;
 
   const { error } = await supabaseServerClient
     .from("publication_newsletter_settings")
     .update({
       reply_to_verified_at: new Date().toISOString(),
-      confirmation_code: null,
       updated_at: new Date().toISOString(),
     })
-    .eq("publication", publicationUri);
+    .eq("publication", publicationUri)
+    .eq("reply_to_email", settings.reply_to_email);
   if (error) {
     console.error("[newsletterSettings] confirm update failed:", error);
     return Err("database_error");
   }
+  await deleteAuthCode(db, checked.value.tokenId);
 
   return Ok(null);
 }
@@ -208,7 +221,6 @@ export async function clearReplyToEmail(
     .update({
       reply_to_email: null,
       reply_to_verified_at: null,
-      confirmation_code: null,
       updated_at: new Date().toISOString(),
     })
     .eq("publication", publicationUri);

@@ -53,7 +53,6 @@ let makeListings = (count: number): PublicationSubscription[] =>
       uri,
       record: pubRecord(name, description),
       authorProfile: { handle: `@author${i}.com` },
-      publication_subscriptions: [],
       publication_newsletter_settings: { enabled: i === 1 },
       documents_in_publications: [],
     };

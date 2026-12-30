@@ -451,7 +451,6 @@ async function importBatch(
       email,
       identity_id: identityId,
       state: effectiveState,
-      confirmation_code: null,
       created_at: existing?.created_at ?? subscriptionDate ?? nowIso,
       confirmed_at:
         effectiveState === "confirmed"

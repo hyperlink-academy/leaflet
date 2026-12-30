@@ -3,10 +3,8 @@
 import { supabaseServerClient } from "supabase/serverClient";
 import { getPublicationURL } from "src/utils/getPublicationURL";
 import type { Post } from "actions/reader/getReaderFeed";
-import {
-  normalizeDocumentRecord,
-  normalizePublicationRecord,
-} from "src/utils/normalizeRecords";
+import { normalizePublicationRecord } from "src/utils/normalizeRecords";
+import { normalizeDocumentPreview } from "src/membership";
 import { deduplicateByUriOrdered } from "src/utils/deduplicateRecords";
 import { resolveBylineProfiles } from "src/utils/resolveBylineProfiles";
 import { idResolver } from "src/identity";
@@ -49,7 +47,7 @@ export async function getProfilePosts(
   let posts: Post[] = [];
 
   for (let row of feed) {
-    const normalizedData = normalizeDocumentRecord(row.data, row.uri);
+    const normalizedData = normalizeDocumentPreview(row.data, row.uri);
     if (!normalizedData) continue;
 
     const normalizedPubRecord = row.publication_record

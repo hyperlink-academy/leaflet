@@ -1,5 +1,13 @@
 "use server";
 
+import { drizzle } from "drizzle-orm/node-postgres";
+import { pool } from "supabase/pool";
+import type { AuthCodeError } from "src/authCodeErrors";
+import {
+  checkLatestAuthCode,
+  deleteAuthCode,
+  issueAuthCode,
+} from "src/emailAuthCode";
 import { getAuthIdentity } from "src/auth";
 import { mergeEmailIdentityIntoAtpIdentity } from "src/mergeIdentity";
 import { supabaseServerClient } from "supabase/serverClient";
@@ -14,8 +22,6 @@ import { PubConfirmEmail } from "emails/pubConfirmEmail";
 import { Ok, Err, type Result } from "src/result";
 import {
   EMAIL_REGEX,
-  generateConfirmationCode,
-  matchesConfirmationCode,
   sendConfirmationEmail,
   type ConfirmationError,
 } from "src/utils/confirmationEmail";
@@ -42,6 +48,7 @@ type ConfirmError =
   | "subscriber_not_found"
   | "link_invalid_state"
   | "email_belongs_to_other_account"
+  | AuthCodeError
   | ConfirmationError;
 type UnsubscribeError = "unauthorized" | FullUnsubscribeError;
 
@@ -89,32 +96,33 @@ export async function requestPublicationEmailSubscription(
     return Ok({ confirmed: true });
   }
 
-  const pendingCode = generateConfirmationCode();
   const upserted = await upsertSubscriber({
     publicationUri,
     email,
     identityId: identity?.id ?? null,
     state: "pending",
-    confirmationCode: pendingCode,
     event: "confirmation_sent",
   });
   if (!upserted.ok) return Err(upserted.error);
 
+  const { code } = await issueAuthCode(drizzle(pool), email, "subscribe");
+  if (!code) return Ok({ confirmed: false });
+
   const sent = await sendConfirmationEmail({
     to: email,
-    subject: `Your subscription code is ${pendingCode}`,
+    subject: `Your subscription code is ${code}`,
     template: (
       <PubConfirmEmail
-        code={pendingCode}
+        code={code}
         publicationName={pubName}
         publicationUrl={pubUrl}
         publicationIcon={pubIcon}
         assetsBaseUrl={assetsBaseUrl}
       />
     ),
-    text: `Paste this code to confirm your subscription:\n\n${pendingCode}\n`,
+    text: `Paste this code to confirm your subscription:\n\n${code}\n`,
     devLogTag: "subscriber",
-    code: pendingCode,
+    code,
   });
   if (!sent) return Err("email_send_failed");
 
@@ -132,15 +140,17 @@ export async function confirmPublicationEmailSubscription(
 
   const { data: subscriber } = await supabaseServerClient
     .from("publication_email_subscribers")
-    .select("id, confirmation_code, state")
+    .select("id, state")
     .eq("publication", publicationUri)
     .eq("email", email)
     .maybeSingle();
-  if (!subscriber || !subscriber.confirmation_code)
+  // An already confirmed address still confirms a code to link its identity.
+  if (!subscriber || subscriber.state === "unsubscribed")
     return Err("subscriber_not_found");
 
-  if (!matchesConfirmationCode(subscriber.confirmation_code, code))
-    return Err("invalid_code");
+  const db = drizzle(pool);
+  const checked = await checkLatestAuthCode(db, email, code, "subscribe");
+  if (!checked.ok) return checked;
 
   let identityId: string | null;
   if (linkToCurrent) {
@@ -158,7 +168,6 @@ export async function confirmPublicationEmailSubscription(
       .from("publication_email_subscribers")
       .update({
         state: "confirmed",
-        confirmation_code: null,
         confirmed_at: new Date().toISOString(),
         identity_id: identityId,
       })
@@ -176,6 +185,7 @@ export async function confirmPublicationEmailSubscription(
     );
     return Err("database_error");
   }
+  await deleteAuthCode(db, checked.value.tokenId);
 
   await onEmailSubscriptionConfirmed(
     publicationUri,

@@ -18,6 +18,7 @@ import {
   requestAuthEmailToken,
   confirmEmailAuthToken,
 } from "actions/emailAuth";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 import { loginWithEmailToken } from "actions/login";
 import { getHomeDocs } from "src/utils/homeDocsStorage";
 import { buildOauthLoginUrl, mainSiteAuthBase } from "src/utils/customDomain";
@@ -125,13 +126,15 @@ export const LoginContent = (props: {
   const handleCodeSubmit = async (code: string) => {
     if (!tokenId) return;
     setLoading(true);
-    const confirmedToken = await confirmEmailAuthToken(tokenId, code, {
+    const res = await confirmEmailAuthToken(tokenId, code, {
       page: window.location.href,
     });
-    if (!confirmedToken) {
+    if (!res.ok) {
       setLoading(false);
       toaster({
-        content: <div className="font-bold">Incorrect code!</div>,
+        content: (
+          <div className="font-bold">{AUTH_CODE_ERROR_MESSAGES[res.error]}</div>
+        ),
         type: "error",
       });
       return;

@@ -10,6 +10,7 @@ import {
   getMembersDelimiterGatePolicy,
   isEntitledToGatedPost,
   membershipUnlocksGatedPost,
+  normalizeDocumentPreview,
   resolvePublicationMembership,
   truncatePagesAtMembersDelimiter,
   type GatePolicy,
@@ -103,6 +104,40 @@ describe("truncatePagesAtMembersDelimiter through normalizeDocument", () => {
     const pages = gatedPages();
     truncatePagesAtMembersDelimiter(pages);
     expect(pages[0].blocks.at(-1)!.block.$type).toBe(DELIMITER);
+  });
+});
+
+describe("normalizeDocumentPreview", () => {
+  const record = () => ({
+    $type: "site.standard.document",
+    title: "Gated",
+    site: "at://did:plc:author/site.standard.publication/pub",
+    publishedAt: new Date().toISOString(),
+    content: { $type: "pub.leaflet.content", pages: gatedPages() },
+  });
+
+  test("cuts both the returned document and the raw record", () => {
+    const raw = record();
+    const doc = normalizeDocumentPreview(raw);
+    expect(doc?.title).toBe("Gated");
+    for (const shipped of [raw, doc]) {
+      expect(JSON.stringify(shipped)).toContain("preview");
+      expect(JSON.stringify(shipped)).not.toMatch(/"paid"|secret/);
+    }
+  });
+
+  test("leaves a post alone once its gate has opened to everyone", () => {
+    const raw = record();
+    Object.assign(raw.content.pages[0].blocks[2].block, {
+      widerReleaseAt: "2020-01-01T00:00:00.000Z",
+      widerReleaseAudience: { $type: `${AUDIENCE}#public` },
+    });
+    expect(JSON.stringify(normalizeDocumentPreview(raw))).toContain("secret");
+  });
+
+  test("returns null for records it doesn't recognize", () => {
+    expect(normalizeDocumentPreview({ $type: "unknown" })).toBeNull();
+    expect(normalizeDocumentPreview(undefined)).toBeNull();
   });
 });
 
