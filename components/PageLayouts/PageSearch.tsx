@@ -247,7 +247,8 @@ const MobileSearchControls = (props: {
   );
 };
 
-const SearchInput = (props: {
+export const SearchInput = (props: {
+  label?: string;
   searchValue: string;
   setSearchValue: (searchValue: string) => void;
   hasBackgroundImage: boolean;
@@ -261,7 +262,7 @@ const SearchInput = (props: {
           border rounded-md border-border-light focus-within:border-border
           bg-transparent focus-within:bg-bg-page`}
         type="text"
-        id="pubName"
+        aria-label={props.label ?? "Search"}
         size={1}
         placeholder="search…"
         value={props.searchValue}

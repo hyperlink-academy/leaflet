@@ -26,9 +26,16 @@ import {
   usePendingPublicationActions,
 } from "components/PendingPublicationActions";
 import type { PostPendingPublicationActions } from "src/pendingPublicationActionKinds";
+import { SearchResultsSummary } from "components/PageLayouts/SearchResultsSummary";
+import {
+  searchPublishedPosts,
+  type PublishedPostsSort,
+} from "src/utils/publishedPostsSearch";
 
 export function PublishedPostsList(props: {
   searchValue: string;
+  sort: PublishedPostsSort;
+  clearSearch: () => void;
   showPageBackground: boolean;
 }) {
   let { data } = usePublicationData();
@@ -41,29 +48,38 @@ export function PublishedPostsList(props: {
   if (!documents || documents.length === 0)
     return <PublishedEmpty publication={publication.uri} />;
 
-  // Sort by publishedAt (most recent first)
-  const sortedDocuments = [...documents].sort((a, b) => {
-    const aDate = a.record.publishedAt
-      ? new Date(a.record.publishedAt)
-      : new Date(0);
-    const bDate = b.record.publishedAt
-      ? new Date(b.record.publishedAt)
-      : new Date(0);
-    return bDate.getTime() - aDate.getTime();
+  const visibleDocuments = searchPublishedPosts(documents, {
+    query: props.searchValue,
+    sort: props.sort,
   });
 
   return (
-    <div className="publishedList w-full flex flex-col gap-2 pt-3 pb-6">
-      {sortedDocuments.map((doc) => (
-        <PublishedPostItem
-          key={doc.uri}
-          doc={doc}
-          publication={publication}
-          pubRecord={pubRecord}
-          pendingPublicationActions={pendingPublicationActions[doc.uri]}
-          showPageBackground={props.showPageBackground}
-        />
-      ))}
+    <div className="w-full flex flex-col pt-3 pb-6">
+      <SearchResultsSummary
+        query={props.searchValue}
+        count={visibleDocuments.length}
+        total={documents.length}
+        noun="post"
+        onClear={props.clearSearch}
+      />
+      {visibleDocuments.length === 0 ? (
+        <p className="text-tertiary italic text-center pt-4">
+          No posts match your search.
+        </p>
+      ) : (
+        <div className="publishedList w-full flex flex-col gap-2">
+          {visibleDocuments.map((doc) => (
+            <PublishedPostItem
+              key={doc.uri}
+              doc={doc}
+              publication={publication}
+              pubRecord={pubRecord}
+              pendingPublicationActions={pendingPublicationActions[doc.uri]}
+              showPageBackground={props.showPageBackground}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
