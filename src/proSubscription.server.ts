@@ -13,6 +13,27 @@ const BILLABLE_STATUSES: Stripe.Subscription.Status[] = [
   "paused",
 ];
 
+const DAY = 24 * 60 * 60;
+export const PRO_GRACE_SECONDS = 7 * DAY;
+
+// Stripe moves a subscription into its new period before the renewal charge
+// settles, so the period end alone doesn't mean the period was paid for.
+async function paidThrough(sub: Stripe.Subscription): Promise<number> {
+  const item = sub.items.data[0];
+  if (!item) return 0;
+  const invoice =
+    typeof sub.latest_invoice === "string"
+      ? await getStripe().invoices.retrieve(sub.latest_invoice)
+      : sub.latest_invoice;
+  // Only the invoice that opened this period decides whether it's paid; a later
+  // one is a mid-period adjustment.
+  const opensPeriod =
+    !!invoice && Math.abs(invoice.created - item.current_period_start) < DAY;
+  return opensPeriod && invoice.status !== "paid"
+    ? item.current_period_start
+    : item.current_period_end;
+}
+
 export async function hasBillableProSubscription(
   customerId: string,
 ): Promise<boolean> {
@@ -105,9 +126,17 @@ export async function recordProSubscription(
   }
   if (writeError) throw writeError;
 
-  // Unpaid statuses grant nothing new. What an earlier payment granted is left
-  // to run out at its own expires_at.
-  if (!PAID_STATUSES.includes(sub.status)) return;
+  // past_due is a failed renewal, which keeps Pro for the grace period. Other
+  // unpaid statuses grant nothing; an earlier grant runs out at its expires_at.
+  if (!PAID_STATUSES.includes(sub.status) && sub.status !== "past_due") return;
+
+  const paidUntil = await paidThrough(sub);
+  // Nothing is due after the end of a paid period the reader has cancelled.
+  const grace =
+    sub.cancel_at_period_end && paidUntil === item?.current_period_end
+      ? 0
+      : PRO_GRACE_SECONDS;
+  const expiresAt = new Date((paidUntil + grace) * 1000).toISOString();
 
   const { error: entitlementError } = await supabaseServerClient
     .from("user_entitlements")
@@ -117,7 +146,7 @@ export async function recordProSubscription(
           identity_id: identityId,
           entitlement_key: key,
           granted_at: now,
-          expires_at: periodEnd,
+          expires_at: expiresAt,
           source: `stripe:${sub.id}`,
         }),
       ),

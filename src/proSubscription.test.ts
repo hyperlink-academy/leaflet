@@ -1,11 +1,15 @@
 import type Stripe from "stripe";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+const DAY = 24 * 60 * 60;
 const NEXT_MONTH = 1_800_000_000;
+const PERIOD_START = NEXT_MONTH - 30 * DAY;
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 let row: { stripe_customer_id: string; stripe_subscription_id: string } | null;
 let writeError: { code: string } | null;
 let subs: Record<string, Stripe.Subscription>;
+let invoice: { status: string; created: number };
 const upsert = vi.fn();
 const checkoutCreate = vi.fn();
 const portalCreate = vi.fn();
@@ -39,6 +43,7 @@ vi.mock("stripe/client", () => ({
       },
       list: async () => ({ data: Object.values(subs) }),
     },
+    invoices: { retrieve: async () => invoice },
     prices: { list: async () => ({ data: [{ id: "price_1" }] }) },
     checkout: { sessions: { create: checkoutCreate } },
     billingPortal: { sessions: { create: portalCreate } },
@@ -61,9 +66,14 @@ function sub(
     status,
     cancel_at_period_end,
     customer: "cus_1",
+    latest_invoice: "in_1",
     items: {
       data: [
-        { current_period_end: NEXT_MONTH, price: { lookup_key: "pro_month" } },
+        {
+          current_period_start: PERIOD_START,
+          current_period_end: NEXT_MONTH,
+          price: { lookup_key: "pro_month" },
+        },
       ],
     },
   } as unknown as Stripe.Subscription;
@@ -76,6 +86,7 @@ beforeEach(() => {
   row = null;
   writeError = null;
   subs = {};
+  invoice = { status: "paid", created: PERIOD_START };
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   checkoutCreate.mockResolvedValue({ url: "https://stripe/checkout" });
@@ -84,14 +95,14 @@ beforeEach(() => {
 
 describe("recordProSubscription", () => {
   test.each(["active", "trialing"] as const)(
-    "a %s subscription grants Pro until the period ends",
+    "a paid %s subscription grants Pro for the period plus a week",
     async (status) => {
       await recordProSubscription(sub("sub_1", status), "reader");
       expect(written("user_subscriptions")).toHaveLength(1);
       expect(written("user_entitlements")[0]).toContainEqual(
         expect.objectContaining({
           entitlement_key: "publication_analytics",
-          expires_at: new Date(NEXT_MONTH * 1000).toISOString(),
+          expires_at: iso(NEXT_MONTH + 7 * DAY),
         }),
       );
     },
@@ -100,7 +111,6 @@ describe("recordProSubscription", () => {
   test.each([
     "incomplete",
     "incomplete_expired",
-    "past_due",
     "unpaid",
     "paused",
     "canceled",
@@ -108,6 +118,34 @@ describe("recordProSubscription", () => {
     await recordProSubscription(sub("sub_1", s), "reader");
     expect(written("user_subscriptions")[0]).toMatchObject({ status: s });
     expect(written("user_entitlements")).toHaveLength(0);
+  });
+
+  test.each([
+    ["active", "draft"],
+    ["active", "open"],
+    ["past_due", "open"],
+  ] as const)(
+    "an unpaid renewal (%s, %s invoice) only gets a week",
+    async (status, invoiceStatus) => {
+      invoice = { status: invoiceStatus, created: PERIOD_START + 60 };
+      await recordProSubscription(sub("sub_1", status), "reader");
+      expect(written("user_entitlements")[0][0].expires_at).toBe(
+        iso(PERIOD_START + 7 * DAY),
+      );
+    },
+  );
+
+  test("an unpaid mid-period adjustment doesn't shorten a paid period", async () => {
+    invoice = { status: "open", created: PERIOD_START + 10 * DAY };
+    await recordProSubscription(sub("sub_1", "active"), "reader");
+    expect(written("user_entitlements")[0][0].expires_at).toBe(
+      iso(NEXT_MONTH + 7 * DAY),
+    );
+  });
+
+  test("a cancelled subscription ends with its period, without grace", async () => {
+    await recordProSubscription(sub("sub_1", "active", true), "reader");
+    expect(written("user_entitlements")[0][0].expires_at).toBe(iso(NEXT_MONTH));
   });
 
   describe("when another subscription is tracked", () => {
