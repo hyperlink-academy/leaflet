@@ -5,6 +5,7 @@ import {
 import { AppBskyFeedDefs } from "@atproto/api";
 import type { StandardSitePostData } from "app/api/rpc/[command]/get_standard_site_posts";
 import { canvasBlockBlocks } from "src/utils/pageBlocksInOrder";
+import { HeadingAnchorsProvider } from "./headingAnchorsContext";
 import {
   canvasBlockOrder,
   canvasContentHeight,
@@ -70,33 +71,35 @@ export function CanvasBlocks({
         pattern={pattern}
         defaultPattern={size ? "plain" : "grid"}
       />
-      {sortedBlocks.map((canvasBlock, index) => {
-        let { x, y, width, rotation } = canvasBlock;
-        return (
-          <div
-            key={index}
-            // Focusable so a click anywhere in the block focuses it, including
-            // on Safari, which doesn't focus a clicked button.
-            tabIndex={props.preview ? undefined : -1}
-            className={`absolute rounded-lg flex items-stretch origin-center p-3 outline-none ${props.preview ? "" : "publishedCanvasBlock"}`}
-            style={{
-              top: 0,
-              left: 0,
-              width,
-              zIndex: stackOrders[index],
-              transform: `translate(${visibleCanvasX(x, canvasWidth)}px, ${y}px)${rotation ? ` rotate(${rotation}deg)` : ""}`,
-            }}
-          >
-            <CanvasBlockContent
-              {...props}
-              canvasBlock={canvasBlock}
-              index={index}
-              // A scaled-down link preview needs no more than body-width images.
-              canvasWidth={props.preview ? undefined : width}
-            />
-          </div>
-        );
-      })}
+      <HeadingAnchorsProvider blocks={sortedBlocks.flatMap(canvasBlockBlocks)}>
+        {sortedBlocks.map((canvasBlock, index) => {
+          let { x, y, width, rotation } = canvasBlock;
+          return (
+            <div
+              key={index}
+              // Focusable so a click anywhere in the block focuses it, including
+              // on Safari, which doesn't focus a clicked button.
+              tabIndex={props.preview ? undefined : -1}
+              className={`absolute rounded-lg flex items-stretch origin-center p-3 outline-none ${props.preview ? "" : "publishedCanvasBlock"}`}
+              style={{
+                top: 0,
+                left: 0,
+                width,
+                zIndex: stackOrders[index],
+                transform: `translate(${visibleCanvasX(x, canvasWidth)}px, ${y}px)${rotation ? ` rotate(${rotation}deg)` : ""}`,
+              }}
+            >
+              <CanvasBlockContent
+                {...props}
+                canvasBlock={canvasBlock}
+                index={index}
+                // A scaled-down link preview needs no more than body-width images.
+                canvasWidth={props.preview ? undefined : width}
+              />
+            </div>
+          );
+        })}
+      </HeadingAnchorsProvider>
     </div>
   );
 }

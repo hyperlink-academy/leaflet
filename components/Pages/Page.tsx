@@ -69,6 +69,7 @@ export function Page(props: {
         ? {
             drawer: true,
             headerInteractions: false,
+            ownsUrl: false,
             openPages: [],
             openPage: () => {},
             closePage: () => {},
