@@ -9,6 +9,8 @@ import {
 } from "lexicons/api";
 import { AtUri } from "@atproto/syntax";
 import { Json } from "supabase/database.types";
+import { replaceWithMigratedCopy } from "src/subscriptions/indexSubscription";
+import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
 import {
   normalizePublicationRecord,
@@ -548,20 +550,59 @@ export const migrate_user_to_standard = inngest.createFunction(
           return null;
         }
 
-        const rkey = aturi.rkey;
-        const newRecord: SiteStandardGraphSubscription.Record = {
-          $type: "site.standard.graph.subscription",
-          publication: sub.publication,
-        };
-
-        return { sub, rkey, newRecord };
+        return { sub, rkey: aturi.rkey };
       })
       .filter((x) => x !== null);
 
     // Run PDS + DB writes together for each subscription
     const subResults = await Promise.all(
-      subscriptionsToMigrate.map(({ sub, rkey, newRecord }) =>
+      subscriptionsToMigrate.map(({ sub, rkey }) =>
         step.run(`migrate-subscription-${sub.uri}`, async () => {
+          const publication = await canonicalPublicationUri(
+            sub.publication,
+            supabaseServerClient,
+          );
+          const copyUri = AtUri.make(
+            did,
+            "site.standard.graph.subscription",
+            rkey,
+          ).toString();
+          if (publication !== sub.publication) {
+            // Already subscribed to the migrated publication by another record.
+            const { data: other, error } = await supabaseServerClient
+              .from("publication_subscriptions")
+              .select("uri")
+              .eq("publication", publication)
+              .eq("identity", did)
+              .maybeSingle();
+            if (error)
+              throw new Error(
+                `Failed to look up subscription: ${error.message}`,
+              );
+            if (other) {
+              // Indexed from the firehose before an earlier attempt finished.
+              if (other.uri === copyUri)
+                await replaceWithMigratedCopy(supabaseServerClient, {
+                  original: sub.uri,
+                  copy: copyUri,
+                  publication,
+                  record: {
+                    $type: "site.standard.graph.subscription",
+                    publication,
+                  },
+                });
+              return {
+                success: true as const,
+                oldUri: sub.uri,
+                newUri: other.uri,
+              };
+            }
+          }
+          const newRecord: SiteStandardGraphSubscription.Record = {
+            $type: "site.standard.graph.subscription",
+            publication,
+          };
+
           // PDS write
           const agent = await createAuthenticatedAgent(did);
           const putResult = await agent.com.atproto.repo.putRecord({
@@ -574,20 +615,19 @@ export const migrate_user_to_standard = inngest.createFunction(
           const newUri = putResult.data.uri;
 
           // DB write
-          const { error: dbError } = await supabaseServerClient
-            .from("publication_subscriptions")
-            .update({
-              uri: newUri,
+          try {
+            await replaceWithMigratedCopy(supabaseServerClient, {
+              original: sub.uri,
+              copy: newUri,
+              publication,
               record: newRecord as Json,
-            })
-            .eq("uri", sub.uri);
-
-          if (dbError) {
+            });
+          } catch (e) {
             return {
               success: false as const,
               oldUri: sub.uri,
               newUri,
-              error: dbError.message,
+              error: e instanceof Error ? e.message : String(e),
             };
           }
           return { success: true as const, oldUri: sub.uri, newUri };

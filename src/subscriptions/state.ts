@@ -1,9 +1,10 @@
 import {
-  isActiveMembership,
+  pickActiveMembership,
   resolvePublicationMembership,
   type MembershipStatusFields,
   type ResolvedPublicationMembership,
 } from "src/membership";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 
 // The one viewer-facing shape for "how am I subscribed to this publication",
 // derived from the three underlying tables (atproto subscription row, email
@@ -35,16 +36,20 @@ export function deriveSubscriptionState(
       | null;
   },
 ): SubscriptionState {
-  const atprotoSubscribed = (rows.subscriptions ?? []).some(
-    (s) => s.publication === publicationUri,
+  // The page and the row can each hold either the legacy or migrated uri.
+  const uris = publicationUri ? publicationUriVariants(publicationUri) : [];
+  const atprotoSubscribed = (rows.subscriptions ?? []).some((s) =>
+    uris.includes(s.publication),
   );
   const emailEnabled = (rows.emailSubscribers ?? []).some(
-    (s) => s.publication === publicationUri && s.state === "confirmed",
+    (s) => uris.includes(s.publication) && s.state === "confirmed",
   );
-  const paidMembership =
-    (rows.memberships ?? []).find(
-      (m) => m.publication === publicationUri && isActiveMembership(m),
-    ) ?? null;
+  const paidMembership = publicationUri
+    ? pickActiveMembership(
+        (rows.memberships ?? []).filter((m) => uris.includes(m.publication)),
+        publicationUri,
+      )
+    : null;
   const subscribed = atprotoSubscribed || emailEnabled || !!paidMembership;
   return {
     subscribed,

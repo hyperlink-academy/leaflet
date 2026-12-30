@@ -590,7 +590,9 @@ export function buildMembershipTiers<
 
 export type ResolvedPublicationMembership =
   | { kind: "free" }
-  | { kind: "paid"; tierId: string };
+  // `tierIds` holds every tier the reader is paying for when there's more than
+  // one; `tierId` is the one to show them.
+  | { kind: "paid"; tierId: string; tierIds?: string[] };
 
 export function isActiveMembership(
   m: MembershipStatusFields | null | undefined,
@@ -605,10 +607,25 @@ export function isActiveMembership(
   return true;
 }
 
+// A reader can be paying under both of a publication's uris, for different
+// tiers. Picks the membership to show, preferring the uri asked about, and
+// keeps every active tier on it for access checks.
+export function pickActiveMembership<
+  T extends MembershipStatusFields & { publication: string; tier: string },
+>(
+  memberships: T[],
+  publicationUri: string,
+): (T & { activeTiers: string[] }) | null {
+  const active = memberships.filter((m) => isActiveMembership(m));
+  const shown =
+    active.find((m) => m.publication === publicationUri) ?? active[0];
+  return shown ? { ...shown, activeTiers: active.map((m) => m.tier) } : null;
+}
+
 export function resolvePublicationMembership(input: {
   isSubscriber: boolean;
   paidMembership:
-    | (MembershipStatusFields & { tier: string })
+    | (MembershipStatusFields & { tier: string; activeTiers?: string[] })
     | null
     | undefined;
 }): ResolvedPublicationMembership | null {
@@ -617,6 +634,9 @@ export function resolvePublicationMembership(input: {
     return {
       kind: "paid",
       tierId: paidMembership.tier,
+      ...(paidMembership.activeTiers && paidMembership.activeTiers.length > 1
+        ? { tierIds: paidMembership.activeTiers }
+        : {}),
     };
   }
 
@@ -631,8 +651,9 @@ export function membershipUnlocksGatedPost(
   if (policy.audience === "subscribers") return true;
   if (membership.kind !== "paid") return false;
   if (policy.audience === "paid") return true;
-  return (
-    policy.tierIds.length > 0 && policy.tierIds.includes(membership.tierId)
+  const { tierIds } = policy;
+  return (membership.tierIds ?? [membership.tierId]).some((id) =>
+    tierIds.includes(id),
   );
 }
 
@@ -646,7 +667,7 @@ export function isEntitledToGatedPost(input: {
   ownerDid: string | null | undefined;
   contributors: { contributor_did: string; confirmed: boolean | null }[];
   paidMembership:
-    | (MembershipStatusFields & { tier: string })
+    | (MembershipStatusFields & { tier: string; activeTiers?: string[] })
     | null
     | undefined;
   gatePolicy: GatePolicy | null | undefined;

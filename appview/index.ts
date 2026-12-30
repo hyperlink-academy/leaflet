@@ -50,6 +50,10 @@ import {
 } from "src/comments/commentAuthorModeration";
 import { broadcastDocumentEvent } from "src/documentEvents/broadcast";
 import { isDocumentOwner } from "src/utils/isDocumentOwner";
+import {
+  indexSubscription,
+  removeIndexedSubscription,
+} from "src/subscriptions/indexSubscription";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import {
   findDocumentBlocks,
@@ -932,18 +936,15 @@ async function handleEvent(evt: Event) {
       let record = PubLeafletGraphSubscription.validateRecord(evt.record);
       if (!record.success) return;
       await ensureIdentity(evt.did);
-      await supabase.from("publication_subscriptions").upsert({
+      await indexSubscription(supabase, {
         uri: evt.uri.toString(),
-        identity: evt.did,
+        did: evt.did,
         publication: record.value.publication,
         record: record.value as Json,
       });
     }
     if (evt.event === "delete") {
-      await supabase
-        .from("publication_subscriptions")
-        .delete()
-        .eq("uri", evt.uri.toString());
+      await removeIndexedSubscription(supabase, evt.uri.toString());
     }
   }
   // site.standard.document records go into the main "documents" table
@@ -1124,18 +1125,15 @@ async function handleEvent(evt: Event) {
       let record = SiteStandardGraphSubscription.validateRecord(evt.record);
       if (!record.success) return;
       await ensureIdentity(evt.did);
-      await supabase.from("publication_subscriptions").upsert({
+      await indexSubscription(supabase, {
         uri: evt.uri.toString(),
-        identity: evt.did,
+        did: evt.did,
         publication: record.value.publication,
         record: record.value as Json,
       });
     }
     if (evt.event === "delete") {
-      await supabase
-        .from("publication_subscriptions")
-        .delete()
-        .eq("uri", evt.uri.toString());
+      await removeIndexedSubscription(supabase, evt.uri.toString());
     }
   }
   if (evt.collection === ids.AppBskyActorProfile) {

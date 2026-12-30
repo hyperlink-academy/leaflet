@@ -9,6 +9,8 @@ import {
   pingIdentityToUpdateNotification,
 } from "src/notifications";
 import { v7 } from "uuid";
+import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 
 // The PDS-record half of a subscription. Plain lib — these take arbitrary DIDs
 // and perform PDS writes via the server-held OAuth sessions, so they must
@@ -18,19 +20,28 @@ import { v7 } from "uuid";
 // Writes the subscription record to the DID's PDS, mirrors it into
 // publication_subscriptions, and notifies the publication owner. Idempotent:
 // an existing row short-circuits to Ok(null), so no caller has to check first.
-// Throws on a failed PDS write — subscribeToPublication surfaces that to the
+// Throws on a failed lookup or PDS write — subscribeToPublication surfaces that to the
 // reader; publishAtprotoSubscriptionForDid is the best-effort wrapper.
 export async function createAtprotoSubscription(
   atp_did: string,
-  publication: string,
+  publicationUri: string,
 ): Promise<Result<{ uri: string } | null, OAuthSessionError>> {
-  let { data: existingSubscription } = await supabaseServerClient
-    .from("publication_subscriptions")
-    .select("uri")
-    .eq("identity", atp_did)
-    .eq("publication", publication)
-    .maybeSingle();
-  if (existingSubscription) return Ok(null);
+  let publication = await canonicalPublicationUri(
+    publicationUri,
+    supabaseServerClient,
+  );
+  let { data: existingSubscriptions, error: existingError } =
+    await supabaseServerClient
+      .from("publication_subscriptions")
+      .select("uri")
+      .eq("identity", atp_did)
+      .in("publication", publicationUriVariants(publication))
+      .limit(1);
+  if (existingError)
+    throw new Error(
+      `Failed to look up existing subscription: ${existingError.message}`,
+    );
+  if (existingSubscriptions?.length) return Ok(null);
 
   const sessionResult = await restoreOAuthSession(atp_did);
   if (!sessionResult.ok) return Err(sessionResult.error);
@@ -119,13 +130,14 @@ export async function deleteAtprotoSubscriptionForDid(
   publication: string,
 ): Promise<string | null> {
   try {
-    let { data: existingSubscription } = await supabaseServerClient
+    // The caller and the row can each hold either the legacy or migrated uri.
+    let publicationUris = publicationUriVariants(publication);
+    let { data: existingSubscriptions } = await supabaseServerClient
       .from("publication_subscriptions")
       .select("uri")
       .eq("identity", atp_did)
-      .eq("publication", publication)
-      .maybeSingle();
-    if (!existingSubscription) return null;
+      .in("publication", publicationUris);
+    if (!existingSubscriptions?.length) return null;
 
     const sessionResult = await restoreOAuthSession(atp_did);
     if (sessionResult.ok) {
@@ -134,24 +146,28 @@ export async function deleteAtprotoSubscriptionForDid(
         credentialSession.fetchHandler.bind(credentialSession),
       );
       // Delete from both collections (old and new schema) - one or both may exist
-      let rkey = new AtUri(existingSubscription.uri).rkey;
-      await Promise.all([
-        agent.pub.leaflet.graph.subscription
-          .delete({ repo: atp_did, rkey })
-          .catch(() => {}),
-        agent.site.standard.graph.subscription
-          .delete({ repo: atp_did, rkey })
-          .catch(() => {}),
-      ]);
+      await Promise.all(
+        existingSubscriptions.flatMap(({ uri }) => {
+          let rkey = new AtUri(uri).rkey;
+          return [
+            agent.pub.leaflet.graph.subscription
+              .delete({ repo: atp_did, rkey })
+              .catch(() => {}),
+            agent.site.standard.graph.subscription
+              .delete({ repo: atp_did, rkey })
+              .catch(() => {}),
+          ];
+        }),
+      );
     }
 
     await supabaseServerClient
       .from("publication_subscriptions")
       .delete()
       .eq("identity", atp_did)
-      .eq("publication", publication);
+      .in("publication", publicationUris);
 
-    return existingSubscription.uri;
+    return existingSubscriptions[0].uri;
   } catch (e) {
     console.error(
       "[deleteAtprotoSubscriptionForDid] failed:",
