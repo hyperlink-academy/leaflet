@@ -11,7 +11,10 @@ import { requestPublicationEmailSubscription } from "actions/publications/subscr
 import { subscribeToPublication } from "actions/publications/subscribeToPublication";
 import { actionErrorContent } from "components/OAuthError";
 import { SUBSCRIBE_ERROR_MESSAGES } from "./subscribeErrors";
-import { onMouseDown as iosOnPointerDown } from "src/utils/iosInputMouseDown";
+import {
+  onMouseDown,
+  skipRadixPointerDownFocus,
+} from "src/utils/iosInputMouseDown";
 import { theme } from "tailwind.config";
 import { EmailTiny } from "components/Icons/EmailTiny";
 import { Avatar } from "components/Avatar";
@@ -294,27 +297,33 @@ export const EmailConfirm = (props: {
         <div className="flex gap-1 pt-4 w-full justify-center">
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
           <OneTimePasswordField.Input
             className={inputClassName}
-            onPointerDown={iosOnPointerDown}
+            onPointerDown={skipRadixPointerDownFocus}
+            onMouseDown={onMouseDown}
           />
         </div>
         <OneTimePasswordField.HiddenInput />

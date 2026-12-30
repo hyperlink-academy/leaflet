@@ -11,3 +11,13 @@ export function onMouseDown(e: React.MouseEvent<HTMLInputElement>) {
     target.style.transform = "";
   });
 }
+
+// Focusing on pointerdown opens the iOS keyboard mid-tap; the page pans, the tap
+// ends off its target, and the input loses focus. Radix skips its own pointerdown
+// focus when the React event reads as prevented. Only the React event is marked,
+// because preventing the native one would suppress the mousedown that focuses.
+export function skipRadixPointerDownFocus(
+  e: React.PointerEvent<HTMLInputElement>,
+) {
+  if (isIOS()) e.defaultPrevented = true;
+}
