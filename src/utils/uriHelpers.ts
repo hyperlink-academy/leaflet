@@ -1,10 +1,16 @@
 import { AtUri } from "@atproto/syntax";
 import { ids } from "lexicons/api/lexicons";
 
+// URL segments reach these helpers as candidate rkeys, but can also be names or
+// custom paths that no record key could hold.
+const RECORD_KEY = /^(?!\.$|\.\.$)[A-Za-z0-9._:~-]{1,512}$/;
+
 /**
- * Both URIs a document may be stored under, the site.standard one first.
+ * Both URIs a document may be stored under, the site.standard one first. Empty
+ * when `rkey` isn't a valid record key.
  */
 export function documentUriVariants(did: string, rkey: string): string[] {
+  if (!RECORD_KEY.test(rkey)) return [];
   return [
     AtUri.make(did, ids.SiteStandardDocument, rkey).toString(),
     AtUri.make(did, ids.PubLeafletDocument, rkey).toString(),
@@ -17,8 +23,10 @@ export function documentUriVariants(did: string, rkey: string): string[] {
  * or site.standard.document namespaces.
  */
 export function documentUriFilter(did: string, rkey: string): string {
-  const [standard, legacy] = documentUriVariants(did, rkey);
-  return `uri.eq.${standard},uri.eq.${legacy}`;
+  const uris = documentUriVariants(did, rkey);
+  // `uri` is never null, so this matches nothing.
+  if (uris.length === 0) return "uri.is.null";
+  return uris.map((uri) => `uri.eq.${uri}`).join(",");
 }
 
 /**
@@ -45,7 +53,7 @@ export function publicationNameOrUriFilter(
   nameOrRkey: string,
 ): string {
   let standard, legacy;
-  if (/^(?!\.$|\.\.$)[A-Za-z0-9._:~-]{1,512}$/.test(nameOrRkey)) {
+  if (RECORD_KEY.test(nameOrRkey)) {
     standard = AtUri.make(
       did,
       ids.SiteStandardPublication,

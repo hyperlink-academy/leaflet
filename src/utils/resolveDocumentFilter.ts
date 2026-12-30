@@ -39,21 +39,24 @@ export const resolveDocumentFilter = cache(async function resolveDocumentFilter(
       (max, row) => (!max || row.document > max ? row.document : max),
       undefined,
     );
-  const rkeyFilter = documentUriFilter(did, segment);
   const filedHere = newest(
     (data ?? []).filter((row) => row.publication === publicationUri),
   );
   if (filedHere) return `uri.eq.${filedHere}`;
   const filedUnderLegacy = newest(data ?? []);
-  if (!filedUnderLegacy) return rkeyFilter;
+  if (!filedUnderLegacy) return documentUriFilter(did, segment);
 
   // Prev/next and canonical links address posts by rkey, so one of the
   // publication's own posts comes before a legacy-filed path.
+  const rkeyUris = documentUriVariants(did, segment);
+  if (rkeyUris.length === 0) return `uri.eq.${filedUnderLegacy}`;
   const { data: ownPost } = await supabaseServerClient
     .from("documents_in_publications")
     .select("document")
     .eq("publication", publicationUri)
-    .in("document", documentUriVariants(did, segment))
+    .in("document", rkeyUris)
     .limit(1);
-  return ownPost?.length ? rkeyFilter : `uri.eq.${filedUnderLegacy}`;
+  return ownPost?.length
+    ? documentUriFilter(did, segment)
+    : `uri.eq.${filedUnderLegacy}`;
 });

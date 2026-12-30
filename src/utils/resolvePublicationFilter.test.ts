@@ -113,3 +113,14 @@ test("a legacy-filed path doesn't take over the rkey of the publication's own po
     `uri.eq.${post("abc")}`,
   );
 });
+
+test("a custom path that can't be an rkey resolves by path, or to nothing", async () => {
+  const post = (rkey: string) => `at://${did}/site.standard.document/${rkey}`;
+  const resolve = () =>
+    resolveDocumentFilter(did, standard("one"), "hello world");
+  expect(await resolve()).toBe("uri.is.null");
+  for (const publication of [legacy("one"), standard("one")]) {
+    filings = [{ document: post("abc"), publication, path: "/hello world" }];
+    expect(await resolve()).toBe(`uri.eq.${post("abc")}`);
+  }
+});
