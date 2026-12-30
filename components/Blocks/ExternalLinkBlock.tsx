@@ -1,7 +1,7 @@
 import { useEntitySetContext } from "components/EntitySetProvider";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEntity, useReplicache } from "src/replicache";
-import { useIsBlockSelected } from "src/useUIState";
+import { useIsBlockSelected, useUIState } from "src/useUIState";
 import { addLinkBlock } from "src/utils/addLinkBlock";
 import { addBlockBelow } from "src/utils/addBlockBelow";
 import { BlockProps, BlockLayout } from "./Block";
@@ -14,6 +14,7 @@ import { elementId } from "src/utils/elementId";
 import { focusBlock } from "src/utils/focusBlock";
 import { CheckTiny } from "components/Icons/CheckTiny";
 import { LinkSmall } from "components/Icons/LinkSmall";
+import { LinkCardEditModal } from "./LinkCardEditModal";
 
 export const ExternalLinkBlock = (
   props: BlockProps & { preview?: boolean },
@@ -23,6 +24,7 @@ export const ExternalLinkBlock = (
   let title = useEntity(props.entityID, "link/title");
   let description = useEntity(props.entityID, "link/description");
   let url = useEntity(props.entityID, "link/url");
+  let wasSelected = useRef(false);
 
   let isSelected = useIsBlockSelected(props.entityID);
   useEffect(() => {
@@ -66,12 +68,30 @@ export const ExternalLinkBlock = (
       hasBackground="page"
       borderOnHover
       className="externalLinkBlock flex relative group/linkBlock h-[104px] p-0!"
+      extraOptions={
+        !props.preview ? (
+          <LinkCardEditModal entityID={props.entityID} />
+        ) : undefined
+      }
     >
       <a
         href={url?.data.value}
         target="_blank"
         referrerPolicy="no-referrer"
         className="flex w-full h-full text-primary hover:no-underline no-underline"
+        // Runs before the block's own mousedown handler selects it.
+        onMouseDown={() => {
+          let { selectedBlocks } = useUIState.getState();
+          wasSelected.current =
+            selectedBlocks.length === 1 &&
+            selectedBlocks[0].entityID === props.entityID;
+        }}
+        onClick={(e) => {
+          if (props.preview || !permissions.write) return;
+          // detail is 0 when the link is activated from the keyboard.
+          if (e.metaKey || e.ctrlKey || e.detail === 0) return;
+          if (!wasSelected.current) e.preventDefault();
+        }}
       >
         <div className="pt-2 pb-2 px-3 grow min-w-0">
           <div className="flex flex-col w-full min-w-0 h-full grow ">
@@ -100,13 +120,15 @@ export const ExternalLinkBlock = (
           </div>
         </div>
 
-        <div
-          className={`linkBlockPreview w-[120px] m-2 -mb-2 bg-cover shrink-0 rounded-t-md border border-border rotate-[4deg] origin-center`}
-          style={{
-            backgroundImage: `url(${previewImage?.data.src})`,
-            backgroundPosition: "center",
-          }}
-        />
+        {previewImage && (
+          <div
+            className={`linkBlockPreview w-[120px] m-2 -mb-2 bg-cover shrink-0 rounded-t-md border border-border rotate-[4deg] origin-center`}
+            style={{
+              backgroundImage: `url(${previewImage.data.src})`,
+              backgroundPosition: "center",
+            }}
+          />
+        )}
       </a>
     </BlockLayout>
   );

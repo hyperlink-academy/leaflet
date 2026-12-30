@@ -461,4 +461,36 @@ describe("processBlocksToPages", () => {
       expect.not.objectContaining({ alignment: expect.anything() }),
     ]);
   });
+
+  it("publishes a link card's edited title and URL, cleared description, and no image", async () => {
+    const str = (attribute: Attribute, value: string) =>
+      fact({ entity: "link", attribute, data: { type: "string", value } });
+    const { pages } = await processBlocksToPages({
+      facts: [
+        fact({
+          entity: "root",
+          attribute: "root/page",
+          data: { type: "ordered-reference", value: "page", position: "a0" },
+        }),
+        child("page", "link", "a0"),
+        block("link", "link"),
+        str("link/url", "https://example.com/post"),
+        str("link/title", "Why this matters"),
+        str("link/description", ""),
+      ],
+      root_entity: "root",
+      hooks: { uploadImage: async () => undefined, uploadPoll: null },
+    });
+    expect(pages[0].blocks).toEqual([
+      expect.objectContaining({
+        block: {
+          $type: "pub.leaflet.blocks.website",
+          src: "https://example.com/post",
+          title: "Why this matters",
+          description: "",
+          previewImage: undefined,
+        },
+      }),
+    ]);
+  });
 });

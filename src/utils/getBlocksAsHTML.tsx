@@ -333,7 +333,7 @@ const BlockTypeToHTML: {
     if (!url) return "";
     return (
       <a href={url.data.value} target="_blank">
-        {title.data.value}
+        {title?.data.value.trim() || url.data.value}
       </a>
     );
   },

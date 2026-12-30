@@ -16,6 +16,7 @@ import { deleteBlock } from "src/utils/deleteBlock";
 import { UndoManager } from "src/undoManager";
 import { groupCanvasBlockAndAddBelow } from "src/utils/groupCanvasBlock";
 import { isBlockGroup, pageOfParent } from "src/utils/blockGroups";
+import { elementId } from "src/utils/elementId";
 
 export function useBlockKeyboardHandlers(
   props: BlockProps & { preview?: boolean },
@@ -57,6 +58,16 @@ export function useBlockKeyboardHandlers(
       }[e.key];
 
       let el = e.target as HTMLElement;
+      // Keys pressed in a popup over the block belong to the popup. A block
+      // edited inside a dialog still handles its own.
+      let dialog = el.closest?.('[role="dialog"], [role="alertdialog"]');
+      if (
+        dialog &&
+        !dialog.contains(
+          document.getElementById(elementId.block(props.entityID).container),
+        )
+      )
+        return;
       let inFormField =
         el.tagName === "LABEL" ||
         el.tagName === "INPUT" ||
