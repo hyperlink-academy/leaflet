@@ -1,6 +1,10 @@
 import { AtUri } from "@atproto/syntax";
 import { AtpBaseClient, PubLeafletGraphRecommendations } from "lexicons/api";
 import { ids } from "lexicons/api/lexicons";
+import { eq } from "drizzle-orm";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { publication_recommendations } from "drizzle/schema";
+import { pool } from "supabase/pool";
 import { supabaseServerClient } from "supabase/serverClient";
 
 // Recommendations live in a standalone pub.leaflet.graph.recommendations
@@ -41,24 +45,33 @@ export async function writeRecommendations(
     record,
     validate: false,
   });
-  await replaceRecommendationRows(recordUri, publicationUri, recommendations);
+  // The record is written either way, and the appview indexes it too.
+  await replaceRecommendationRows(
+    drizzle(pool),
+    recordUri,
+    publicationUri,
+    recommendations,
+  ).catch((e) => console.error("[writeRecommendations] rows failed:", e));
 }
 
 export async function replaceRecommendationRows(
+  db: NodePgDatabase,
   recordUri: string,
   publicationUri: string,
   recommendations: string[],
 ) {
-  await supabaseServerClient
-    .from("publication_recommendations")
-    .delete()
-    .eq("uri", recordUri);
-  await supabaseServerClient.from("publication_recommendations").insert(
-    recommendations.map((recommendation, sort_order) => ({
-      uri: recordUri,
-      publication: publicationUri,
-      recommendation,
-      sort_order,
-    })),
-  );
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(publication_recommendations)
+      .where(eq(publication_recommendations.uri, recordUri));
+    if (recommendations.length > 0)
+      await tx.insert(publication_recommendations).values(
+        recommendations.map((recommendation, sort_order) => ({
+          uri: recordUri,
+          publication: publicationUri,
+          recommendation,
+          sort_order,
+        })),
+      );
+  });
 }

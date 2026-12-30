@@ -1,4 +1,6 @@
 import { subscribeToPublication } from "actions/publications/subscribeToPublication";
+import { autoRepairEnabled } from "src/publicationLinkRepair/autoRepair";
+import type { IdentityMetadata } from "src/utils/identityMetadata";
 import { backfillAtprotoSubscriptionsForIdentity } from "src/subscriptions/atproto";
 import { recommendAction } from "actions/recommendAction";
 import { cookies } from "next/headers";
@@ -307,14 +309,23 @@ export async function GET(
             });
         }
 
-        if (
-          metadata?.needsPublicationLinkRepair &&
-          process.env.NODE_ENV === "production"
-        )
-          await inngest.send({
-            name: "user/repair-publication-links",
-            data: { did: session.did, dryRun: false },
-          });
+        const linkRepair = (metadata as IdentityMetadata | null)
+          ?.publicationLinkRepair;
+        if (linkRepair && autoRepairEnabled())
+          await inngest
+            .send({
+              name: "user/repair-publication-links",
+              data: {
+                did: session.did,
+                dryRun: false,
+                automatic: true,
+                ...(linkRepair === "all" ? {} : { publications: linkRepair }),
+              },
+            })
+            // Still pending, so the next sign-in tries again.
+            .catch((e) =>
+              console.error("[oauth/callback] link repair not queued:", e),
+            );
 
         let { data: token } = await supabaseServerClient
           .from("email_auth_tokens")

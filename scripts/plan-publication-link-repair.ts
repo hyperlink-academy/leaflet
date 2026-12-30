@@ -12,9 +12,10 @@ import { readRepairableRecords } from "src/publicationLinkRepair/pds";
 import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 /**
- * Lists every repair the user/repair-publication-links job would make, across
- * the network. Reads public PDS records only: no database, no session, no
- * writes.
+ * Lists the repairs the user/repair-publication-links job may make, across the
+ * network. Reads public PDS records only: no database, no session, no writes.
+ * The job also checks our tables, and skips subscriptions and posts that
+ * aren't in them.
  *
  *   npx tsx scripts/plan-publication-link-repair.ts [--dids=did:a,did:b] [--out=plan.json]
  *

@@ -1,19 +1,36 @@
 import { AtUri } from "@atproto/syntax";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { AtpBaseClient } from "lexicons/api";
-import type { Json } from "supabase/database.types";
-import { supabaseServerClient } from "supabase/serverClient";
-import { indexSubscription } from "src/subscriptions/indexSubscription";
 import { replaceRecommendationRows } from "src/utils/writeRecommendations";
-import { revalidateDocumentPaths } from "src/utils/revalidatePublication";
-import { standardPublicationUri } from "src/utils/standardPublicationUri";
 import { relinkRecord, type LinkRepair, type RepoRecord } from "./plan";
+import {
+  mergeSubscriptionRows,
+  moveDocumentRows,
+  moveSubscriptionRow,
+} from "./tables";
 
-export type RepairOutcome = "repaired" | "deleted" | "skipped";
+export type RepairOutcome =
+  | "repaired"
+  | "deleted"
+  // Gone or edited since the plan.
+  | "changed"
+  // No subscription row on our side: most likely an unsubscribe that couldn't
+  // reach the PDS. Left alone, see ./tables.
+  | "not_subscribed"
+  // A post we have no copy of.
+  | "not_indexed";
+
+export type RepairContext = {
+  agent: AtpBaseClient;
+  db: NodePgDatabase;
+  // The repo's head commit, for guarding a write on more than one record.
+  latestCommit: () => Promise<string>;
+};
 
 async function getRecord(
   agent: AtpBaseClient,
   uri: string,
-): Promise<(RepoRecord & { cid?: string }) | null> {
+): Promise<(RepoRecord & { cid: string }) | null> {
   const { host: repo, collection, rkey } = new AtUri(uri);
   try {
     const { data } = await agent.com.atproto.repo.getRecord({
@@ -21,6 +38,8 @@ async function getRecord(
       collection,
       rkey,
     });
+    // Without a cid to swap against, a write couldn't be guarded.
+    if (!data.cid) throw new Error(`PDS returned no cid for ${uri}`);
     return { uri, cid: data.cid, value: data.value as RepoRecord["value"] };
   } catch (e) {
     const { error, message } = e as { error?: string; message?: string };
@@ -34,142 +53,96 @@ async function getRecord(
   }
 }
 
-// Writes one planned repair to the PDS, then brings our tables in line. The
-// record is read again first and written with swapRecord, so an edit or
-// unsubscribe made since the plan (or mid-write) is never overwritten; that
-// also makes a retry after a lost response finish the job.
+// Makes one planned repair: our tables first (see ./tables), then the PDS.
+// Records are read again here and written only if unchanged since, so an edit
+// or deletion made after the plan wins. Safe to retry at any point.
 export async function applyLinkRepair(
-  agent: AtpBaseClient,
+  ctx: RepairContext,
   repair: LinkRepair,
+): Promise<RepairOutcome> {
+  return repair.action === "delete"
+    ? deleteDuplicate(ctx, repair)
+    : updateLinks(ctx, repair);
+}
+
+async function deleteDuplicate(
+  { agent, db, latestCommit }: RepairContext,
+  repair: Extract<LinkRepair, { action: "delete" }>,
+): Promise<RepairOutcome> {
+  const { host: repo, collection, rkey } = new AtUri(repair.uri);
+  // Read before the records: swapCommit then fails the delete if either of
+  // them has changed since.
+  const swapCommit = await latestCommit();
+  const [duplicate, kept] = await Promise.all([
+    getRecord(agent, repair.uri),
+    getRecord(agent, repair.keep),
+  ]);
+  if (
+    kept?.value.publication !== repair.publication ||
+    duplicate?.value.publication !== repair.legacy
+  )
+    return "changed";
+
+  const subscribed = await mergeSubscriptionRows(db, {
+    did: repo,
+    duplicate: repair.uri,
+    keep: repair.keep,
+    publication: repair.publication,
+  });
+  if (!subscribed) return "not_subscribed";
+  await agent.com.atproto.repo.deleteRecord({
+    repo,
+    collection,
+    rkey,
+    swapRecord: duplicate.cid,
+    swapCommit,
+  });
+  return "deleted";
+}
+
+async function updateLinks(
+  { agent, db }: RepairContext,
+  repair: Extract<LinkRepair, { action: "update" }>,
 ): Promise<RepairOutcome> {
   const { host: repo, collection, rkey } = new AtUri(repair.uri);
   const current = await getRecord(agent, repair.uri);
-
-  if (repair.action === "delete") {
-    const kept = await getRecord(agent, repair.keep);
-    if (kept?.value.publication !== repair.publication) return "skipped";
-    if (current) {
-      if (
-        standardPublicationUri(String(current.value.publication)) !==
-        repair.publication
-      )
-        return "skipped";
-      await agent.com.atproto.repo.deleteRecord({
-        repo,
-        collection,
-        rkey,
-        swapRecord: current.cid,
-      });
-    }
-    // The one row for this subscription may name the record just deleted.
-    await syncSubscription(kept);
-    check(
-      await supabaseServerClient
-        .from("publication_subscriptions")
-        .delete()
-        .eq("uri", repair.uri),
-    );
-    return "deleted";
-  }
-
-  if (!current) return "skipped";
-  const relinked = relinkRecord(current, repair.links);
-  if (relinked)
-    await agent.com.atproto.repo.putRecord({
-      repo,
-      collection,
-      rkey,
-      record: relinked,
-      swapRecord: current.cid,
-      validate: false,
-    });
-  const record = { uri: repair.uri, value: relinked ?? current.value };
+  const relinked = current && relinkRecord(current, repair.links);
+  if (!current || !relinked) return "changed";
 
   switch (collection) {
-    case "site.standard.graph.subscription":
-      await syncSubscription(record);
+    case "site.standard.graph.subscription": {
+      const subscribed = await moveSubscriptionRow(db, {
+        did: repo,
+        uri: repair.uri,
+        publication: relinked.publication as string,
+      });
+      if (!subscribed) return "not_subscribed";
       break;
-    case "site.standard.document":
-      await syncDocument(record, repair.links);
+    }
+    case "site.standard.document": {
+      const indexed = await moveDocumentRows(db, {
+        uri: repair.uri,
+        legacySite: current.value.site as string,
+      });
+      if (!indexed) return "not_indexed";
       break;
+    }
     case "pub.leaflet.graph.recommendations":
       await replaceRecommendationRows(
-        record.uri,
-        record.value.publication as string,
-        record.value.recommendations as string[],
+        db,
+        repair.uri,
+        relinked.publication as string,
+        relinked.recommendations as string[],
       );
   }
-  return "repaired";
-}
 
-function check(result: { error: { message: string } | null }) {
-  if (result.error) throw new Error(result.error.message);
-}
-
-async function syncSubscription(record: RepoRecord) {
-  await indexSubscription(supabaseServerClient, {
-    uri: record.uri,
-    did: new AtUri(record.uri).host,
-    publication: record.value.publication as string,
-    record: record.value as Json,
+  await agent.com.atproto.repo.putRecord({
+    repo,
+    collection,
+    rkey,
+    record: relinked,
+    swapRecord: current.cid,
+    validate: false,
   });
-}
-
-// Only the publication link moves: documents.data can hold more than the PDS
-// record does (a gated post's full content, inflated blob pages).
-async function syncDocument(record: RepoRecord, links: Record<string, string>) {
-  const site = record.value.site as string;
-  const legacySite = Object.keys(links).find((from) => links[from] === site);
-  if (!legacySite) return;
-
-  const [document, membership] = await Promise.all([
-    supabaseServerClient
-      .from("documents")
-      .select("data")
-      .eq("uri", record.uri)
-      .maybeSingle(),
-    supabaseServerClient
-      .from("documents_in_publications")
-      .select("members_only")
-      .eq("document", record.uri)
-      .eq("publication", legacySite)
-      .maybeSingle(),
-  ]);
-  check(document);
-  check(membership);
-
-  const data = document.data?.data as Record<string, Json> | undefined;
-  if (data?.site === legacySite)
-    check(
-      await supabaseServerClient
-        .from("documents")
-        .update({ data: { ...data, site } })
-        .eq("uri", record.uri),
-    );
-  if (membership.data) {
-    check(
-      await supabaseServerClient.from("documents_in_publications").upsert({
-        document: record.uri,
-        publication: site,
-        members_only: membership.data.members_only,
-      }),
-    );
-    check(
-      await supabaseServerClient
-        .from("documents_in_publications")
-        .delete()
-        .eq("document", record.uri)
-        .eq("publication", legacySite),
-    );
-  }
-  // The draft publishes to the publication it's linked to, so leaving it behind
-  // would undo this on the next update.
-  check(
-    await supabaseServerClient
-      .from("leaflets_in_publications")
-      .update({ publication: site })
-      .eq("doc", record.uri)
-      .eq("publication", legacySite),
-  );
-  await revalidateDocumentPaths(record.uri);
+  return "repaired";
 }

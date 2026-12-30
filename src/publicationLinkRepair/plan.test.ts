@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { legacyPublicationRefs, planLinkRepairs, relinkRecord } from "./plan";
+import {
+  legacyPublicationRefs,
+  planLinkRepairs,
+  relinkRecord,
+  splitUnsubscribed,
+} from "./plan";
 
 const LEGACY = "at://did:plc:owner/pub.leaflet.publication/3abc";
 const STANDARD = "at://did:plc:owner/site.standard.publication/3abc";
@@ -30,6 +35,7 @@ describe("planning", () => {
       {
         action: "delete",
         uri: stale.uri,
+        legacy: LEGACY,
         publication: STANDARD,
         keep: correct.uri,
       },
@@ -43,6 +49,7 @@ describe("planning", () => {
       {
         action: "delete",
         uri: newer.uri,
+        legacy: LEGACY,
         publication: STANDARD,
         keep: older.uri,
       },
@@ -92,4 +99,22 @@ describe("relinking", () => {
   test("a record edited since the plan is left alone", () => {
     expect(relinkRecord(sub("1", UNMIGRATED), links)).toBeNull();
   });
+});
+
+test("subscriptions we have no row for are left out", () => {
+  const document = {
+    uri: "at://did:plc:me/site.standard.document/1",
+    value: { site: LEGACY },
+  };
+  const planned = planLinkRepairs(
+    [sub("1", LEGACY), sub("2", LEGACY), document],
+    migrated,
+  );
+  expect(splitUnsubscribed(planned, new Set([STANDARD]))).toEqual({
+    repairs: planned,
+    notSubscribed: [],
+  });
+  const { repairs, notSubscribed } = splitUnsubscribed(planned, new Set());
+  expect(repairs.map((r) => r.uri)).toEqual([document.uri]);
+  expect(notSubscribed).toHaveLength(2);
 });

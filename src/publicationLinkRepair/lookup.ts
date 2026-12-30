@@ -24,36 +24,68 @@ export async function findMigrated(legacyUris: string[]): Promise<Set<string>> {
   return migrated;
 }
 
-// Accounts whose subscriptions or recommendations name a just-migrated
-// publication. Our subscription rows mostly carry the migrated uri by now, but
-// the subscribers' own records may not.
+async function allPages<T>(
+  fetchPage: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await fetchPage(from, from + PAGE - 1);
+    if (error)
+      throw new Error(`Failed to look up publication links: ${error.message}`);
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) return rows;
+  }
+}
+
+// Accounts whose subscriptions or recommendations may still name these legacy
+// publications, the owner's own included. Our subscription rows mostly carry
+// the migrated uri by now, but the subscribers' own records may not.
 export async function findAccountsLinkingTo(
-  publicationUriMap: Record<string, string>,
-  ownerDid: string,
+  legacyUris: string[],
 ): Promise<string[]> {
   const dids = new Set<string>();
-  for (const [legacyUri, migratedUri] of Object.entries(publicationUriMap)) {
-    if (legacyUri === migratedUri) continue;
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabaseServerClient
+  for (const legacyUri of legacyUris) {
+    const uris = [legacyUri, standardPublicationUri(legacyUri)];
+    const subscriptions = await allPages((from, to) =>
+      supabaseServerClient
         .from("publication_subscriptions")
         .select("identity")
-        .in("publication", [migratedUri, legacyUri])
+        .in("publication", uris)
         .order("identity")
-        .range(from, from + PAGE - 1);
-      if (error)
-        throw new Error(`Failed to fetch subscribers: ${error.message}`);
-      for (const row of data) dids.add(row.identity);
-      if (data.length < PAGE) break;
-    }
-    const { data, error } = await supabaseServerClient
-      .from("publication_recommendations")
-      .select("publication")
-      .eq("recommendation", legacyUri);
-    if (error)
-      throw new Error(`Failed to fetch recommendations: ${error.message}`);
-    for (const row of data) dids.add(new AtUri(row.publication).host);
+        .order("publication")
+        .range(from, to),
+    );
+    for (const row of subscriptions) dids.add(row.identity);
+    const recommendations = await allPages((from, to) =>
+      supabaseServerClient
+        .from("publication_recommendations")
+        .select("publication")
+        .eq("recommendation", legacyUri)
+        .order("publication")
+        .range(from, to),
+    );
+    for (const row of recommendations)
+      dids.add(new AtUri(row.publication).host);
+    dids.add(new AtUri(legacyUri).host);
   }
-  dids.delete(ownerDid);
   return [...dids];
+}
+
+// The publications an account is subscribed to on our side, under their
+// migrated uris.
+export async function findSubscribedPublications(
+  did: string,
+): Promise<Set<string>> {
+  const rows = await allPages((from, to) =>
+    supabaseServerClient
+      .from("publication_subscriptions")
+      .select("publication")
+      .eq("identity", did)
+      .order("publication")
+      .range(from, to),
+  );
+  return new Set(rows.map((r) => standardPublicationUri(r.publication)));
 }

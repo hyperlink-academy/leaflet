@@ -8,22 +8,19 @@ export async function readRepairableRecords(
   pds: string,
 ): Promise<RepoRecord[]> {
   const agent = new AtpAgent({ service: pds });
-  const perCollection = await Promise.all(
-    REPAIRABLE_COLLECTIONS.map(async (collection) => {
-      const records: RepoRecord[] = [];
-      let cursor: string | undefined;
-      do {
-        const { data } = await agent.com.atproto.repo.listRecords({
-          repo: did,
-          collection,
-          limit: 100,
-          cursor,
-        });
-        records.push(...data.records);
-        cursor = data.records.length > 0 ? data.cursor : undefined;
-      } while (cursor);
-      return records;
-    }),
-  );
-  return perCollection.flat();
+  const records: RepoRecord[] = [];
+  for (const collection of REPAIRABLE_COLLECTIONS) {
+    let cursor: string | undefined;
+    do {
+      const { data } = await agent.com.atproto.repo.listRecords({
+        repo: did,
+        collection,
+        limit: 100,
+        cursor,
+      });
+      records.push(...data.records);
+      cursor = data.records.length > 0 ? data.cursor : undefined;
+    } while (cursor);
+  }
+  return records;
 }

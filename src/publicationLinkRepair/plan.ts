@@ -22,7 +22,13 @@ export type LinkRepair =
       links: Record<string, string>;
     }
   // A subscription whose repaired form another record already holds.
-  | { action: "delete"; uri: string; publication: string; keep: string };
+  | {
+      action: "delete";
+      uri: string;
+      legacy: string;
+      publication: string;
+      keep: string;
+    };
 
 function isLegacyPublication(uri: unknown): uri is string {
   return typeof uri === "string" && standardPublicationUri(uri) !== uri;
@@ -78,7 +84,13 @@ export function planLinkRepairs(
       const publication = standardPublicationUri(stale[0]);
       const keep = subscriptionFor.get(publication);
       if (keep) {
-        deletes.push({ action: "delete", uri: record.uri, publication, keep });
+        deletes.push({
+          action: "delete",
+          uri: record.uri,
+          legacy: stale[0],
+          publication,
+          keep,
+        });
         continue;
       }
       subscriptionFor.set(publication, record.uri);
@@ -124,4 +136,23 @@ export function relinkRecord(
       };
     }
   }
+}
+
+// Splits off repairs of subscriptions to publications the account isn't
+// subscribed to on our side (see ./tables for why those are left alone).
+export function splitUnsubscribed(
+  repairs: LinkRepair[],
+  subscribed: Set<string>,
+): { repairs: LinkRepair[]; notSubscribed: string[] } {
+  const isUnsubscribed = (repair: LinkRepair) => {
+    if (repair.action === "delete") return !subscribed.has(repair.publication);
+    return (
+      new AtUri(repair.uri).collection === "site.standard.graph.subscription" &&
+      !Object.values(repair.links).some((uri) => subscribed.has(uri))
+    );
+  };
+  return {
+    repairs: repairs.filter((r) => !isUnsubscribed(r)),
+    notSubscribed: repairs.filter(isUnsubscribed).map((r) => r.uri),
+  };
 }
