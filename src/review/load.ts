@@ -1,4 +1,6 @@
 import { toReviewDocument } from "./content";
+import { themeCustomizations } from "./theme";
+import { PRO_ENTITLEMENT_KEY } from "src/entitlements";
 import type {
   AccountBundle,
   Queryable,
@@ -45,6 +47,7 @@ function describePublication(row: {
     description:
       typeof record.description === "string" ? record.description : null,
     url,
+    customTheme: themeCustomizations(record),
   };
 }
 
@@ -53,7 +56,7 @@ export async function loadAccounts(
   db: Queryable,
   dids: string[],
 ): Promise<AccountBundle[]> {
-  let [docs, pubs, labels] = await Promise.all([
+  let [docs, pubs, labels, domains, pro] = await Promise.all([
     db.query(
       `select d.uri, d.identity_did, d.data, d.sort_date, dp.publication
        from documents d
@@ -78,12 +81,37 @@ export async function loadAccounts(
        group by p.identity_did`,
       [dids],
     ),
+    db.query(
+      `select p.identity_did, array_agg(distinct pd.domain) as domains
+       from publication_domains pd
+       join publications p on p.uri = pd.publication
+       join custom_domains cd on cd.domain = pd.domain
+       where p.identity_did = any($1) and cd.confirmed
+         and pd.domain not like '%.leaflet.pub'
+       group by p.identity_did`,
+      [dids],
+    ),
+    db.query(
+      `select i.atp_did, e.source
+       from user_entitlements e join identities i on i.id = e.identity_id
+       where i.atp_did = any($1) and e.entitlement_key = $2
+         and (e.expires_at is null or e.expires_at > now())`,
+      [dids, PRO_ENTITLEMENT_KEY],
+    ),
   ]);
 
   let accounts = new Map<string, AccountBundle>(
     dids.map((did) => [
       did,
-      { did, profile: null, publications: [], documents: [], humanLabel: null },
+      {
+        did,
+        profile: null,
+        publications: [],
+        documents: [],
+        humanLabel: null,
+        customDomains: [],
+        pro: null,
+      },
     ]),
   );
   // A document can be indexed under both lexicon namespaces; keep one.
@@ -104,6 +132,14 @@ export async function loadAccounts(
   for (let row of labels.rows) {
     let account = accounts.get(row.identity_did);
     if (account) account.humanLabel = row.spam ? "spam" : "legit";
+  }
+  for (let row of domains.rows) {
+    let account = accounts.get(row.identity_did);
+    if (account) account.customDomains = row.domains;
+  }
+  for (let row of pro.rows) {
+    let account = accounts.get(row.atp_did);
+    if (account) account.pro = { source: row.source };
   }
   return [...accounts.values()];
 }

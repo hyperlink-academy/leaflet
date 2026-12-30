@@ -8,7 +8,9 @@ import { useToaster } from "components/Toast";
 import {
   blockAccount,
   blockSite,
+  clearAccount,
   unblockAccount,
+  unclearAccount,
 } from "actions/admin/reviewBlock";
 
 function useBlockAction() {
@@ -81,30 +83,31 @@ export function BlockSiteButton(props: { domain: string; accounts: number }) {
 }
 
 // The result stays in the row instead of refreshing the list, so the account
-// being worked on doesn't vanish and a wrong block can be undone in place.
-export function BlockAccountButton(props: {
+// being worked on doesn't vanish and a wrong call can be undone in place.
+export function AccountActions(props: {
   did: string;
   name: string;
   blocked: boolean;
+  cleared: boolean;
 }) {
   let { busy, run } = useBlockAction();
-  let [blocked, setBlocked] = useState(props.blocked);
-  let toggle = async (e: React.MouseEvent<HTMLElement>) => {
+  let [state, setState] = useState<"blocked" | "cleared" | "open">(
+    props.blocked ? "blocked" : props.cleared ? "cleared" : "open",
+  );
+  let act = async (
+    e: React.MouseEvent<HTMLElement>,
+    action: () => ReturnType<typeof blockAccount>,
+    done: string,
+    next: typeof state,
+  ) => {
     // The button is disabled and then replaced, either of which drops
     // keyboard focus; parking it on the card keeps j/k stepping from here.
     e.currentTarget
       .closest<HTMLElement>("[data-review-account]")
       ?.focus({ preventScroll: true });
-    let ok = await run(
-      () =>
-        blocked
-          ? unblockAccount({ did: props.did })
-          : blockAccount({ did: props.did }),
-      () => `${blocked ? "Unblocked" : "Blocked"} ${props.name}`,
-    );
-    if (ok) setBlocked(!blocked);
+    if (await run(action, () => done)) setState(next);
   };
-  if (blocked)
+  if (state === "blocked")
     return (
       <div className="flex items-center gap-2 shrink-0">
         <span className="text-sm font-bold">Blocked</span>
@@ -112,15 +115,72 @@ export function BlockAccountButton(props: {
           compact
           data-review-action
           disabled={busy}
-          onClick={toggle}
+          onClick={(e) =>
+            act(
+              e,
+              () => unblockAccount({ did: props.did }),
+              `Unblocked ${props.name}`,
+              "cleared",
+            )
+          }
         >
           {busy ? <DotLoader /> : "Unblock"}
         </ButtonSecondary>
       </div>
     );
+  if (state === "cleared")
+    return (
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="text-sm font-bold">Not spam</span>
+        <ButtonSecondary
+          compact
+          data-review-clear
+          disabled={busy}
+          onClick={(e) =>
+            act(
+              e,
+              () => unclearAccount({ did: props.did }),
+              `${props.name} is back in the queue`,
+              "open",
+            )
+          }
+        >
+          {busy ? <DotLoader /> : "Undo"}
+        </ButtonSecondary>
+      </div>
+    );
   return (
-    <ButtonPrimary compact data-review-action disabled={busy} onClick={toggle}>
-      {busy ? <DotLoader /> : "Block account"}
-    </ButtonPrimary>
+    <div className="flex items-center gap-2 shrink-0">
+      <ButtonSecondary
+        compact
+        data-review-clear
+        disabled={busy}
+        onClick={(e) =>
+          act(
+            e,
+            () => clearAccount({ did: props.did }),
+            `Marked ${props.name} not spam`,
+            "cleared",
+          )
+        }
+      >
+        {busy ? <DotLoader /> : "Not spam"}
+      </ButtonSecondary>
+      <ButtonPrimary
+        compact
+        data-review-action
+        disabled={busy}
+        onClick={(e) =>
+          act(
+            e,
+            () => blockAccount({ did: props.did }),
+            `Blocked ${props.name}`,
+            "blocked",
+          )
+        }
+      >
+        {busy ? <DotLoader /> : "Block account"}
+      </ButtonPrimary>
+    </div>
   );
 }

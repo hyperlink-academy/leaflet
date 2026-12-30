@@ -17,6 +17,7 @@ export type ReviewDocument = {
   chars: number;
   links: ReviewLink[];
   publishedAt: string | null;
+  coverImage: boolean;
 };
 
 export type ReviewPublication = {
@@ -24,6 +25,8 @@ export type ReviewPublication = {
   name: string;
   description: string | null;
   url: string | null;
+  // What differs from the default theme; empty when nothing does.
+  customTheme: string[];
 };
 
 export type ReviewProfile = {
@@ -43,6 +46,11 @@ export type AccountBundle = {
   publications: ReviewPublication[];
   documents: ReviewDocument[];
   humanLabel: "spam" | "legit" | null;
+  // Confirmed domains its publications are served on, other than the free
+  // leaflet.pub subdomain.
+  customDomains: string[];
+  // Null when it has no current Leaflet Pro entitlement.
+  pro: { source: string | null } | null;
 };
 
 export type SignalValue = number | string | boolean | null;
