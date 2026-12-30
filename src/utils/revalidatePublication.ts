@@ -144,6 +144,23 @@ function neighbourPostPaths(
     });
 }
 
+// Posts still filed under a migrated publication's legacy uri. Their pages
+// page through the migrated publication's posts.
+async function legacyFiledPostPaths(
+  publicationUri: string,
+  ownPosts: NeighbourDoc[],
+) {
+  const legacyUri = publicationUriVariants(publicationUri).find(
+    (uri) => standardPublicationUri(uri) !== uri,
+  );
+  if (!legacyUri || legacyUri === publicationUri) return [];
+  const ownRkeys = new Set(ownPosts.map((d) => new AtUri(d.uri).rkey));
+  return (await postNeighbours(legacyUri)).flatMap((d) => {
+    const rkey = new AtUri(d.uri).rkey;
+    return ownRkeys.has(rkey) ? [] : [`/${rkey}`, ...postSubpath(rkey, d.path)];
+  });
+}
+
 // Every cached page that lists or renders a document: the standalone /p/ URL
 // and, when it belongs to a publication, the post/index/archive paths and the
 // neighbouring posts whose prev/next buttons point at it. Callable before the
@@ -234,8 +251,12 @@ export async function revalidateDocumentPaths(
       publishedPagePaths(pub.uri),
       loadNeighbours ? postNeighbours(pub.uri) : Promise.resolve([]),
     ]);
+    const legacyFiledPaths = loadNeighbours
+      ? await legacyFiledPostPaths(pub.uri, neighbourDocs)
+      : [];
     revalidatePostPaths(pub.uri, [pub.name, ...names], docUri.rkey, docPath, [
       ...pagePaths,
+      ...legacyFiledPaths,
       ...(loadNeighbours
         ? neighbourPostPaths(prefs, neighbourDocs, {
             uri: documentUri,
@@ -310,7 +331,11 @@ export async function revalidateAllPublicationPaths(
     standalone.push(`/p/${docUri.host}/${docUri.rkey}`);
   }
   const subList = [...subpaths];
-  for (const name of new Set([null, ...names, ...storedNames]))
+  const { host, rkey } = new AtUri(pubUri);
+  standalone.push(`/subscribe/${host}/${rkey}`);
+  for (const name of new Set([null, ...names, ...storedNames])) {
     revalidatePublicationPaths(pubUri, name, subList);
+    if (name) standalone.push(`/subscribe/${host}/${name}`);
+  }
   for (const path of standalone) revalidatePath(path);
 }

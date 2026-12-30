@@ -92,7 +92,7 @@ export const getPostPageData = cache(async function getPostPageData(
   if (
     publicationName &&
     !matchesPublicationSegment(
-      [documentPublication, filedPublication],
+      documentPublication,
       did,
       publicationName,
       pub?.uri,

@@ -102,3 +102,14 @@ test("a post filed under the legacy uri is found by path, behind the publication
     `uri.eq.${post("a")}`,
   );
 });
+
+test("a legacy-filed path doesn't take over the rkey of the publication's own post", async () => {
+  const post = (rkey: string) => `at://${did}/site.standard.document/${rkey}`;
+  filings = [
+    { document: post("abc"), publication: standard("one"), path: "/new-title" },
+    { document: post("z"), publication: legacy("one"), path: "/abc" },
+  ];
+  expect(await resolveDocumentFilter(did, standard("one"), "abc")).toContain(
+    `uri.eq.${post("abc")}`,
+  );
+});

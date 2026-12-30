@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { supabaseServerClient } from "supabase/serverClient";
 import { publicationUriVariants } from "src/utils/publicationUriVariants";
-import { documentUriFilter } from "src/utils/uriHelpers";
+import { documentUriFilter, documentUriVariants } from "src/utils/uriHelpers";
 
 /**
  * Resolves the trailing segment of a publication post URL to a documents
@@ -34,9 +34,26 @@ export const resolveDocumentFilter = cache(async function resolveDocumentFilter(
     .in("documents.data->>path", [path, path.slice(1)]);
 
   // A path can legally appear on more than one document; the newest uri wins.
-  const filedHere = data?.filter((row) => row.publication === publicationUri);
-  const uri = (filedHere?.length ? filedHere : data)?.reduce<
-    string | undefined
-  >((max, row) => (!max || row.document > max ? row.document : max), undefined);
-  return uri ? `uri.eq.${uri}` : documentUriFilter(did, segment);
+  const newest = (rows: { document: string }[]) =>
+    rows.reduce<string | undefined>(
+      (max, row) => (!max || row.document > max ? row.document : max),
+      undefined,
+    );
+  const rkeyFilter = documentUriFilter(did, segment);
+  const filedHere = newest(
+    (data ?? []).filter((row) => row.publication === publicationUri),
+  );
+  if (filedHere) return `uri.eq.${filedHere}`;
+  const filedUnderLegacy = newest(data ?? []);
+  if (!filedUnderLegacy) return rkeyFilter;
+
+  // Prev/next and canonical links address posts by rkey, so one of the
+  // publication's own posts comes before a legacy-filed path.
+  const { data: ownPost } = await supabaseServerClient
+    .from("documents_in_publications")
+    .select("document")
+    .eq("publication", publicationUri)
+    .in("document", documentUriVariants(did, segment))
+    .limit(1);
+  return ownPost?.length ? rkeyFilter : `uri.eq.${filedUnderLegacy}`;
 });

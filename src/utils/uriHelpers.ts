@@ -2,13 +2,22 @@ import { AtUri } from "@atproto/syntax";
 import { ids } from "lexicons/api/lexicons";
 
 /**
+ * Both URIs a document may be stored under, the site.standard one first.
+ */
+export function documentUriVariants(did: string, rkey: string): string[] {
+  return [
+    AtUri.make(did, ids.SiteStandardDocument, rkey).toString(),
+    AtUri.make(did, ids.PubLeafletDocument, rkey).toString(),
+  ];
+}
+
+/**
  * Returns an OR filter string for Supabase queries to match either namespace URI.
  * Used for querying documents that may be stored under either pub.leaflet.document
  * or site.standard.document namespaces.
  */
 export function documentUriFilter(did: string, rkey: string): string {
-  const standard = AtUri.make(did, ids.SiteStandardDocument, rkey).toString();
-  const legacy = AtUri.make(did, ids.PubLeafletDocument, rkey).toString();
+  const [standard, legacy] = documentUriVariants(did, rkey);
   return `uri.eq.${standard},uri.eq.${legacy}`;
 }
 

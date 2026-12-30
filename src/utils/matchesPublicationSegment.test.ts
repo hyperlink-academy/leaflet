@@ -2,45 +2,34 @@ import { expect, test } from "vitest";
 import { matchesPublicationSegment } from "./matchesPublicationSegment";
 
 const did = "did:plc:a";
-const filed = {
-  uri: `at://${did}/pub.leaflet.publication/one`,
-  name: "Old name",
-  identity_did: did,
-};
-const served = {
+const pub = {
   uri: `at://${did}/site.standard.publication/one`,
   name: "New name",
   identity_did: did,
 };
 const other = `at://${did}/site.standard.publication/two`;
 
-test("accepts the rkey and either name of a migrated publication", () => {
-  for (const segment of ["one", "Old name", "New name"])
-    expect(
-      matchesPublicationSegment([served, filed], did, segment, undefined),
-    ).toBe(true);
+test("accepts the rkey, the current name, and an old name resolving to it", () => {
+  expect(matchesPublicationSegment(pub, did, "one", pub.uri)).toBe(true);
+  expect(matchesPublicationSegment(pub, did, "New name", pub.uri)).toBe(true);
+  expect(matchesPublicationSegment(pub, did, "Old name", pub.uri)).toBe(true);
 });
 
-test("accepts a migrated post under an old name that resolves to its publication", () => {
-  expect(
-    matchesPublicationSegment([served, served], did, "Old name", served.uri),
-  ).toBe(true);
+test("rejects an old name another publication has taken since", () => {
+  expect(matchesPublicationSegment(pub, did, "Old name", other)).toBe(false);
 });
 
-test("rejects segments that name nothing or another publication", () => {
-  expect(
-    matchesPublicationSegment([served, filed], did, "anything", undefined),
-  ).toBe(false);
-  expect(matchesPublicationSegment([served, filed], did, "Other", other)).toBe(
-    false,
-  );
+test("still accepts a current name two publications share", () => {
+  expect(matchesPublicationSegment(pub, did, "New name", other)).toBe(true);
+});
+
+test("rejects segments that name nothing", () => {
+  expect(matchesPublicationSegment(pub, did, "bogus", undefined)).toBe(false);
 });
 
 test("rejects another account's publication and publication-less posts", () => {
-  expect(
-    matchesPublicationSegment([served], "did:plc:b", "one", served.uri),
-  ).toBe(false);
-  expect(matchesPublicationSegment([null, undefined], did, "one", other)).toBe(
+  expect(matchesPublicationSegment(pub, "did:plc:b", "one", pub.uri)).toBe(
     false,
   );
+  expect(matchesPublicationSegment(null, did, "one", other)).toBe(false);
 });
