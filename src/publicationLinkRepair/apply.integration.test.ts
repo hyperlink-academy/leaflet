@@ -401,6 +401,28 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
       });
     });
 
+    test.each([true, false])(
+      "deleted mid-repair leave no rows (deletion indexed first: %s)",
+      async (indexedFirst) => {
+        const removeDocument = () =>
+          db.delete(documents).where(eq(documents.uri, uri()));
+        await seed(true);
+        if (indexedFirst) {
+          await removeDocument();
+          expect(await update(uri())).toBe("not_indexed");
+        } else {
+          repo.beforeWrite = async () => {
+            repo.records.delete(uri());
+            await removeDocument();
+          };
+          await expect(update(uri())).rejects.toThrow("InvalidSwap");
+        }
+        repo.records.delete(uri());
+        expect(await update(uri())).toBe("changed");
+        expect(await memberships()).toEqual([]);
+      },
+    );
+
     test("naming someone else's publication get no membership", async () => {
       const foreign = "at://did:plc:x/pub.leaflet.publication/p";
       repo.put(uri(), { ...post, site: foreign });
@@ -476,6 +498,30 @@ describe.skipIf(!dbAvailable)("applying link repairs", () => {
         { publication: STANDARD, recommendation: b },
       ]);
     });
+
+    test.each([true, false])(
+      "deleted mid-repair leave no rows (deletion indexed first: %s)",
+      async (indexedFirst) => {
+        const removeRows = () =>
+          db
+            .delete(publication_recommendations)
+            .where(eq(publication_recommendations.uri, uri()));
+        repo.put(uri(), { publication: LEGACY, recommendations: [a] });
+        await db.insert(publication_recommendations).values({
+          uri: uri(),
+          publication: LEGACY,
+          recommendation: a,
+          sort_order: 0,
+        });
+        if (indexedFirst) await removeRows();
+        repo.beforeWrite = () => repo.records.delete(uri());
+        await expect(update(uri())).rejects.toThrow("InvalidSwap");
+        expect(await edges()).toHaveLength(1);
+        if (!indexedFirst) await removeRows();
+        expect(await update(uri())).toBe("changed");
+        expect(await edges()).toEqual([]);
+      },
+    );
 
     test("made for someone else's publication are left alone", async () => {
       const foreign = "at://did:plc:x/site.standard.publication/p";

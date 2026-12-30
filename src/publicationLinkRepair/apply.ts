@@ -6,7 +6,10 @@ import {
   SiteStandardDocument,
   SiteStandardGraphSubscription,
 } from "lexicons/api";
-import { replaceRecommendationRows } from "src/utils/writeRecommendations";
+import {
+  deleteRecommendationRows,
+  replaceRecommendationRows,
+} from "src/utils/writeRecommendations";
 import {
   namesOwnPublication,
   relinkRecord,
@@ -143,7 +146,7 @@ async function updateLinks(
   const current = await getRecord(agent, repair.uri);
   const relinked = current && relinkRecord(current, repair.links);
   if (!current || !relinked) {
-    if (current) await matchRowsToRecord(db, current, repair.links);
+    await matchRowsToRecord(db, repair, current);
     return "changed";
   }
   if (!isIndexable({ uri: repair.uri, value: relinked })) return "invalid";
@@ -186,30 +189,37 @@ async function updateLinks(
   return "repaired";
 }
 
-// For a record edited while it was being repaired: an earlier attempt can have
-// moved our rows after the appview had already handled the edit.
+// For a record edited or deleted while it was being repaired: an earlier attempt
+// can have written our rows after the appview had already handled the change.
 async function matchRowsToRecord(
   db: NodePgDatabase,
-  record: RepoRecord,
-  links: Record<string, string>,
+  { uri, links }: Extract<LinkRepair, { action: "update" }>,
+  record: RepoRecord | null,
 ): Promise<void> {
-  const { uri, value } = record;
   switch (new AtUri(uri).collection) {
     case "site.standard.document":
+      // A deleted post's memberships go with its documents row.
+      if (!record) break;
       for (const publication of Object.values(links))
-        if (value.site !== publication)
+        if (record.value.site !== publication)
           await removeDocumentMembership(db, { uri, publication });
       break;
-    case "pub.leaflet.graph.recommendations":
-      if (isIndexable(record))
-        await replaceRecommendationRows(
-          db,
-          uri,
-          value.publication as string,
-          [...new Set(value.recommendations as string[])].filter(
-            (r) => r !== value.publication,
-          ),
-        );
+    case "pub.leaflet.graph.recommendations": {
+      if (!record) {
+        await deleteRecommendationRows(db, uri);
+        break;
+      }
+      if (!isIndexable(record)) break;
+      const { publication, recommendations } = record.value;
+      await replaceRecommendationRows(
+        db,
+        uri,
+        publication as string,
+        [...new Set(recommendations as string[])].filter(
+          (r) => r !== publication,
+        ),
+      );
+    }
   }
 }
 

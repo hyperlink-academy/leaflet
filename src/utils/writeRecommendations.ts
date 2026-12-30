@@ -75,3 +75,12 @@ export async function replaceRecommendationRows(
       );
   });
 }
+
+export async function deleteRecommendationRows(
+  db: NodePgDatabase,
+  recordUri: string,
+) {
+  await db
+    .delete(publication_recommendations)
+    .where(eq(publication_recommendations.uri, recordUri));
+}
