@@ -8,6 +8,7 @@ import { useIdentityData } from "components/IdentityProvider";
 import { DotLoader } from "components/utils/DotLoader";
 import { useLocalizedDate } from "src/hooks/useLocalizedDate";
 import { useIsPro } from "src/hooks/useEntitlement";
+import { PRO_ENTITLEMENT_KEY } from "src/entitlements";
 import { UpgradeContent } from "app/(app)/(published)/lish/[did]/[publication]/UpgradeModal";
 import { SettingsSection } from "components/SettingsLayout";
 import { ExternalLinkTiny } from "components/Icons/ExternalLinkTiny";
@@ -30,8 +31,16 @@ export const ProTab = () => {
       }),
   );
 
+  const paymentFailed = subscription?.status === "past_due";
+  const proEndsAt = identity?.entitlements?.[PRO_ENTITLEMENT_KEY]?.expires_at;
+  const proEndDate = useLocalizedDate(proEndsAt || new Date().toISOString(), {
+    month: "short",
+    day: "numeric",
+  });
+
   const willRenew =
     isPro &&
+    !paymentFailed &&
     subscription?.status !== "canceled" &&
     subscription?.status !== "canceling";
   const { data: upcomingInvoice } = useSWR(
@@ -71,6 +80,17 @@ export const ProTab = () => {
           "Your subscription has ended."
         ) : subscription?.status === "canceling" ? (
           `You have access until ${renewalDate}`
+        ) : paymentFailed ? (
+          <div>
+            Your last payment didn't go through. Update your card
+            {proEndsAt && (
+              <>
+                {" "}
+                by <strong>{proEndDate}</strong>
+              </>
+            )}{" "}
+            to keep Pro.
+          </div>
         ) : (
           <div className="flex flex-col gap-1">
             <div>
