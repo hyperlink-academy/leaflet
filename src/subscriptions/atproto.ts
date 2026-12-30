@@ -9,6 +9,8 @@ import {
   pingIdentityToUpdateNotification,
 } from "src/notifications";
 import { v7 } from "uuid";
+import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 // The PDS-record half of a subscription. Plain lib — these take arbitrary DIDs
 // and perform PDS writes via the server-held OAuth sessions, so they must
@@ -22,8 +24,12 @@ import { v7 } from "uuid";
 // reader; publishAtprotoSubscriptionForDid is the best-effort wrapper.
 export async function createAtprotoSubscription(
   atp_did: string,
-  publication: string,
+  publicationUri: string,
 ): Promise<Result<{ uri: string } | null, OAuthSessionError>> {
+  let publication = await canonicalPublicationUri(
+    publicationUri,
+    supabaseServerClient,
+  );
   let { data: existingSubscription } = await supabaseServerClient
     .from("publication_subscriptions")
     .select("uri")
@@ -119,13 +125,17 @@ export async function deleteAtprotoSubscriptionForDid(
   publication: string,
 ): Promise<string | null> {
   try {
-    let { data: existingSubscription } = await supabaseServerClient
+    // A page can hold the legacy uri while the row points at the migrated
+    // publication, or the row can predate the migration.
+    let publicationUris = [
+      ...new Set([publication, standardPublicationUri(publication)]),
+    ];
+    let { data: existingSubscriptions } = await supabaseServerClient
       .from("publication_subscriptions")
       .select("uri")
       .eq("identity", atp_did)
-      .eq("publication", publication)
-      .maybeSingle();
-    if (!existingSubscription) return null;
+      .in("publication", publicationUris);
+    if (!existingSubscriptions?.length) return null;
 
     const sessionResult = await restoreOAuthSession(atp_did);
     if (sessionResult.ok) {
@@ -134,24 +144,28 @@ export async function deleteAtprotoSubscriptionForDid(
         credentialSession.fetchHandler.bind(credentialSession),
       );
       // Delete from both collections (old and new schema) - one or both may exist
-      let rkey = new AtUri(existingSubscription.uri).rkey;
-      await Promise.all([
-        agent.pub.leaflet.graph.subscription
-          .delete({ repo: atp_did, rkey })
-          .catch(() => {}),
-        agent.site.standard.graph.subscription
-          .delete({ repo: atp_did, rkey })
-          .catch(() => {}),
-      ]);
+      await Promise.all(
+        existingSubscriptions.flatMap(({ uri }) => {
+          let rkey = new AtUri(uri).rkey;
+          return [
+            agent.pub.leaflet.graph.subscription
+              .delete({ repo: atp_did, rkey })
+              .catch(() => {}),
+            agent.site.standard.graph.subscription
+              .delete({ repo: atp_did, rkey })
+              .catch(() => {}),
+          ];
+        }),
+      );
     }
 
     await supabaseServerClient
       .from("publication_subscriptions")
       .delete()
       .eq("identity", atp_did)
-      .eq("publication", publication);
+      .in("publication", publicationUris);
 
-    return existingSubscription.uri;
+    return existingSubscriptions[0].uri;
   } catch (e) {
     console.error(
       "[deleteAtprotoSubscriptionForDid] failed:",

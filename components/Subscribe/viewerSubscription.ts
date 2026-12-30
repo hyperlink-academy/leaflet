@@ -10,6 +10,7 @@ import {
   deriveSubscriptionState,
   type SubscriptionState,
 } from "src/subscriptions/state";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 
 type IdentityRows = NonNullable<Identity>;
 // Helpers take the immer draft directly: checking a Draft<> against the plain
@@ -72,8 +73,9 @@ export function markLocallySubscribed(
 export function markLocallyUnsubscribed(publicationUri: string) {
   updateIdentityData((draft) => {
     const subs = draft.publication_subscriptions ?? [];
+    const uris = [publicationUri, standardPublicationUri(publicationUri)];
     for (let i = subs.length - 1; i >= 0; i--)
-      if (subs[i].publication === publicationUri) subs.splice(i, 1);
+      if (uris.includes(subs[i].publication)) subs.splice(i, 1);
     setLocalEmailState(draft, publicationUri, "unsubscribed");
     for (const m of draft.publication_memberships ?? [])
       if (m.publication === publicationUri) m.status = "canceled";

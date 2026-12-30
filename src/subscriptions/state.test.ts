@@ -15,6 +15,15 @@ describe("publication subscription and membership state", () => {
     });
   });
 
+  test("a page holding the legacy uri sees a subscription to the migrated publication", () => {
+    const migrated = "at://did:plc:publisher/site.standard.publication/example";
+    expect(
+      deriveSubscriptionState(publication, {
+        subscriptions: [{ publication: migrated }],
+      }).atprotoSubscribed,
+    ).toBe(true);
+  });
+
   test("a confirmed email-only subscriber resolves the same way", () => {
     const subscription = deriveSubscriptionState(publication, {
       emailSubscribers: [{ publication, state: "confirmed" }],

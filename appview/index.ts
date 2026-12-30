@@ -50,6 +50,7 @@ import {
 } from "src/comments/commentAuthorModeration";
 import { broadcastDocumentEvent } from "src/documentEvents/broadcast";
 import { isDocumentOwner } from "src/utils/isDocumentOwner";
+import { indexSubscription } from "src/subscriptions/indexSubscription";
 import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 import {
   findDocumentBlocks,
@@ -932,9 +933,9 @@ async function handleEvent(evt: Event) {
       let record = PubLeafletGraphSubscription.validateRecord(evt.record);
       if (!record.success) return;
       await ensureIdentity(evt.did);
-      await supabase.from("publication_subscriptions").upsert({
+      await indexSubscription(supabase, {
         uri: evt.uri.toString(),
-        identity: evt.did,
+        did: evt.did,
         publication: record.value.publication,
         record: record.value as Json,
       });
@@ -1124,9 +1125,9 @@ async function handleEvent(evt: Event) {
       let record = SiteStandardGraphSubscription.validateRecord(evt.record);
       if (!record.success) return;
       await ensureIdentity(evt.did);
-      await supabase.from("publication_subscriptions").upsert({
+      await indexSubscription(supabase, {
         uri: evt.uri.toString(),
-        identity: evt.did,
+        did: evt.did,
         publication: record.value.publication,
         record: record.value as Json,
       });
