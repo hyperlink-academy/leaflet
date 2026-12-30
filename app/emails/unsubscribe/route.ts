@@ -14,6 +14,9 @@ import { MAIN_SITE_URL } from "src/utils/customDomain";
 // the membership (and its atproto record) intact. Idempotent —
 // already-unsubscribed rows return ok without appending a duplicate event.
 //
+// Only POST unsubscribes: mail scanners (Safe Links, Mimecast) follow every link
+// in a message, so GET just renders a confirmation button.
+//
 // NOTE: Postmark Suppressions API is intentionally NOT called here. This
 // endpoint is hit from in-email footer links AND from Postmark's one-click
 // List-Unsubscribe-Post — but for BOTH cases, Phase 7 handles webhook-driven
@@ -117,6 +120,8 @@ function htmlPage(title: string, bodyHtml: string): string {
       h1 { font-size: 20px; margin: 0 0 12px; }
       p { margin: 0 0 8px; line-height: 1.5; color: #555; }
       .email { font-weight: 600; color: #272727; }
+      button { font: inherit; font-weight: 600; margin-top: 12px; padding: 8px 20px;
+        border: 0; border-radius: 8px; background: #272727; color: white; cursor: pointer; }
       .manage { display: inline-block; margin-top: 12px; color: #272727; }
     </style>
   </head>
@@ -140,31 +145,56 @@ function manageLink(manageUrl: string): string {
   return `<a class="manage" href="${esc(manageUrl)}">Manage subscription</a>`;
 }
 
+const missingToken = () =>
+  page(
+    400,
+    "Unsubscribe link invalid",
+    `<p>This unsubscribe link is missing a token. Try opening it directly from the email footer.</p>`,
+  );
+
+const unknownToken = () =>
+  page(
+    404,
+    "Unsubscribe link invalid",
+    `<p>We couldn't find this subscription. It may have already been removed.</p>`,
+  );
+
 export async function POST(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("unsubscribe_token");
-  // Postmark fires List-Unsubscribe-Post with no body. Always return 200 —
-  // a non-2xx makes Postmark retry, and the stream-level suppression has
-  // already happened on Postmark's side regardless of our response.
+  const form = await request.formData().catch(() => null);
+  if (form?.get("confirm") === "1")
+    return token ? confirmedUnsubscribe(token) : missingToken();
+
+  // One-click List-Unsubscribe-Post. Always return 200 — a non-2xx makes the
+  // sender retry, and the stream-level suppression has already happened on
+  // Postmark's side regardless of our response.
   if (token) await unsubscribeByToken(token);
   return new Response(null, { status: 200 });
 }
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("unsubscribe_token");
-  if (!token)
-    return page(
-      400,
-      "Unsubscribe link invalid",
-      `<p>This unsubscribe link is missing a token. Try opening it directly from the email footer.</p>`,
-    );
+  if (!token) return missingToken();
 
+  const { data: sub } = await supabaseServerClient
+    .from("publication_email_subscribers")
+    .select("email, publications(record)")
+    .eq("unsubscribe_token", token)
+    .maybeSingle();
+  if (!sub) return unknownToken();
+
+  const name = normalizePublicationRecord(sub.publications?.record)?.name;
+  return page(
+    200,
+    "Unsubscribe?",
+    `<p>Stop emails to <span class="email">${esc(sub.email)}</span> from ${name ? esc(name) : "this publication"}?</p>
+     <form method="post"><input type="hidden" name="confirm" value="1" /><button type="submit">Unsubscribe</button></form>`,
+  );
+}
+
+async function confirmedUnsubscribe(token: string): Promise<NextResponse> {
   const outcome = await unsubscribeByToken(token);
-  if (outcome.result === "invalid")
-    return page(
-      404,
-      "Unsubscribe link invalid",
-      `<p>We couldn't find this subscription. It may have already been removed.</p>`,
-    );
+  if (outcome.result === "invalid") return unknownToken();
 
   const pubName = outcome.publicationName
     ? esc(outcome.publicationName)

@@ -1,5 +1,6 @@
 "use server";
 
+import type Stripe from "stripe";
 import { getAuthIdentity } from "src/auth";
 import { getStripe } from "stripe/client";
 import { releaseSchedule } from "stripe/schedules";
@@ -641,6 +642,53 @@ export async function updateWalletCardFromSetupIntent(
   return applyNewWalletCard(() => walletSetupIntentCard(setupIntentId));
 }
 
+// Swapping the card doesn't make Stripe retry a renewal that already failed, so
+// without this the reader stays locked out until the next scheduled retry. A
+// membership the reader has cancelled isn't charged again. Paying the latest
+// invoice is what reactivates a past_due subscription.
+async function payFailedRenewal(
+  sub: Stripe.Subscription,
+  paymentMethodId: string,
+  stripeAccount: string,
+) {
+  if (sub.status !== "past_due" && sub.status !== "unpaid") return;
+  if (sub.cancel_at_period_end || !sub.latest_invoice) return;
+  const stripe = getStripe();
+  const opts = { stripeAccount };
+  const invoiceId =
+    typeof sub.latest_invoice === "string"
+      ? sub.latest_invoice
+      : sub.latest_invoice.id!;
+  const invoice = await stripe.invoices.retrieve(invoiceId, opts);
+  if (invoice.status !== "open") return;
+  await stripe.invoices.pay(
+    invoiceId,
+    { payment_method: paymentMethodId, off_session: true },
+    opts,
+  );
+
+  // The invoice webhook writes this too; doing it here means access is back by
+  // the time the page refreshes. The reader has been charged either way, so a
+  // failure here isn't theirs to retry.
+  try {
+    const paid = await stripe.subscriptions.retrieve(sub.id, opts);
+    const periodEnd = paid.items.data[0]?.current_period_end ?? 0;
+    const { error } = await supabaseServerClient
+      .from("publication_memberships")
+      .update({
+        status: paid.status,
+        current_period_end: periodEnd
+          ? new Date(periodEnd * 1000).toISOString()
+          : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("stripe_subscription_id", sub.id);
+    if (error) throw error;
+  } catch (e) {
+    console.error("[memberships] recovered membership refresh failed:", e);
+  }
+}
+
 // Save a newly collected card as the wallet default, then re-clone it onto
 // every membership's connected account so renewals bill the new card.
 async function applyNewWalletCard(
@@ -665,9 +713,12 @@ async function applyNewWalletCard(
       .not("stripe_subscription_id", "is", null)
       .not("stripe_account_id", "is", null);
 
-    const failedPublications: string[] = [];
+    const failedPublications = new Set<string>();
     for (const m of memberships ?? []) {
       if (!m.stripe_subscription_id || !m.stripe_account_id) continue;
+      // Stripe refuses payment changes on a subscription that has ended.
+      if (m.status === "canceled" || m.status === "incomplete_expired")
+        continue;
       try {
         const connectedCustomerId = await getOrCreateConnectedCustomer(
           identity,
@@ -679,17 +730,18 @@ async function applyNewWalletCard(
           connectedCustomerId,
           stripeAccount: m.stripe_account_id,
         });
-        await stripe.subscriptions.update(
+        const sub = await stripe.subscriptions.update(
           m.stripe_subscription_id,
           { default_payment_method: clonedPmId },
           { stripeAccount: m.stripe_account_id },
         );
+        await payFailedRenewal(sub, clonedPmId, m.stripe_account_id);
       } catch (e) {
         console.error("[memberships] card swap failed for", m.publication, e);
-        failedPublications.push(m.publication);
+        failedPublications.add(m.publication);
       }
     }
-    return Ok({ failedPublications });
+    return Ok({ failedPublications: [...failedPublications] });
   } catch (e) {
     console.error("[memberships] updateWalletCard failed:", e);
     return Err("stripe_error");
