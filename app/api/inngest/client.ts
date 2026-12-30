@@ -16,6 +16,25 @@ export const events = {
   userMigrateToStandard: eventType("user/migrate-to-standard", {
     schema: staticSchema<{ did: string }>(),
   }),
+  // Both default to a dry run, which reports the plan and writes nothing.
+  // `automatic` marks events the app sends itself, which do nothing while
+  // automatic repair is off (src/publicationLinkRepair/autoRepair.ts).
+  publicationsRepairLinks: eventType("publications/repair-links", {
+    schema: staticSchema<{
+      dids: string[];
+      dryRun?: boolean;
+      publications?: string[];
+      automatic?: boolean;
+    }>(),
+  }),
+  userRepairPublicationLinks: eventType("user/repair-publication-links", {
+    schema: staticSchema<{
+      did: string;
+      dryRun?: boolean;
+      publications?: string[];
+      automatic?: boolean;
+    }>(),
+  }),
   userCleanupExpiredOauthSessions: eventType(
     "user/cleanup-expired-oauth-sessions",
     { schema: staticSchema<Record<string, never>>() },

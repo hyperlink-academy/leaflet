@@ -9,6 +9,11 @@ import {
 } from "lexicons/api";
 import { AtUri } from "@atproto/syntax";
 import { Json } from "supabase/database.types";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { pool } from "supabase/pool";
+import { setNeedsStandardSiteMigration } from "src/utils/identityMetadata";
+import { autoRepairEnabled } from "src/publicationLinkRepair/autoRepair";
+import { findAccountsLinkingTo } from "src/publicationLinkRepair/lookup";
 import { replaceWithMigratedCopy } from "src/subscriptions/indexSubscription";
 import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
 import { documentRecordForPDS } from "src/utils/documentRecordForPDS";
@@ -54,12 +59,7 @@ export const migrate_user_to_standard = inngest.createFunction(
       const result = await restoreOAuthSession(did);
       if (!result.ok) {
         // Mark identity as needing migration so we can retry later
-        await supabaseServerClient
-          .from("identities")
-          .update({
-            metadata: { needsStandardSiteMigration: true },
-          })
-          .eq("atp_did", did);
+        await setNeedsStandardSiteMigration(drizzle(pool), did, true);
 
         return { success: false, error: result.error.message };
       }
@@ -647,6 +647,28 @@ export const migrate_user_to_standard = inngest.createFunction(
       }
     }
 
+    // Other people's records still link to the legacy publications.
+    const migratedUris = Object.keys(publicationUriMap).filter(
+      (uri) => publicationUriMap[uri] !== uri,
+    );
+    if (autoRepairEnabled() && migratedUris.length > 0) {
+      const dids = await step.run("find-linking-accounts", () =>
+        findAccountsLinkingTo(migratedUris),
+      );
+      await step.sendEvent(
+        "repair-linking-accounts",
+        dids.map((linkingDid) => ({
+          name: "user/repair-publication-links" as const,
+          data: {
+            did: linkingDid,
+            dryRun: false,
+            publications: migratedUris,
+            automatic: true,
+          },
+        })),
+      );
+    }
+
     // NOTE: We intentionally keep old documents, publications, and documents_in_publications entries.
     // New entries are created with the new URIs, but the old entries remain so that:
     // 1. Notifications referencing old document/publication URIs can still resolve
@@ -657,10 +679,7 @@ export const migrate_user_to_standard = inngest.createFunction(
     // Clear the migration flag on success
     if (stats.errors.length === 0) {
       await step.run("clear-migration-flag", async () => {
-        await supabaseServerClient
-          .from("identities")
-          .update({ metadata: null })
-          .eq("atp_did", did);
+        await setNeedsStandardSiteMigration(drizzle(pool), did, false);
       });
     }
 

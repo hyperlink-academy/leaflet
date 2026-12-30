@@ -25,6 +25,10 @@ import {
 } from "./functions/send_email_post";
 import { publish_scheduled_post } from "./functions/publish_scheduled_post";
 import { cleanup_deleted_blobs } from "./functions/cleanup_deleted_blobs";
+import {
+  repair_publication_links,
+  repair_publication_links_batch,
+} from "./functions/repair_publication_links";
 import { review_account } from "./functions/review_account";
 
 export const { GET, POST, PUT } = serve({
@@ -50,5 +54,7 @@ export const { GET, POST, PUT } = serve({
     publish_scheduled_post,
     cleanup_deleted_blobs,
     review_account,
+    repair_publication_links,
+    repair_publication_links_batch,
   ],
 });
