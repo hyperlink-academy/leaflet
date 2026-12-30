@@ -62,7 +62,9 @@ export function DiscussionButton(props: {
   const ButtonWrapper = props.large
     ? LargeInteractionButton
     : InteractionButton;
-  const total = props.commentsCount + props.quotesCount;
+  const total =
+    (props.showComments ? props.commentsCount : 0) +
+    (props.showMentions ? props.quotesCount : 0);
   const icon =
     total > 0 ? (
       props.large ? (

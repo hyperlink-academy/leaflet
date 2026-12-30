@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { syncMissingBacklinks } from "src/utils/syncBacklinks";
 import { savedCtaDefaults } from "src/publicationDefaults";
 import { supabaseServerClient } from "supabase/serverClient";
 import { AtUri } from "@atproto/syntax";
@@ -222,6 +223,12 @@ export const getPostPageData = cache(async function getPostPageData(
   const dbMentionUris = new Set(
     document.document_mentions_in_bsky.map((m) => m.uri),
   );
+  syncMissingBacklinks({
+    documentUri: document.uri,
+    documentUrl: absolutePostUrl,
+    backlinks: uniqueBacklinks,
+    knownMentionUris: dbMentionUris,
+  });
   const quotesAndMentions: { uri: string; link?: string }[] = [
     // Database mentions (quotes with link to quoted content)
     ...document.document_mentions_in_bsky.map((m) => ({
