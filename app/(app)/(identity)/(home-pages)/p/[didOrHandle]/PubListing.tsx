@@ -11,11 +11,8 @@ import type { SubscriptionSource } from "src/subscriptionSource";
 
 type PubListingProps = Omit<
   PublicationSubscription,
-  | "publication_subscriptions"
-  | "publication_newsletter_settings"
-  | "documents_in_publications"
+  "publication_newsletter_settings" | "documents_in_publications"
 > & {
-  publication_subscriptions?: PublicationSubscription["publication_subscriptions"];
   publication_newsletter_settings?: PublicationSubscription["publication_newsletter_settings"];
   documents_in_publications?: PublicationSubscription["documents_in_publications"];
   showSubscribeButton?: boolean;

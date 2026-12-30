@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { supabaseServerClient } from "supabase/serverClient";
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { PublishPost } from "./PublishPost";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { getIdentityData } from "actions/getIdentityData";
@@ -40,7 +41,7 @@ export default async function PublishLeafletPage(props: Props) {
        leaflets_in_publications(
          *,
          publications(
-           *,
+           ${PUBLIC_PUBLICATION_COLUMNS},
            documents_in_publications(count),
            publication_newsletter_settings(enabled)
          ),
@@ -68,7 +69,7 @@ export default async function PublishLeafletPage(props: Props) {
       let { data: pubData } = await supabaseServerClient
         .from("publications")
         .select(
-          "*, documents_in_publications(count), publication_newsletter_settings(enabled)",
+          `${PUBLIC_PUBLICATION_COLUMNS}, documents_in_publications(count), publication_newsletter_settings(enabled)`,
         )
         .eq("uri", decodeURIComponent(pub_uri))
         .single();

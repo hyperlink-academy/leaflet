@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { supabaseServerClient } from "supabase/serverClient";
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { getIdentityData } from "actions/getIdentityData";
 import { ReplicacheProvider } from "src/replicache";
 import { isUuid } from "src/utils/isUuid";
@@ -32,7 +33,7 @@ export default async function SendEmailPage(props: {
       permission_token_rights(*),
       leaflets_in_publications(
         *,
-        publications(*, publication_membership_settings(enabled))
+        publications(${PUBLIC_PUBLICATION_COLUMNS}, publication_membership_settings(enabled))
       )`,
     )
     .eq("id", leaflet_id)

@@ -1,5 +1,6 @@
 "use server";
 
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { AtpAgent } from "@atproto/api";
 import { ProfileViewDetailed } from "@atproto/api/dist/client/types/app/bsky/actor/defs";
 import { getAuthIdentity } from "src/auth";
@@ -30,7 +31,7 @@ export async function getSubscriptions(
   let query = supabaseServerClient
     .from("publication_subscriptions")
     .select(
-      `*, publications(*, publication_subscriptions(*), publication_newsletter_settings(enabled), documents_in_publications(*, documents(*)))`,
+      `*, publications(${PUBLIC_PUBLICATION_COLUMNS}, publication_newsletter_settings(enabled), documents_in_publications(documents(sort_date)))`,
     )
     .order(`created_at`, { ascending: false })
     .order(`uri`, { ascending: false })
@@ -113,7 +114,7 @@ export async function getPublicationsByUris(
   let { data: pubs } = await supabaseServerClient
     .from("publications")
     .select(
-      `*, publication_subscriptions(*), publication_newsletter_settings(enabled), documents_in_publications(*, documents(*))`,
+      `${PUBLIC_PUBLICATION_COLUMNS}, publication_newsletter_settings(enabled), documents_in_publications(documents(sort_date))`,
     )
     .in("uri", uris)
     .order("documents(sort_date)", {
@@ -146,10 +147,9 @@ async function hydratePublication<
 export type PublicationSubscription = {
   authorProfile?: { handle: string };
   record: NormalizedPublication;
-  publication_subscriptions: { identity: string }[];
   publication_newsletter_settings: { enabled: boolean } | null;
   uri: string;
   documents_in_publications: {
-    documents: { data?: Json; sort_date: string } | null;
+    documents: { sort_date: string } | null;
   }[];
 };

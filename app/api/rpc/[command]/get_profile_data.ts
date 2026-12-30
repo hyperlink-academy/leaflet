@@ -1,3 +1,4 @@
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { z } from "zod";
 import { makeRoute } from "../lib";
 import type { Env } from "./route";
@@ -81,12 +82,14 @@ export const get_profile_data = makeRoute({
 
     let publicationsReq = supabase
       .from("publications")
-      .select("*")
+      .select(PUBLIC_PUBLICATION_COLUMNS)
       .eq("identity_did", did);
 
     let contributorPublicationsReq = supabase
       .from("publication_contributors")
-      .select("publications!publication_contributors_publication_uri_fkey(*)")
+      .select(
+        `publications!publication_contributors_publication_uri_fkey(${PUBLIC_PUBLICATION_COLUMNS})`,
+      )
       .eq("contributor_did", did)
       .eq("confirmed", true);
 

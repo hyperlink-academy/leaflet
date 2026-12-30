@@ -4,6 +4,7 @@ import { supabaseServerClient } from "supabase/serverClient";
 import { Json } from "supabase/database.types";
 import { PubLeafletComment } from "lexicons/api";
 import { getProfiles, type Profile } from "src/identity";
+import { normalizeDocumentPreview } from "src/membership";
 
 export type Cursor = {
   indexed_at: string;
@@ -93,6 +94,7 @@ export async function getProfileComments(
     const record = comment.record as PubLeafletComment.Record;
     const doc = comment.documents;
     const pub = doc?.documents_in_publications?.[0]?.publications;
+    if (doc) normalizeDocumentPreview(doc.data, doc.uri);
 
     return {
       uri: comment.uri,

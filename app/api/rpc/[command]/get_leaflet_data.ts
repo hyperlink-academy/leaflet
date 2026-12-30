@@ -1,3 +1,4 @@
+import { PUBLIC_PUBLICATION_COLUMNS } from "src/utils/publicPublicationColumns";
 import { z } from "zod";
 import { makeRoute } from "../lib";
 import type { Env } from "./route";
@@ -7,11 +8,11 @@ export type GetLeafletDataReturnType = Awaited<
   ReturnType<(typeof get_leaflet_data)["handler"]>
 >;
 
-const leaflets_in_publications_query = `leaflets_in_publications(*, publications!leaflets_in_publications_publication_fkey(*, publication_contributors(contributor_did, confirmed, created_at), publication_newsletter_settings(enabled), publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description), publication_membership_tiers(id, name, billing, price_cents, active)), documents(*))`;
+const leaflets_in_publications_query = `leaflets_in_publications(*, publications!leaflets_in_publications_publication_fkey(${PUBLIC_PUBLICATION_COLUMNS}, defaults, publication_contributors(contributor_did, confirmed, created_at), publication_newsletter_settings(enabled), publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description), publication_membership_tiers(id, name, billing, price_cents, active)), documents(*))`;
 const leaflets_to_documents_query = `leaflets_to_documents(*, documents(*))`;
 // Set when this token is a publication's draft leaflet (the single leaflet
 // holding the publication's draft pages, nav, and theme).
-const draft_publication_query = `publications!publications_draft_leaflet_fkey(*, publication_newsletter_settings(enabled))`;
+const draft_publication_query = `publications!publications_draft_leaflet_fkey(${PUBLIC_PUBLICATION_COLUMNS}, defaults, publication_newsletter_settings(enabled))`;
 export const get_leaflet_data = makeRoute({
   route: "get_leaflet_data",
   input: z.object({
@@ -34,6 +35,20 @@ export const get_leaflet_data = makeRoute({
       )
       .eq("id", token_id)
       .single();
+
+    // Sibling tokens include the edit link, and so does `leaflet` on the rows
+    // joined through them. A viewer who can't write gets their own id instead.
+    for (let right of res.data?.permission_token_rights ?? []) {
+      if (right.write) continue;
+      for (let sibling of right.entity_sets?.permission_tokens ?? []) {
+        sibling.id = token_id;
+        for (let row of [
+          ...sibling.leaflets_in_publications,
+          ...sibling.leaflets_to_documents,
+        ])
+          row.leaflet = token_id;
+      }
+    }
 
     type t = typeof res;
     type data = Exclude<t["data"], null>;
