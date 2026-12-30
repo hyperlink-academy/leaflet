@@ -4,6 +4,7 @@ import { EmailConfirm } from "components/Subscribe/EmailSubscribe";
 import { useToaster } from "components/Toast";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 
 // The redirect comes from the link that opened this page and is assigned to
 // window.location, where a javascript: URL would run on the main site.
@@ -31,12 +32,14 @@ export function LoginConfirmForm() {
     if (!res.ok) {
       setLoading(false);
       toaster({
-        content: <div className="font-bold">Incorrect code!</div>,
+        content: (
+          <div className="font-bold">{AUTH_CODE_ERROR_MESSAGES[res.error]}</div>
+        ),
         type: "error",
       });
       return;
     }
-    window.location.href = res.url;
+    window.location.href = res.value.url;
   };
 
   return (

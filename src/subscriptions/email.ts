@@ -21,20 +21,28 @@ import {
 // address that previously unsubscribed re-enters as a resubscribe rather than a
 // fresh request — and what just happened to them. Shared by the code
 // round-trip's `pending` row and the confirmed row every other path writes.
+//
+// Anyone can request a code for any address, so a `pending` upsert leaves an
+// already confirmed row untouched.
 export async function upsertSubscriber(args: {
   publicationUri: string;
   email: string;
   identityId: string | null;
   state: "pending" | "confirmed";
-  confirmationCode: string | null;
   event: "confirmation_sent" | "confirmed";
 }): Promise<Result<{ id: string }, "database_error">> {
-  const { data: existing } = await supabaseServerClient
+  const { data: existing, error: readError } = await supabaseServerClient
     .from("publication_email_subscribers")
-    .select("state")
+    .select("id, state")
     .eq("publication", args.publicationUri)
     .eq("email", args.email)
     .maybeSingle();
+  if (readError) {
+    console.error("[upsertSubscriber] read failed:", readError);
+    return Err("database_error");
+  }
+  if (args.state === "pending" && existing?.state === "confirmed")
+    return Ok({ id: existing.id });
   const entryEvent =
     existing?.state === "unsubscribed" ? "resubscribed" : "subscribe_requested";
 
@@ -46,7 +54,6 @@ export async function upsertSubscriber(args: {
         email: args.email,
         identity_id: args.identityId,
         state: args.state,
-        confirmation_code: args.confirmationCode,
         unsubscribed_at: null,
         ...(args.state === "confirmed"
           ? { confirmed_at: new Date().toISOString() }
@@ -88,7 +95,6 @@ export async function recordEmailSubscription(
     email,
     identityId,
     state: "confirmed",
-    confirmationCode: null,
     event: "confirmed",
   });
   if (!upserted.ok) return upserted;
@@ -176,7 +182,6 @@ export async function disableEmailSubscription(
       .update({
         state: "unsubscribed",
         unsubscribed_at: nowIso,
-        confirmation_code: null,
       })
       .in("id", rowIds),
     supabaseServerClient.from("publication_email_subscriber_events").insert(

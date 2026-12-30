@@ -301,6 +301,8 @@ export const documents_in_publications = pgTable("documents_in_publications", {
 });
 
 export const email_auth_tokens = pgTable("email_auth_tokens", {
+	attempts: integer("attempts").default(0).notNull(),
+	purpose: text("purpose").default('sign_in').notNull(),
 	confirmation_code: text("confirmation_code").notNull(),
 	confirmed: boolean("confirmed").default(false).notNull(),
 	created_at: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),

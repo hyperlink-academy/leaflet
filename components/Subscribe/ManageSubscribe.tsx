@@ -1,4 +1,5 @@
 "use client";
+import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ButtonPrimary, ButtonSecondary } from "components/Buttons";
@@ -528,9 +529,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   no_email: "Link an email to your account first.",
   newsletter_disabled: "This publication isn't accepting email subscriptions.",
   email_send_failed:
-    "We couldn't send the confirmation email. Please try again.",
+    "We couldn't send the confirmation email. Wait a minute, then try again.",
   subscriber_not_found: "No pending subscription. Please try again.",
   invalid_code: "That code didn't match. Please try again.",
+  code_expired: AUTH_CODE_ERROR_MESSAGES.code_expired,
   suppressed_spam_complaint:
     "This address was previously marked as spam. Contact the publication to resolve.",
   suppression_delete_failed:

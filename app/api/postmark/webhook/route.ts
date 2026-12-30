@@ -81,7 +81,6 @@ async function flipToUnsubscribed(ids: string[]): Promise<void> {
     .update({
       state: "unsubscribed",
       unsubscribed_at: new Date().toISOString(),
-      confirmation_code: null,
     })
     .in("id", ids);
   if (error) {
