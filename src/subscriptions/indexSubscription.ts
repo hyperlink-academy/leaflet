@@ -25,6 +25,13 @@ export async function indexSubscription(
   const named = args.publication;
   let publication = await canonicalPublicationUri(named, supabase);
 
+  const { data: previous, error: previousError } = await supabase
+    .from("publication_subscriptions")
+    .select("publication")
+    .eq("uri", args.uri)
+    .maybeSingle();
+  if (previousError) fail("read", previousError);
+
   const { data: occupant, error: occupantError } = await supabase
     .from("publication_subscriptions")
     .select("uri, record")
@@ -52,7 +59,10 @@ export async function indexSubscription(
         .from("publication_subscriptions")
         .update({ publication: occupantNamed })
         .eq("uri", occupant.uri);
-      if (error) fail("move", error);
+      // This record's own row is already there. The two rows still cover the
+      // two records, so leave them where they are.
+      if (error?.code === "23505") publication = occupantNamed;
+      else if (error) fail("move", error);
     }
   }
 
@@ -61,25 +71,59 @@ export async function indexSubscription(
     .update({ publication, record: args.record })
     .eq("uri", args.uri)
     .select("uri");
-  if (!moveError && moved.length > 0) return;
-  // A unique violation means another record already fills the row this one
-  // would move to: write over that row, once this one has let go of its uri.
   if (moveError) {
     if (moveError.code !== "23505") fail("move", moveError);
+    // Another record's row already holds the account's subscription to this
+    // publication, so this record's row, filed under what it used to name, can
+    // go without the account losing anything.
     const { error } = await supabase
       .from("publication_subscriptions")
       .delete()
       .eq("uri", args.uri);
     if (error) fail("replace", error);
+    if (occupant && isCopy(occupant.uri, args.uri)) {
+      const { error } = await supabase
+        .from("publication_subscriptions")
+        .update({ uri: args.uri, record: args.record })
+        .eq("uri", occupant.uri);
+      if (error) fail("take over", error);
+    }
+  } else if (moved.length === 0) {
+    const { error } = await supabase.from("publication_subscriptions").upsert({
+      uri: args.uri,
+      identity: args.did,
+      publication,
+      record: args.record,
+    });
+    if (error) fail("upsert", error);
   }
 
-  const { error } = await supabase.from("publication_subscriptions").upsert({
-    uri: args.uri,
-    identity: args.did,
-    publication,
-    record: args.record,
-  });
-  if (error) fail("upsert", error);
+  if (previous && previous.publication !== publication)
+    await promoteRemaining(supabase, previous.publication, args.did);
+}
+
+// Files a pub.leaflet record's row under the site.standard copy the migration
+// made of it. The firehose may have indexed the copy already, in which case the
+// original's row is the one to drop. Safe to repeat.
+export async function replaceWithMigratedCopy(
+  supabase: SupabaseClient<Database>,
+  args: { original: string; copy: string; publication: string; record: Json },
+): Promise<void> {
+  const { error } = await supabase
+    .from("publication_subscriptions")
+    .update({
+      uri: args.copy,
+      publication: args.publication,
+      record: args.record,
+    })
+    .eq("uri", args.original);
+  if (!error) return;
+  if (error.code !== "23505") fail("migrate", error);
+  const { error: deleteError } = await supabase
+    .from("publication_subscriptions")
+    .delete()
+    .eq("uri", args.original);
+  if (deleteError) fail("migrate", deleteError);
 }
 
 export async function removeIndexedSubscription(
@@ -95,15 +139,25 @@ export async function removeIndexedSubscription(
   const row = removed?.[0];
   if (!row) return;
 
-  // The account's other record, if it has one, is now the lone one.
-  const legacy = legacyPublicationUri(row.publication);
-  if (legacy === row.publication) return;
-  const { error: promoteError } = await supabase
+  await promoteRemaining(supabase, row.publication, row.identity);
+}
+
+// Once an account's row under `publication` is gone, its other record, if it
+// has one, is the lone one.
+async function promoteRemaining(
+  supabase: SupabaseClient<Database>,
+  publication: string,
+  did: string,
+): Promise<void> {
+  const legacy = legacyPublicationUri(publication);
+  if (legacy === publication) return;
+  const { error } = await supabase
     .from("publication_subscriptions")
-    .update({ publication: row.publication })
+    .update({ publication })
     .eq("publication", legacy)
-    .eq("identity", row.identity);
-  if (promoteError) fail("promote", promoteError);
+    .eq("identity", did);
+  // Already covered by a row written in the meantime.
+  if (error && error.code !== "23505") fail("promote", error);
 }
 
 function legacyPublicationUri(uri: string): string {

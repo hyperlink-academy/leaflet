@@ -156,13 +156,13 @@ export async function disableEmailSubscription(
     atp_did?: string | null;
     email?: string | null;
   } | null,
-  extraRows?: { id: string; state: string }[],
+  extraRows?: { id: string; state: string; publication?: string }[],
 ): Promise<Result<null, "database_error">> {
   const rows = [...(extraRows ?? [])];
   if (identity?.id) {
     const { data, error } = await supabaseServerClient
       .from("publication_email_subscribers")
-      .select("id, state")
+      .select("id, state, publication")
       .in("publication", publicationUriVariants(publicationUri))
       .eq("identity_id", identity.id);
     if (error) {
@@ -171,9 +171,13 @@ export async function disableEmailSubscription(
     }
     rows.push(...(data ?? []));
   }
-  const rowIds = [
-    ...new Set(rows.filter((r) => r.state !== "unsubscribed").map((r) => r.id)),
-  ];
+  // Keyed by row, so each event is filed under its row's publication.
+  const publications = new Map(
+    rows
+      .filter((r) => r.state !== "unsubscribed")
+      .map((r) => [r.id, r.publication ?? publicationUri]),
+  );
+  const rowIds = [...publications.keys()];
   if (rowIds.length === 0) return Ok(null);
 
   const nowIso = new Date().toISOString();
@@ -188,7 +192,7 @@ export async function disableEmailSubscription(
     supabaseServerClient.from("publication_email_subscriber_events").insert(
       rowIds.map((id) => ({
         subscriber: id,
-        publication: publicationUri,
+        publication: publications.get(id)!,
         event_type: "unsubscribe_requested",
       })),
     ),

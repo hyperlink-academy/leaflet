@@ -1,5 +1,5 @@
 import {
-  isActiveMembership,
+  pickActiveMembership,
   resolvePublicationMembership,
   type MembershipStatusFields,
   type ResolvedPublicationMembership,
@@ -44,10 +44,12 @@ export function deriveSubscriptionState(
   const emailEnabled = (rows.emailSubscribers ?? []).some(
     (s) => uris.includes(s.publication) && s.state === "confirmed",
   );
-  const paidMembership =
-    (rows.memberships ?? []).find(
-      (m) => uris.includes(m.publication) && isActiveMembership(m),
-    ) ?? null;
+  const paidMembership = publicationUri
+    ? pickActiveMembership(
+        (rows.memberships ?? []).filter((m) => uris.includes(m.publication)),
+        publicationUri,
+      )
+    : null;
   const subscribed = atprotoSubscribed || emailEnabled || !!paidMembership;
   return {
     subscribed,
