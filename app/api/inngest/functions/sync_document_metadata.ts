@@ -155,6 +155,23 @@ export const sync_document_metadata = inngest.createFunction(
       const broadcast = await step.run(
         "maybe-claim-newsletter-broadcast",
         async () => {
+          // The site.standard migration copies old posts under the same rkey.
+          const { data: legacyCopy, error: legacyError } =
+            await supabaseServerClient
+              .from("documents")
+              .select("uri")
+              .eq(
+                "uri",
+                document_uri.replace(
+                  "/site.standard.document/",
+                  "/pub.leaflet.document/",
+                ),
+              )
+              .neq("uri", document_uri)
+              .maybeSingle();
+          if (legacyError) throw legacyError;
+          if (legacyCopy) return { skipped: "migrated_copy" as const };
+
           const { data: docInPub } = await supabaseServerClient
             .from("documents_in_publications")
             .select("publication")

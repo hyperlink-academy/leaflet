@@ -5,6 +5,8 @@ import { supabaseServerClient } from "supabase/serverClient";
 import { Ok, Err, type Result } from "src/result";
 import { isAdminIdentity } from "src/adminAllowlist";
 import { getProfiles, idResolver } from "src/identity";
+import { deduplicateByUriOrdered } from "src/utils/deduplicateRecords";
+import { standardPublicationUri } from "src/utils/standardPublicationUri";
 import {
   importSubscribers,
   prepareCsv,
@@ -104,6 +106,22 @@ export async function searchPublications(
         if (!matches.find((m) => m.uri === row.uri)) matches.push(row);
     }
   }
+
+  // A migrated publication keeps its legacy row, and nothing imported there
+  // reaches readers. The two can have different names, so the migrated one
+  // isn't necessarily among the matches.
+  let migratedUris = matches
+    .map((m) => standardPublicationUri(m.uri))
+    .filter((uri) => !matches.some((m) => m.uri === uri));
+  if (migratedUris.length > 0) {
+    let { data: migrated, error } = await supabaseServerClient
+      .from("publications")
+      .select(select)
+      .in("uri", migratedUris);
+    if (error) return Err("database_error");
+    matches.push(...(migrated ?? []));
+  }
+  matches = deduplicateByUriOrdered(matches);
 
   let profiles = await getProfiles([
     ...new Set(matches.map((m) => m.identity_did)),
