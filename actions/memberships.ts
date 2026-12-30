@@ -2,6 +2,7 @@
 
 import { getAuthIdentity } from "src/auth";
 import { getStripe } from "stripe/client";
+import { payPastDueRenewal } from "stripe/pastDue";
 import { releaseSchedule } from "stripe/schedules";
 import { supabaseServerClient } from "supabase/serverClient";
 import {
@@ -629,23 +630,31 @@ export async function changeMembership(
   }
 }
 
+// Publications whose membership the new card couldn't be put on, and those it
+// was put on but whose overdue renewal it couldn't pay.
+export type CardUpdateResult = {
+  failedPublications: string[];
+  unpaidPublications: string[];
+};
+
 export async function updateWalletCard(
   sessionId: string,
-): Promise<Result<{ failedPublications: string[] }, MembershipError>> {
+): Promise<Result<CardUpdateResult, MembershipError>> {
   return applyNewWalletCard(() => walletCheckoutSessionCard(sessionId));
 }
 
 export async function updateWalletCardFromSetupIntent(
   setupIntentId: string,
-): Promise<Result<{ failedPublications: string[] }, MembershipError>> {
+): Promise<Result<CardUpdateResult, MembershipError>> {
   return applyNewWalletCard(() => walletSetupIntentCard(setupIntentId));
 }
 
 // Save a newly collected card as the wallet default, then re-clone it onto
-// every membership's connected account so renewals bill the new card.
+// every membership's connected account so renewals bill the new card, paying any
+// renewal the old card left overdue.
 async function applyNewWalletCard(
   getCard: () => Promise<{ pmId: string; customerId: string } | null>,
-): Promise<Result<{ failedPublications: string[] }, MembershipError>> {
+): Promise<Result<CardUpdateResult, MembershipError>> {
   const identity = await getAuthIdentity();
   if (!identity) return Err("not_authenticated");
   const stripe = getStripe();
@@ -666,8 +675,12 @@ async function applyNewWalletCard(
       .not("stripe_account_id", "is", null);
 
     const failedPublications: string[] = [];
+    const unpaidPublications: string[] = [];
     for (const m of memberships ?? []) {
       if (!m.stripe_subscription_id || !m.stripe_account_id) continue;
+      // Stripe rejects changes to a subscription that has ended.
+      if (m.status === "canceled" || m.status === "incomplete_expired")
+        continue;
       try {
         const connectedCustomerId = await getOrCreateConnectedCustomer(
           identity,
@@ -679,17 +692,41 @@ async function applyNewWalletCard(
           connectedCustomerId,
           stripeAccount: m.stripe_account_id,
         });
-        await stripe.subscriptions.update(
+        const updated = await stripe.subscriptions.update(
           m.stripe_subscription_id,
           { default_payment_method: clonedPmId },
           { stripeAccount: m.stripe_account_id },
         );
+        const sub = await payPastDueRenewal(
+          updated,
+          clonedPmId,
+          m.stripe_account_id,
+        );
+        if (sub.status === "past_due" && !sub.cancel_at_period_end)
+          unpaidPublications.push(m.publication);
+        if (sub.status !== m.status) {
+          const periodEnd = sub.items.data[0]?.current_period_end;
+          const { error } = await supabaseServerClient
+            .from("publication_memberships")
+            .update({
+              status: sub.status,
+              ...(periodEnd && {
+                current_period_end: new Date(periodEnd * 1000).toISOString(),
+              }),
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", m.id)
+            .eq("stripe_subscription_id", sub.id);
+          // The webhook reconciles the row.
+          if (error)
+            console.error("[memberships] card swap row update failed:", error);
+        }
       } catch (e) {
         console.error("[memberships] card swap failed for", m.publication, e);
         failedPublications.push(m.publication);
       }
     }
-    return Ok({ failedPublications });
+    return Ok({ failedPublications, unpaidPublications });
   } catch (e) {
     console.error("[memberships] updateWalletCard failed:", e);
     return Err("stripe_error");
