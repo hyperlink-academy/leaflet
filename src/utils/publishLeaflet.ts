@@ -495,7 +495,9 @@ async function publish({
       $type: "site.standard.document",
       title: title || "",
       site: siteUri,
-      path: "/" + rkey,
+      // A standalone post is only served at its rkey; a publication's posts keep
+      // whatever path they were published at.
+      path: (publication_uri && normalizedDoc?.path) || "/" + rkey,
       publishedAt: resolvedPublishedAt,
       ...(resolvedDescription !== undefined && {
         description: resolvedDescription,

@@ -19,6 +19,7 @@ import type { ReplyTarget } from "src/documentReplies";
 import { AtUri } from "@atproto/syntax";
 import {
   getBasePublicationURL,
+  getDocumentURL,
   getPublicationURL,
 } from "src/utils/getPublicationURL";
 import { useSubscribe } from "src/replicache/useSubscribe";
@@ -181,7 +182,11 @@ export const PublicationMetadata = (props: {
                       className="text-sm"
                       href={
                         pub.publications
-                          ? `${getPublicationURL(pub.publications)}/${new AtUri(pub.doc).rkey}`
+                          ? getDocumentURL(
+                              normalizedDocument ?? { site: "" },
+                              pub.doc,
+                              pub.publications,
+                            )
                           : `/p/${new AtUri(pub.doc).host}/${new AtUri(pub.doc).rkey}`
                       }
                     >

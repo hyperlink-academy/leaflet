@@ -9,7 +9,11 @@ import {
 import { resolvePublicationTheme } from "lexicons/src/normalize";
 import { PubLeafletComment } from "lexicons/api";
 import { documentUriFilter } from "src/utils/uriHelpers";
-import { getDocumentURL } from "src/utils/getPublicationURL";
+import {
+  getDocumentPathURLs,
+  getDocumentURL,
+} from "src/utils/getPublicationURL";
+import { getClaimedPaths } from "src/utils/postPaths";
 import { getDocumentPages } from "src/utils/normalizeRecords";
 import {
   buildMembershipTiers,
@@ -52,7 +56,7 @@ export const getPostPageData = cache(async function getPostPageData(
         uri,
         comments_on_documents(record),
         documents_in_publications(publications(uri, name, identity_did, record, defaults,
-          documents_in_publications(members_only, documents(uri, sort_date, title:data->>title, publishedAt:data->>publishedAt)),
+          documents_in_publications(members_only, documents(uri, sort_date, path:data->>path, title:data->>title, publishedAt:data->>publishedAt)),
           publication_newsletter_settings(enabled),
           publication_membership_settings(enabled, subscriber_tier_name, subscriber_tier_description),
           publication_membership_tiers(id, name, description, billing, price_cents, annual_price_cents, active, sort_order))
@@ -137,6 +141,7 @@ export const getPostPageData = cache(async function getPostPageData(
 
   type Neighbour = {
     uri: string;
+    path: string | null;
     title: string;
     membersOnly: boolean;
     images?: string[];
@@ -145,10 +150,10 @@ export const getPostPageData = cache(async function getPostPageData(
     | {
         prev?: Neighbour;
         next?: Neighbour;
-        first?: { uri: string; title: string };
-        last?: { uri: string; title: string };
-        prevPreload?: string;
-        nextPreload?: string;
+        first?: { uri: string; path: string | null; title: string };
+        last?: { uri: string; path: string | null; title: string };
+        prevPreload?: { uri: string; path: string | null };
+        nextPreload?: { uri: string; path: string | null };
       }
     | undefined;
 
@@ -168,8 +173,9 @@ export const getPostPageData = cache(async function getPostPageData(
 
     if (around) {
       type Doc = (typeof sortedDocs)[number];
+      const link = (doc: Doc) => ({ uri: doc.uri, path: doc.path });
       const ref = (doc: Doc) => ({
-        uri: doc.uri || "",
+        ...link(doc),
         title: doc.title || "",
       });
       const neighbour = (doc: Doc): Neighbour => ({
@@ -181,8 +187,8 @@ export const getPostPageData = cache(async function getPostPageData(
         next: around.next && neighbour(around.next),
         first: around.first && ref(around.first),
         last: around.last && ref(around.last),
-        prevPreload: around.prevPreload?.uri || undefined,
-        nextPreload: around.nextPreload?.uri || undefined,
+        prevPreload: around.prevPreload && link(around.prevPreload),
+        nextPreload: around.nextPreload && link(around.nextPreload),
       };
     }
   }
@@ -193,18 +199,26 @@ export const getPostPageData = cache(async function getPostPageData(
     document.uri,
     normalizedPublication,
   );
-  // Constellation needs an absolute URL
-  const absolutePostUrl = postUrl.startsWith("/")
-    ? `https://leaflet.pub${postUrl}`
-    : postUrl;
+  const claimedPaths = getClaimedPaths(supabaseServerClient, document.uri);
 
   const warm =
     prevNext && (normalizedPublication?.preferences?.showPrevNext ?? true)
       ? [prevNext.next, prevNext.prev].filter((n): n is Neighbour => !!n)
       : [];
-  const [constellationBacklinks, neighbourImages, replyingTo] =
+  const [otherPaths, constellationBacklinks, neighbourImages, replyingTo] =
     await Promise.all([
-      getConstellationBacklinks(absolutePostUrl, document.uri),
+      claimedPaths,
+      claimedPaths.then((paths) =>
+        getConstellationBacklinks(
+          getDocumentPathURLs(
+            normalizedDocument,
+            document.uri,
+            normalizedPublication,
+            paths,
+          ),
+          document.uri,
+        ),
+      ),
       getPostImagePreloads(warm),
       replyTargets(document.document_replies),
     ]);
@@ -259,6 +273,7 @@ export const getPostPageData = cache(async function getPostPageData(
     normalizedDocument,
     normalizedPublication,
     postUrl,
+    otherPaths,
     quotesAndMentions,
     theme,
     prevNext,
@@ -305,17 +320,19 @@ const headers = {
 // visible url is often utm-tagged and misses the plain-url subject — so when we
 // know the document uri we query those paths too.
 export async function getConstellationBacklinks(
-  url: string,
+  urls: string[],
   documentUri?: string,
 ): Promise<{ uri: string }[]> {
   try {
     let queries = [
-      { subject: url, source: "app.bsky.feed.post:embed.external.uri" },
-      {
-        subject: url,
-        source:
-          "app.bsky.feed.post:facets[].features[app.bsky.richtext.facet#link].uri",
-      },
+      ...urls.flatMap((url) => [
+        { subject: url, source: "app.bsky.feed.post:embed.external.uri" },
+        {
+          subject: url,
+          source:
+            "app.bsky.feed.post:facets[].features[app.bsky.richtext.facet#link].uri",
+        },
+      ]),
       ...(documentUri
         ? [
             {

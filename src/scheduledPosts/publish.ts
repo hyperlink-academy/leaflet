@@ -2,7 +2,7 @@ import { supabaseServerClient } from "supabase/serverClient";
 import { publishLeaflet } from "src/utils/publishLeaflet";
 import { postDocumentToBsky } from "src/utils/publishBskyPost";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
-import { getBasePublicationURL } from "src/utils/getPublicationURL";
+import { getDocumentPathURLs } from "src/utils/getPublicationURL";
 import type { SiteStandardDocument } from "lexicons/api";
 import type { ScheduledPost } from "src/scheduledPosts/types";
 
@@ -53,16 +53,18 @@ export async function publishScheduledPost(
     throw new Error(`${result.error.type}: ${result.error.message}`);
   }
 
-  const base =
-    normalizePublicationRecord(pub.record)?.url ??
-    `https://leaflet.pub${getBasePublicationURL(pub)}`;
+  const [url] = getDocumentPathURLs(
+    result.record,
+    result.uri,
+    normalizePublicationRecord(pub.record) ?? pub,
+  );
   return {
     rkey: result.rkey,
     uri: result.uri,
     firstPublish: result.firstPublish,
     blocks: result.blocks,
     reply: result.reply,
-    url: `${base.replace(/\/+$/, "")}/${result.rkey}`,
+    url,
     ownerDid: pub.identity_did,
     record: result.record,
   };

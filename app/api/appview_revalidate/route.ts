@@ -25,6 +25,7 @@ export type AppviewRevalidateEvent =
       snapshot?: {
         publication?: string | null;
         path?: string | null;
+        claimed_paths?: string[];
         sort_date?: string | null;
       };
     }

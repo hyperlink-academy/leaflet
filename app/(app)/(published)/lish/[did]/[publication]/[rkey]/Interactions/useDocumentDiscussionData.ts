@@ -17,6 +17,7 @@ import { useDocumentEvents } from "src/documentEvents/useDocumentEvents";
 export type DocumentInteractionsData = {
   comments: Comment[];
   quotesAndMentions: { uri: string; link?: string }[];
+  otherPaths: string[];
   document: NormalizedDocument | null;
   publication: NormalizedPublication | null;
 };
@@ -108,6 +109,7 @@ export function useDocumentDiscussionData(
         theme: null,
         prevNext: null,
         quotesAndMentions: data?.quotesAndMentions ?? [],
+        otherPaths: data?.otherPaths ?? [],
         publication: null,
         commentsCount: liveComments.length,
         commentsCountByPage,

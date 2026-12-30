@@ -89,6 +89,7 @@ export const DiscussionDrawerContent = (props: {
     uri: document_uri,
     normalizedDocument,
     normalizedPublication,
+    otherPaths,
   } = useDocument();
 
   // URLs that point to this document, used to detect when a post's embed is
@@ -97,6 +98,7 @@ export const DiscussionDrawerContent = (props: {
     normalizedDocument,
     document_uri,
     normalizedPublication,
+    otherPaths,
   );
 
   // Fetch Bluesky post data for all URIs

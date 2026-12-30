@@ -7,7 +7,7 @@ import { postMatchesTags } from "src/utils/postsListPagination";
 export async function getFilteredPrevNextPosts(
   publicationUri: string,
   tags: string[],
-): Promise<{ uri: string; title: string }[]> {
+): Promise<{ uri: string; path: string | null; title: string }[]> {
   if (
     typeof publicationUri !== "string" ||
     !Array.isArray(tags) ||
@@ -18,5 +18,9 @@ export async function getFilteredPrevNextPosts(
   const candidates = await getPublicationPrevNextCandidates(publicationUri);
   return sortPostsForPrevNext(
     candidates.filter((doc) => postMatchesTags(doc.tags, tags)),
-  ).map((doc) => ({ uri: doc.uri, title: doc.title || "" }));
+  ).map((doc) => ({
+    uri: doc.uri,
+    path: doc.path,
+    title: doc.title || "",
+  }));
 }

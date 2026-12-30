@@ -3,6 +3,7 @@ import { AtUri } from "@atproto/syntax";
 import { supabaseServerClient } from "supabase/serverClient";
 import { normalizePublicationRecord } from "src/utils/normalizeRecords";
 import { adjacentPosts, sortPostsForPrevNext } from "src/utils/prevNextPosts";
+import { getClaimedPaths } from "src/utils/postPaths";
 import { publicationPostsCacheTag } from "src/utils/publicationPrevNextPosts";
 
 // ISR cache tags include the route group segment
@@ -39,9 +40,10 @@ function postSubpath(rkey: string, docPath: string | null | undefined) {
 
 // A single post's pages: its base URL, the archive listing, its rkey path,
 // its record `path` (if set to something other than the rkey) since documents
-// can publish under a custom path, and `extraPaths` — the publication's own
-// published pages (any of which may carry a posts list that includes this
-// post) and the neighbouring posts whose prev/next buttons name it.
+// can publish under a custom path, and `extraPaths` — old paths that still
+// serve the post, the publication's own published pages (any of which may
+// carry a posts list that includes this post) and the neighbouring posts whose
+// prev/next buttons name it.
 function revalidatePostPaths(
   pubUri: string,
   name: string | null | undefined,
@@ -143,6 +145,7 @@ export async function revalidateDocumentPaths(
     snapshot?: {
       publication?: string | null;
       path?: string | null;
+      claimed_paths?: string[];
       sort_date?: string | null;
     };
     // Interaction events (comments/recommends) re-render a post's own pages
@@ -204,12 +207,15 @@ export async function revalidateDocumentPaths(
     const prefs = neighbourButtonPrefs(pub.record);
     const loadNeighbours =
       opts?.neighbours !== false && (prefs.showPrevNext || prefs.showFirstLast);
-    const [pagePaths, neighbourDocs] = await Promise.all([
+    const [pagePaths, claimedPaths, neighbourDocs] = await Promise.all([
       publishedPagePaths(pub.uri),
+      snapshot?.claimed_paths ??
+        getClaimedPaths(supabaseServerClient, documentUri),
       loadNeighbours ? postNeighbours(pub.uri) : Promise.resolve([]),
     ]);
     revalidatePostPaths(pub.uri, pub.name, docUri.rkey, docPath, [
       ...pagePaths,
+      ...claimedPaths,
       ...(loadNeighbours
         ? neighbourPostPaths(prefs, neighbourDocs, {
             uri: documentUri,
@@ -247,16 +253,23 @@ export async function revalidateAllPublicationPaths(
   pubUri: string,
   names: (string | null | undefined)[],
 ) {
-  const [{ data: pages }, { data: docs }] = await Promise.all([
-    supabaseServerClient
-      .from("publication_pages")
-      .select("path")
-      .eq("publication", pubUri),
-    supabaseServerClient
-      .from("documents_in_publications")
-      .select("documents(uri, path:data->>path)")
-      .eq("publication", pubUri),
-  ]);
+  const [{ data: pages }, { data: docs }, { data: claims }] = await Promise.all(
+    [
+      supabaseServerClient
+        .from("publication_pages")
+        .select("path")
+        .eq("publication", pubUri),
+      supabaseServerClient
+        .from("documents_in_publications")
+        .select("documents(uri, path:data->>path)")
+        .eq("publication", pubUri),
+      supabaseServerClient
+        .from("post_paths")
+        .select("path")
+        .eq("publication", pubUri)
+        .not("document", "is", null),
+    ],
+  );
   const subpaths = new Set<string>([
     "",
     "/archive",
@@ -268,6 +281,7 @@ export async function revalidateAllPublicationPaths(
     if (p.path && p.path.startsWith("/") && p.path !== "/")
       subpaths.add(p.path);
   }
+  for (const claim of claims ?? []) subpaths.add(claim.path);
   const standalone: string[] = [];
   for (const row of docs ?? []) {
     if (!row.documents) continue;

@@ -54,7 +54,7 @@ export function getBasePublicationURL(pub: PublicationInput): string {
  * Always appends the document's path property.
  */
 export function getDocumentURL(
-  doc: NormalizedDocument,
+  doc: Pick<NormalizedDocument, "path" | "site">,
   docUri: string,
   publication?: PublicationInput | NormalizedPublication | null,
 ): string {
@@ -66,8 +66,7 @@ export function getDocumentURL(
     base = doc.site;
   } else if (
     // Already-normalized publications: use URL directly
-    (publication as NormalizedPublication).$type ===
-    "site.standard.publication"
+    (publication as NormalizedPublication).$type === "site.standard.publication"
   ) {
     base = (publication as NormalizedPublication).url || doc.site;
   } else {
@@ -75,4 +74,22 @@ export function getDocumentURL(
     base = getPublicationURL(publication as PublicationInput);
   }
   return base.replace(/\/+$/, "") + path;
+}
+
+/**
+ * Every URL a document answers at on its own site: its current one, its ID, and
+ * any `otherPaths` it was published under before. Always absolute.
+ */
+export function getDocumentPathURLs(
+  doc: Pick<NormalizedDocument, "path" | "site">,
+  docUri: string,
+  publication?: PublicationInput | NormalizedPublication | null,
+  otherPaths: string[] = [],
+): string[] {
+  const paths = [doc.path, "/" + new AtUri(docUri).rkey, ...otherPaths];
+  const urls = paths.map((path) => {
+    const url = getDocumentURL({ site: doc.site, path }, docUri, publication);
+    return url.startsWith("/") ? `https://leaflet.pub${url}` : url;
+  });
+  return [...new Set(urls)];
 }

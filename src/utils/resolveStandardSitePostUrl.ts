@@ -1,10 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database, Json } from "supabase/database.types";
+import type { Database } from "supabase/database.types";
 import { parseStandardSitePostInput } from "components/Blocks/StandardSitePostBlock/parseStandardSitePostInput";
-import {
-  normalizeDocumentRecord,
-  normalizePublicationRecord,
-} from "src/utils/normalizeRecords";
+import { normalizePublicationRecord } from "src/utils/normalizeRecords";
+import { postPathFromUrl, resolvePublicationPost } from "src/utils/postPaths";
+import { publicationNameOrUriFilter } from "src/utils/uriHelpers";
 import { publicationUriForHost } from "src/utils/publicationForHost";
 
 /**
@@ -23,7 +22,7 @@ export async function resolveStandardSitePostUrl(
       .select("uri")
       .eq("uri", direct)
       .maybeSingle();
-    return data?.uri ?? null;
+    if (data) return data.uri;
   }
 
   let url: URL;
@@ -32,8 +31,11 @@ export async function resolveStandardSitePostUrl(
   } catch {
     return null;
   }
+  if (url.pathname.startsWith("/lish/"))
+    return resolveLeafletPostUrl(url, supabase);
+  if (direct) return null;
   const origin = `${url.protocol}//${url.host}`;
-  const requestedPath = url.pathname.replace(/\/$/, "") || "/";
+  const requestedPath = postPathFromUrl(url.pathname).replace(/\/$/, "") || "/";
   const requestedUrl = origin + (requestedPath === "/" ? "" : requestedPath);
 
   // Publications can live at a sub-path (e.g. https://example.com/blog), so we
@@ -79,35 +81,28 @@ export async function resolveStandardSitePostUrl(
     candidates.push({ uri: hostPubUri, path: requestedPath });
 
   const docs = await Promise.all(
-    candidates.map((c) => findDocumentInPublication(supabase, c.uri, c.path)),
+    candidates.map((c) => resolvePublicationPost(supabase, c.uri, c.path)),
   );
   return docs.find((doc) => doc !== null) ?? null;
 }
 
-// Find a document in the publication whose data.path matches the requested
-// path (relative to the publication's base path).
-async function findDocumentInPublication(
+// https://leaflet.pub/lish/{did}/{publication}/{path}, where the publication is
+// its name or rkey.
+async function resolveLeafletPostUrl(
+  url: URL,
   supabase: SupabaseClient<Database>,
-  publicationUri: string,
-  path: string,
 ): Promise<string | null> {
-  const { data: docsInPub } = await supabase
-    .from("documents_in_publications")
-    .select("documents(uri, data)")
-    .eq("publication", publicationUri);
-
-  for (const row of docsInPub || []) {
-    const doc = row.documents;
-    if (!doc) continue;
-    const normalized = normalizeDocumentRecord(doc.data as Json, doc.uri);
-    if (!normalized) continue;
-    const rawPath = normalized.path
-      ? normalized.path.startsWith("/")
-        ? normalized.path
-        : `/${normalized.path}`
-      : null;
-    const docPath = rawPath ? rawPath.replace(/\/$/, "") || "/" : null;
-    if (docPath === path) return doc.uri;
-  }
-  return null;
+  const [, did, name, path] =
+    postPathFromUrl(url.pathname).match(
+      /^\/lish\/(did:[^/]+)\/([^/]+)\/(.+)$/,
+    ) ?? [];
+  if (!did) return null;
+  const { data } = await supabase
+    .from("publications")
+    .select("uri")
+    .eq("identity_did", did)
+    .or(publicationNameOrUriFilter(did, name))
+    .order("uri", { ascending: false })
+    .limit(1);
+  return data?.[0] ? resolvePublicationPost(supabase, data[0].uri, path) : null;
 }

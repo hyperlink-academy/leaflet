@@ -185,7 +185,7 @@ async function deleteDocument(uri: string) {
   let { data: doc } = await supabase
     .from("documents")
     .select(
-      `data, sort_date, documents_in_publications(publication, publications(${MANAGED_MARKERS}))`,
+      `data, sort_date, post_paths(path), documents_in_publications(publication, publications(${MANAGED_MARKERS}))`,
     )
     .eq("uri", uri)
     .limit(1, {
@@ -202,6 +202,7 @@ async function deleteDocument(uri: string) {
     snapshot: {
       publication: link.publication,
       path: (doc?.data as { path?: string } | null)?.path ?? null,
+      claimed_paths: doc?.post_paths.map((claim) => claim.path) ?? [],
       sort_date: doc?.sort_date ?? null,
     },
   });
