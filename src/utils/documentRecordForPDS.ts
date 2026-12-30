@@ -3,6 +3,7 @@ import type { AtpBaseClient } from "lexicons/api";
 import { truncateDocumentRecordForPDS } from "src/membership";
 import { maybeOffloadPagesToBlob } from "src/utils/offloadPagesToBlob";
 import { compressCoverImage } from "src/utils/compressCoverImage";
+import { imageMimeType } from "src/utils/imageMimeType";
 import {
   isPendingBlob,
   resolveBlobLinks,
@@ -23,7 +24,11 @@ export async function uploadBlobFromUrl(
     (await encode(Buffer.from(await binary.arrayBuffer()), binary.type));
   const { data } = await agent.com.atproto.repo.uploadBlob(
     encoded?.data ?? binary,
-    { headers: { "Content-Type": encoded?.mimeType ?? binary.type } },
+    {
+      headers: {
+        "Content-Type": encoded?.mimeType ?? (await imageMimeType(binary)),
+      },
+    },
   );
   return data.blob.toJSON() as JsonBlob;
 }
