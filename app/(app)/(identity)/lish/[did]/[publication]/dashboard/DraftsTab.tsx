@@ -46,6 +46,10 @@ export function DraftsTab() {
     >
       <DraftList
         searchValue={debouncedSearchValue}
+        clearSearch={() => {
+          setSearchValue("");
+          setDebouncedSearchValue("");
+        }}
         showPageBackground={showPageBackground}
       />
     </DashboardPageLayout>

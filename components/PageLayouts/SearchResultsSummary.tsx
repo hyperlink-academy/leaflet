@@ -9,12 +9,16 @@ export function SearchResultsSummary(props: {
   onClear: () => void;
 }) {
   // Stays mounted so screen readers announce the first search, and takes focus
-  // when Clear disappears.
+  // when Clear disappears. Out of flow while idle so flex gaps skip it.
   let ref = useRef<HTMLDivElement>(null);
   let active = !!props.query.trim();
 
   return (
-    <div ref={ref} tabIndex={-1} className="searchResultsSummary outline-none">
+    <div
+      ref={ref}
+      tabIndex={-1}
+      className={`searchResultsSummary outline-none ${active ? "" : "sr-only"}`}
+    >
       <div role="status" className="contents">
         {active && (
           <span className="text-sm text-tertiary">
