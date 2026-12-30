@@ -16,7 +16,8 @@ import { useInlineDrawer } from "./Interactions/useDrawerOpen";
 import { DrawerThreadPageProvider } from "./Interactions/drawerThreadContext";
 import { PageWrapper } from "components/Pages/Page";
 import { pageHeadings } from "src/utils/headingAnchors";
-import { useLandOnSection } from "./sectionNavigation";
+import { pageScrollerId, useLandOnSection } from "./sectionNavigation";
+import { CONTENTS_BUTTON_CLEARANCE, PostContents } from "./PostContents";
 import { decodeQuotePosition } from "src/utils/quotePosition";
 import { PollData } from "./fetchPollData";
 import { SharedPageProps } from "./PostPages";
@@ -55,6 +56,7 @@ export function LinearDocumentPage({
     pageOptions,
     fullPageScroll,
     hasPageBackground,
+    outline,
   } = props;
   let drawer = useInlineDrawer(document_uri);
   const { pages } = useLeafletContent();
@@ -63,12 +65,15 @@ export function LinearDocumentPage({
   const headings = pageHeadings(
     blocks.map((block, i) => ({ block, index: [i] })),
   );
-  const scrollerId = `post-page-${pageId ?? document_uri}`;
+  const scrollerId = pageScrollerId(document_uri, pageId);
   useLandOnSection({ scrollerId, pageId, ids: headings.map((h) => h.id) });
 
   if (!document) return null;
 
   const isSubpage = !!pageId;
+  // A subpage always has the way back up to list.
+  const hasContents =
+    !!outline && (isSubpage || !!outline.get(undefined)?.entries.length);
 
   return (
     <PublishedPageThemeProvider theme={pageTheme}>
@@ -79,7 +84,12 @@ export function LinearDocumentPage({
         drawerOpen={
           !!drawer && (pageId ? drawer.pageId === pageId : !drawer.pageId)
         }
-        pageOptions={pageOptions}
+        pageOptions={
+          <>
+            {pageOptions}
+            {hasContents && <PostContents outline={outline} pageId={pageId} />}
+          </>
+        }
         footnoteSideColumn={
           !props.hasContentToRight ? (
             <PublishedFootnoteSideColumn
@@ -101,6 +111,7 @@ export function LinearDocumentPage({
               profile={profile}
               contributors={contributors}
               preferences={preferences}
+              clearCorner={hasContents}
             />
           )}
           <DrawerThreadPageProvider pageId={pageId}>
@@ -108,6 +119,9 @@ export function LinearDocumentPage({
               pollData={pollData}
               pages={pages as PubLeafletPagesLinearDocument.Main[]}
               pageId={pageId}
+              className={
+                hasContents && isSubpage ? CONTENTS_BUTTON_CLEARANCE : ""
+              }
               bskyPostData={bskyPostData}
               standardSitePostData={standardSitePostData}
               standardSitePublicationData={standardSitePublicationData}

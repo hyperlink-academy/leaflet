@@ -1,7 +1,6 @@
 "use client";
-import { useDocumentOptional } from "contexts/DocumentContext";
 import { usePostFrame } from "./postFrame";
-import { goToSection, sectionHref } from "./sectionNavigation";
+import { goToSection, useSectionHref } from "./sectionNavigation";
 
 // Makes a heading's text a link to the heading itself.
 export function HeadingLink(props: {
@@ -11,11 +10,10 @@ export function HeadingLink(props: {
 }) {
   let { id, pageId } = props;
   let { ownsUrl } = usePostFrame();
-  let postUrl = useDocumentOptional()?.postUrl;
-  let href = sectionHref(id, pageId);
+  let sectionHref = useSectionHref(pageId);
   return (
     <a
-      href={ownsUrl || !postUrl ? href : `${postUrl}${href}`}
+      href={sectionHref(id)}
       data-canvas-passive
       className="no-underline text-inherit cursor-pointer"
       onClick={(e) => {
