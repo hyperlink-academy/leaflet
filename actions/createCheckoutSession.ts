@@ -4,6 +4,7 @@ import { getAuthIdentity } from "src/auth";
 import { getStripe } from "stripe/client";
 import { supabaseServerClient } from "supabase/serverClient";
 import { getPriceId } from "stripe/products";
+import { hasBillableProSubscription } from "src/proSubscription.server";
 import { Ok, Err, type Result } from "src/result";
 
 export async function createCheckoutSession(
@@ -23,11 +24,17 @@ export async function createCheckoutSession(
 
   // Check for existing Stripe customer
   let customerId: string | undefined;
-  const { data: existingSub } = await supabaseServerClient
+  const { data: existingSub, error } = await supabaseServerClient
     .from("user_subscriptions")
     .select("stripe_customer_id")
     .eq("identity_id", identity.id)
-    .single();
+    .maybeSingle();
+  if (error) {
+    console.error("[checkout] subscription read failed:", error);
+    return Err(
+      "We couldn't check your current subscription. Please try again.",
+    );
+  }
 
   if (existingSub?.stripe_customer_id) {
     customerId = existingSub.stripe_customer_id;
@@ -36,13 +43,26 @@ export async function createCheckoutSession(
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://leaflet.pub";
 
   const successUrl = new URL("/api/checkout/success", appUrl);
-  successUrl.searchParams.set("session_id", "{CHECKOUT_SESSION_ID}");
   if (returnUrl) {
     successUrl.searchParams.set("return", returnUrl);
   }
 
   // Stripe requires an absolute URL; returnUrl is a relative path like "/home".
   const cancelUrl = returnUrl ? new URL(returnUrl, appUrl).toString() : appUrl;
+
+  // Someone already subscribed manages that subscription (or fixes its failed
+  // payment) in the billing portal; checking out again would bill them twice.
+  if (customerId && (await hasBillableProSubscription(customerId))) {
+    const portal = await getStripe().billingPortal.sessions.create({
+      customer: customerId,
+      return_url: cancelUrl,
+    });
+    return Ok({ url: portal.url });
+  }
+
+  // Stripe only fills in the placeholder when its braces are literal, which
+  // searchParams would percent-encode.
+  const successUrlTemplate = `${successUrl}${successUrl.search ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}`;
 
   const session = await getStripe().checkout.sessions.create({
     mode: "subscription",
@@ -57,7 +77,7 @@ export async function createCheckoutSession(
     ...(coupon
       ? { discounts: [{ coupon }] }
       : { allow_promotion_codes: true }),
-    success_url: successUrl.toString(),
+    success_url: successUrlTemplate,
     cancel_url: cancelUrl,
   });
 

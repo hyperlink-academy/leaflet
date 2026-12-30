@@ -187,6 +187,10 @@ async function handleSpamComplaint(body: any): Promise<void> {
 }
 
 async function handleSubscriptionChange(body: any): Promise<void> {
+  // Postmark sends this event for reactivations too, including the one our own
+  // resubscribe flow causes by deleting a suppression.
+  if (body.SuppressSending === false) return;
+
   // Stream-shared suppression — unsubscribe every row for this email,
   // regardless of which publication triggered Postmark's change.
   const email = (body.Recipient ?? body.Email ?? "").toString();
