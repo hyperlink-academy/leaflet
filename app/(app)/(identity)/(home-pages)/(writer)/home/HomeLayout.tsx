@@ -12,6 +12,7 @@ import {
 } from "components/PageLayouts/dashboardState";
 import { DashboardPageLayout } from "components/PageLayouts/DashboardPageLayout";
 import { PageSearch } from "components/PageLayouts/PageSearch";
+import { SearchResultsSummary } from "components/PageLayouts/SearchResultsSummary";
 import { GetLeafletDataReturnType } from "app/api/rpc/[command]/get_leaflet_data";
 import { useState } from "react";
 import { useDebouncedEffect } from "src/hooks/useDebouncedEffect";
@@ -131,6 +132,10 @@ export const HomeContent = (props: {
       <HomeLeafletList
         titles={props.titles}
         searchValue={debouncedSearchValue}
+        clearSearch={() => {
+          setSearchValue("");
+          setDebouncedSearchValue("");
+        }}
       />
       {tutorial && <TutorialBanner />}
     </DashboardPageLayout>
@@ -140,6 +145,7 @@ export const HomeContent = (props: {
 function HomeLeafletList(props: {
   titles: { [root_entity: string]: string };
   searchValue: string;
+  clearSearch: () => void;
 }) {
   let { identity } = useIdentityData();
 
@@ -173,10 +179,28 @@ function HomeLeafletList(props: {
       .filter((d) => !d.hidden);
   }
 
+  let { matches, total } = useSearchedLeaflets(
+    leaflets,
+    props.titles,
+    props.searchValue,
+  );
+
   return leaflets.length === 0 ? (
     <HomeEmptyState />
   ) : (
     <>
+      <SearchResultsSummary
+        query={props.searchValue}
+        count={matches.length}
+        total={total}
+        noun="doc"
+        onClear={props.clearSearch}
+      />
+      {props.searchValue.trim() && matches.length === 0 && (
+        <p className="text-tertiary italic text-center pt-4">
+          No docs match your search.
+        </p>
+      )}
       <LeafletList
         defaultDisplay="grid"
         searchValue={props.searchValue}
@@ -202,7 +226,7 @@ export function LeafletList(props: {
 
   display = display || props.defaultDisplay;
 
-  let searchedLeaflets = useSearchedLeaflets(
+  let { matches } = useSearchedLeaflets(
     props.leaflets,
     props.titles,
     props.searchValue,
@@ -247,7 +271,7 @@ export function LeafletList(props: {
               index={index}
               showPreview={props.showPreview}
               isHidden={
-                !searchedLeaflets.some(
+                !matches.some(
                   (sl) => sl.token.root_entity === leaflet.root_entity,
                 )
               }
@@ -259,7 +283,7 @@ export function LeafletList(props: {
   );
 }
 
-function useSearchedLeaflets(
+export function useSearchedLeaflets(
   leaflets: Leaflet[],
   titles: { [root_entity: string]: string },
   searchValue: string,
@@ -313,12 +337,12 @@ function useSearchedLeaflets(
       );
     },
   );
-  if (searchValue === "") return filteredLeaflets;
-  let searchedLeaflets = filteredLeaflets.filter(({ token: leaflet }) => {
-    return titles[leaflet.root_entity]
-      ?.toLowerCase()
-      .includes(searchValue.toLowerCase());
-  });
+  let needle = searchValue.trim().toLowerCase();
+  let matches = needle
+    ? filteredLeaflets.filter(({ token: leaflet }) =>
+        titles[leaflet.root_entity]?.toLowerCase().includes(needle),
+      )
+    : filteredLeaflets;
 
-  return searchedLeaflets;
+  return { matches, total: filteredLeaflets.length };
 }

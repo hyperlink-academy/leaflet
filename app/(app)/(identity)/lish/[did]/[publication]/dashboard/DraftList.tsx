@@ -5,7 +5,11 @@ import {
   usePublicationData,
   useNormalizedPublicationRecord,
 } from "./PublicationSWRProvider";
-import { LeafletList } from "app/(app)/(identity)/(home-pages)/(writer)/home/HomeLayout";
+import {
+  LeafletList,
+  useSearchedLeaflets,
+} from "app/(app)/(identity)/(home-pages)/(writer)/home/HomeLayout";
+import { SearchResultsSummary } from "components/PageLayouts/SearchResultsSummary";
 import { useIdentityData } from "components/IdentityProvider";
 import { AddTiny } from "components/Icons/AddTiny";
 import { NewDraftButton } from "./NewDraftButton";
@@ -32,19 +36,49 @@ export function useVisibleDrafts() {
 
 export function DraftList(props: {
   searchValue: string;
+  clearSearch: () => void;
   showPageBackground: boolean;
 }) {
   let { data: pub_data } = usePublicationData();
   let { identity } = useIdentityData();
   let visibleDrafts = useVisibleDrafts();
-  let unscheduledDrafts = visibleDrafts.filter(
-    (d) => !d.permission_tokens?.publication_scheduled_posts,
-  );
   const normalizedPubRecord = useNormalizedPublicationRecord();
-  if (!pub_data?.publication) return null;
-  const { leaflets_in_publications, ...publication } = pub_data.publication;
 
+  let isScheduled = (d: (typeof visibleDrafts)[number]) =>
+    !!d.permission_tokens?.publication_scheduled_posts;
+  let unscheduledDrafts = visibleDrafts.filter((d) => !isScheduled(d));
+  let leaflets = unscheduledDrafts.map((d) => ({
+    archived: (d._raw as { archived?: boolean }).archived,
+    added_at: "",
+    token: {
+      ...d.permission_tokens!,
+      leaflets_in_publications: [
+        { ...d._raw, publications: pub_data?.publication ?? null },
+      ],
+    },
+  }));
+  let titles = unscheduledDrafts.reduce(
+    (acc, draft) => {
+      if (draft.permission_tokens)
+        acc[draft.permission_tokens.root_entity] = draft.title || "Untitled";
+      return acc;
+    },
+    {} as { [l: string]: string },
+  );
+
+  let needle = props.searchValue.trim().toLowerCase();
+  let matchingDrafts = visibleDrafts.filter((d) =>
+    (d.title || "Untitled").toLowerCase().includes(needle),
+  );
+  // Scheduled posts are listed even when archived; the rest follow LeafletList.
+  let searched = useSearchedLeaflets(leaflets, titles, props.searchValue);
+  let matchCount =
+    matchingDrafts.filter(isScheduled).length + searched.matches.length;
+  let totalCount = visibleDrafts.filter(isScheduled).length + searched.total;
+
+  if (!pub_data?.publication) return null;
   if (!normalizedPubRecord) return null;
+  const { publication } = pub_data;
 
   if (visibleDrafts.length === 0)
     return pub_data.documents.length > 0 ? (
@@ -60,12 +94,20 @@ export function DraftList(props: {
 
   return (
     <div className="flex flex-col">
+      <SearchResultsSummary
+        query={props.searchValue}
+        count={matchCount}
+        total={totalCount}
+        noun="draft"
+        onClear={props.clearSearch}
+      />
+      {needle && matchCount === 0 && (
+        <p className="text-tertiary italic text-center pt-4">
+          No drafts match your search.
+        </p>
+      )}
       <ScheduledPostsList
-        drafts={visibleDrafts.filter((d) =>
-          (d.title || "Untitled")
-            .toLowerCase()
-            .includes(props.searchValue.toLowerCase()),
-        )}
+        drafts={matchingDrafts}
         showPageBackground={props.showPageBackground}
       />
       {unscheduledDrafts.length > 0 && (
@@ -73,30 +115,8 @@ export function DraftList(props: {
           searchValue={props.searchValue}
           showPreview={false}
           defaultDisplay="list"
-          leaflets={unscheduledDrafts.map((d) => ({
-            archived: (d._raw as { archived?: boolean }).archived,
-            added_at: "",
-            token: {
-              ...d.permission_tokens!,
-              leaflets_in_publications: [
-                {
-                  ...d._raw,
-                  publications: publication,
-                },
-              ],
-            },
-          }))}
-          titles={{
-            ...unscheduledDrafts.reduce(
-              (acc, draft) => {
-                if (draft.permission_tokens)
-                  acc[draft.permission_tokens.root_entity] =
-                    draft.title || "Untitled";
-                return acc;
-              },
-              {} as { [l: string]: string },
-            ),
-          }}
+          leaflets={leaflets}
+          titles={titles}
         />
       )}
       <div className="spacer h-16 w-full bg-transparent shrink-0 " />
