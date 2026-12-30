@@ -30,6 +30,32 @@ export function getHomeDocs() {
   });
 }
 
+// Set when a Bluesky login starts, so the docs made while logged out are
+// imported once the session comes back, matching email login, which imports
+// them at login. Importing on every visit instead would bring back docs the
+// reader has since removed from their home. Expires so an abandoned login
+// doesn't import into a later, unrelated session.
+const pendingImportKey = "homepageDocs-pending-import";
+const PENDING_IMPORT_TTL_MS = 60 * 60 * 1000;
+
+export function markHomeDocsForImport() {
+  window.localStorage.setItem(pendingImportKey, String(Date.now()));
+}
+
+export function hasPendingHomeDocsImport() {
+  let markedAt = Number(window.localStorage.getItem(pendingImportKey));
+  if (!markedAt) return false;
+  if (Date.now() - markedAt > PENDING_IMPORT_TTL_MS) {
+    clearPendingHomeDocsImport();
+    return false;
+  }
+  return true;
+}
+
+export function clearPendingHomeDocsImport() {
+  window.localStorage.removeItem(pendingImportKey);
+}
+
 export function addDocToHome(doc: PermissionToken) {
   let homepageDocs = getHomeDocs();
   if (homepageDocs.find((d) => d.token.id === doc.id)) return;

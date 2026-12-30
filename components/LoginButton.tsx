@@ -20,7 +20,10 @@ import {
 } from "actions/emailAuth";
 import { AUTH_CODE_ERROR_MESSAGES } from "src/authCodeErrors";
 import { loginWithEmailToken } from "actions/login";
-import { getHomeDocs } from "src/utils/homeDocsStorage";
+import {
+  getHomeDocs,
+  markHomeDocsForImport,
+} from "src/utils/homeDocsStorage";
 import { buildOauthLoginUrl, mainSiteAuthBase } from "src/utils/customDomain";
 import { broadcastIdentityChange } from "src/identityBroadcast";
 
@@ -199,6 +202,7 @@ export const LoginContent = (props: {
               validateHandle
               onSubmit={(handle) => {
                 setLoading(true);
+                if (!props.addAccount) markHomeDocsForImport();
                 window.location.href = buildOauthLoginUrl({
                   handle,
                   redirect: props.redirectRoute || window.location.href,
@@ -286,6 +290,7 @@ export const LoginContent = (props: {
             <ButtonPrimary
               className="mx-auto mb-1"
               onClick={() => {
+                if (!props.addAccount) markHomeDocsForImport();
                 window.location.href = buildOauthLoginUrl({
                   redirect: props.redirectRoute || "/",
                   signup: true,

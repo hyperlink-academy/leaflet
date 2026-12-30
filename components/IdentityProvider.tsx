@@ -19,6 +19,12 @@ import {
   upsertSavedAccountEntry,
 } from "src/hooks/useSavedAccounts";
 import { hasSessionMarker } from "src/sessionMarker";
+import { importHomeDocs } from "actions/importHomeDocs";
+import {
+  clearPendingHomeDocsImport,
+  getHomeDocs,
+  hasPendingHomeDocsImport,
+} from "src/utils/homeDocsStorage";
 import {
   useIdentityChangeListener,
   useReloadOnIdentityChange,
@@ -92,6 +98,30 @@ export function updateIdentityData(
   mutate<Identity>("identity", apply, { revalidate: true });
   mutate<Identity>(VIEWER_IDENTITY_KEY, apply, { revalidate: true });
 }
+let homeDocsImport: Promise<unknown> | null = null;
+function useImportPendingHomeDocs(identityId: string | null | undefined) {
+  useEffect(() => {
+    if (!identityId || homeDocsImport || !hasPendingHomeDocsImport()) return;
+    let tokenIds = getHomeDocs()
+      .filter((d) => !d.hidden)
+      .map((d) => d.token.id);
+    if (tokenIds.length === 0) {
+      clearPendingHomeDocsImport();
+      return;
+    }
+    homeDocsImport = importHomeDocs(tokenIds)
+      .then(({ imported }) => {
+        clearPendingHomeDocsImport();
+        if (imported > 0) refreshIdentityData();
+      })
+      // Left marked, so the next load retries until the marker expires.
+      .catch(() => {})
+      .finally(() => {
+        homeDocsImport = null;
+      });
+  }, [identityId]);
+}
+
 export function IdentityContextProvider(props: {
   children: React.ReactNode;
   // A promise lets the server mount this provider without awaiting identity
@@ -157,6 +187,7 @@ export function IdentityContextProvider(props: {
       // surface; the entry is written on a later load instead.
       .catch(() => {});
   }, [identity?.id]);
+  useImportPendingHomeDocs(identity?.id);
   useReloadOnIdentityChange(identity?.id ?? null);
   useEffect(() => {
     if (!identity?.atp_did) return;
@@ -214,6 +245,7 @@ export function ClientIdentityProvider(props: { children: React.ReactNode }) {
     if (!hasSessionMarker()) return;
     mutate().finally(() => setMarkerPending(false));
   }, []);
+  useImportPendingHomeDocs(identity?.id);
   useReloadOnIdentityChange(identity?.id ?? null);
   return (
     <IdentityContext.Provider
@@ -274,6 +306,7 @@ export function ViewerIdentityProvider(props: { children: React.ReactNode }) {
   // need): published pages hold no Replicache or realtime state, and the
   // identity-gated islands key their fetches by viewer so they refetch once
   // the new identity lands.
+  useImportPendingHomeDocs(identity?.id);
   useIdentityChangeListener(() => {
     mutate();
   });
