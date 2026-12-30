@@ -9,6 +9,8 @@ import { useSidebarStore } from "./Sidebar";
 import { SearchTiny } from "components/Icons/SearchTiny";
 import { useCardBorderHidden } from "components/Pages/useCardBorderHidden";
 import { useIdentityData } from "components/IdentityProvider";
+import { useVisualViewport } from "components/ViewportSizeLayout";
+import { isIOS } from "src/utils/isDevice";
 import {
   TutorialNavTooltip,
   useTutorialNavTour,
@@ -28,6 +30,8 @@ export const MobileNavigation = (props: {
   let cardBorderHidden = useCardBorderHidden();
   let hiddenOnScroll = props.hiddenOnScroll;
   let blurred = useTutorialNavTour((s) => s.blurred);
+  let { height, offsetTop, difference } = useVisualViewport();
+  let keyboardOpen = isIOS() && difference > 0 && height > 0;
 
   useEffect(() => {
     const homeContent = document.getElementById("home-content");
@@ -78,7 +82,12 @@ export const MobileNavigation = (props: {
     <MediaContents
       mobile={true}
       className={`mobilePageFooter  pwa-padding-x z-20 fixed left-0 bottom-4 right-0 transition-[transform,translate,filter] duration-200 ${hidden ? "translate-y-[120px]" : ""} ${blurred ? "blur-[8px] pointer-events-none" : ""}`}
-      style={{ bottom: "var(--safe-padding-bottom)" }}
+      style={
+        // iOS overlays the keyboard on fixed elements instead of moving them.
+        state === "search" && keyboardOpen
+          ? { bottom: `${Math.max(0, difference - offsetTop) + 8}px` }
+          : undefined
+      }
     >
       <div
         style={
