@@ -11,7 +11,10 @@ import { requestPublicationEmailSubscription } from "actions/publications/subscr
 import { subscribeToPublication } from "actions/publications/subscribeToPublication";
 import { actionErrorContent } from "components/OAuthError";
 import { SUBSCRIBE_ERROR_MESSAGES } from "./subscribeErrors";
-import { onMouseDown as iosOnPointerDown } from "src/utils/iosInputMouseDown";
+import {
+  onCodeInputMouseDown,
+  skipRadixPointerDownFocus,
+} from "src/utils/iosInputMouseDown";
 import { theme } from "tailwind.config";
 import { EmailTiny } from "components/Icons/EmailTiny";
 import { Avatar } from "components/Avatar";
@@ -270,6 +273,8 @@ export const EmailButton = (props: {
   );
 };
 
+const CODE_LENGTH = 6;
+
 export const EmailConfirm = (props: {
   emailValue: string;
   autoFocus?: boolean;
@@ -288,34 +293,18 @@ export const EmailConfirm = (props: {
         autoFocus={props.autoFocus}
         validationType="alphanumeric"
         onAutoSubmit={(value) => {
-          props.onSubmit(value);
+          if (value.length === CODE_LENGTH) props.onSubmit(value);
         }}
       >
         <div className="flex gap-1 pt-4 w-full justify-center">
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
-          <OneTimePasswordField.Input
-            className={inputClassName}
-            onPointerDown={iosOnPointerDown}
-          />
+          {Array.from({ length: CODE_LENGTH }, (_, i) => (
+            <OneTimePasswordField.Input
+              key={i}
+              className={inputClassName}
+              onPointerDown={skipRadixPointerDownFocus}
+              onMouseDown={onCodeInputMouseDown}
+            />
+          ))}
         </div>
         <OneTimePasswordField.HiddenInput />
       </OneTimePasswordField.Root>
