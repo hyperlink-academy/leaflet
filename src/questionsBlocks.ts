@@ -18,6 +18,7 @@ import {
 } from "src/questionsAudience";
 import { membershipUnlocksGatedPost } from "src/membership";
 import { deriveSubscriptionState } from "src/subscriptions/state";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 import type { QuestionState } from "src/documentQuestions";
 
 export const questionsBlocksOf = (document: NormalizedDocument | null) =>
@@ -89,7 +90,10 @@ async function publicationMembership(
        publication_memberships(publication, tier, status, current_period_end)`,
     )
     .eq("atp_did", did)
-    .eq("publication_subscriptions.publication", publication)
+    .in(
+      "publication_subscriptions.publication",
+      publicationUriVariants(publication),
+    )
     .eq("publication_email_subscribers.publication", publication)
     .eq("publication_memberships.publication", publication);
   if (error) throw error;

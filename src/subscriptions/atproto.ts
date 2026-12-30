@@ -10,7 +10,7 @@ import {
 } from "src/notifications";
 import { v7 } from "uuid";
 import { canonicalPublicationUri } from "src/utils/canonicalPublicationUri";
-import { standardPublicationUri } from "src/utils/standardPublicationUri";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 
 // The PDS-record half of a subscription. Plain lib — these take arbitrary DIDs
 // and perform PDS writes via the server-held OAuth sessions, so they must
@@ -125,11 +125,8 @@ export async function deleteAtprotoSubscriptionForDid(
   publication: string,
 ): Promise<string | null> {
   try {
-    // A page can hold the legacy uri while the row points at the migrated
-    // publication, or the row can predate the migration.
-    let publicationUris = [
-      ...new Set([publication, standardPublicationUri(publication)]),
-    ];
+    // The caller and the row can each hold either the legacy or migrated uri.
+    let publicationUris = publicationUriVariants(publication);
     let { data: existingSubscriptions } = await supabaseServerClient
       .from("publication_subscriptions")
       .select("uri")

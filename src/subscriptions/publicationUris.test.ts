@@ -173,6 +173,12 @@ describe("unsubscribing", () => {
     });
   });
 
+  test("a migrated uri removes a subscription stored with the legacy one", async () => {
+    store.state.tables.publication_subscriptions = [row(LEGACY)];
+    expect(await deleteAtprotoSubscriptionForDid(READER, STANDARD)).toBe(SUB);
+    expect(subs()).toEqual([]);
+  });
+
   test("other publications are left alone", async () => {
     const other = row("at://did:plc:owner/site.standard.publication/3xyz");
     store.state.tables.publication_subscriptions = [other];

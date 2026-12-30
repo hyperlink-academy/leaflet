@@ -15,12 +15,14 @@ describe("publication subscription and membership state", () => {
     });
   });
 
-  test("a page holding the legacy uri sees a subscription to the migrated publication", () => {
-    const migrated = "at://did:plc:publisher/site.standard.publication/example";
+  const migrated = "at://did:plc:publisher/site.standard.publication/example";
+  test.each([
+    { page: publication, row: migrated },
+    { page: migrated, row: publication },
+  ])("a page at $page counts a subscription to $row", ({ page, row }) => {
     expect(
-      deriveSubscriptionState(publication, {
-        subscriptions: [{ publication: migrated }],
-      }).atprotoSubscribed,
+      deriveSubscriptionState(page, { subscriptions: [{ publication: row }] })
+        .atprotoSubscribed,
     ).toBe(true);
   });
 

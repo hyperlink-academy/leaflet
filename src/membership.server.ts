@@ -2,6 +2,7 @@ import { AtUri } from "@atproto/syntax";
 import { v7 } from "uuid";
 import { getStripe } from "stripe/client";
 import { supabaseServerClient } from "supabase/serverClient";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 import {
   type Notification,
   pingIdentityToUpdateNotification,
@@ -114,7 +115,7 @@ export async function isPublicationSubscriber(
       ? supabaseServerClient
           .from("publication_subscriptions")
           .select("uri")
-          .eq("publication", publicationUri)
+          .in("publication", publicationUriVariants(publicationUri))
           .eq("identity", identity.atp_did)
           .limit(1)
       : null,

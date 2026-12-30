@@ -4,7 +4,7 @@ import {
   type MembershipStatusFields,
   type ResolvedPublicationMembership,
 } from "src/membership";
-import { standardPublicationUri } from "src/utils/standardPublicationUri";
+import { publicationUriVariants } from "src/utils/publicationUriVariants";
 
 // The one viewer-facing shape for "how am I subscribed to this publication",
 // derived from the three underlying tables (atproto subscription row, email
@@ -36,10 +36,10 @@ export function deriveSubscriptionState(
       | null;
   },
 ): SubscriptionState {
-  // Subscribing from a page that holds the legacy uri records the migrated one.
-  const standardUri = publicationUri && standardPublicationUri(publicationUri);
-  const atprotoSubscribed = (rows.subscriptions ?? []).some(
-    (s) => s.publication === publicationUri || s.publication === standardUri,
+  // The page and the row can each hold either the legacy or migrated uri.
+  const uris = publicationUri ? publicationUriVariants(publicationUri) : [];
+  const atprotoSubscribed = (rows.subscriptions ?? []).some((s) =>
+    uris.includes(s.publication),
   );
   const emailEnabled = (rows.emailSubscribers ?? []).some(
     (s) => s.publication === publicationUri && s.state === "confirmed",
