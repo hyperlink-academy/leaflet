@@ -563,6 +563,21 @@ export const poll_votes_on_entity = pgTable("poll_votes_on_entity", {
 	voter_token: uuid("voter_token").notNull(),
 });
 
+export const post_paths = pgTable("post_paths", {
+	created_at: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	document: text("document").references(() => documents.uri, { onDelete: "set null", onUpdate: "cascade" } ),
+	leaflet: uuid("leaflet").references(() => permission_tokens.id, { onDelete: "set null", onUpdate: "cascade" } ),
+	path: text("path").notNull(),
+	publication: text("publication").notNull().references(() => publications.uri, { onDelete: "cascade", onUpdate: "cascade" } ),
+},
+(table) => {
+	return {
+		document_idx: index("post_paths_document_idx").on(table.document),
+		leaflet_idx: index("post_paths_leaflet_idx").on(table.leaflet),
+		post_paths_pkey: primaryKey({ columns: [table.publication, table.path], name: "post_paths_pkey"}),
+	}
+});
+
 export const publication_contributors = pgTable("publication_contributors", {
 	confirmed: boolean("confirmed").default(false).notNull(),
 	contributor_did: text("contributor_did").notNull().references(() => identities.atp_did, { onDelete: "cascade", onUpdate: "cascade" } ),

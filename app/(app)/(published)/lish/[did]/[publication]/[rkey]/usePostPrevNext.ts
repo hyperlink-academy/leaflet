@@ -1,10 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import useSWR from "swr";
-import { AtUri } from "@atproto/api";
 import { useDocument } from "contexts/DocumentContext";
 import { useClientSearchParams } from "src/hooks/useClientSearchParams";
-import { getPublicationURL } from "src/utils/getPublicationURL";
+import { getDocumentURL } from "src/utils/getPublicationURL";
 import { prevNextAround } from "src/utils/prevNextPosts";
 import {
   postsListFilterFromSearch,
@@ -12,20 +11,22 @@ import {
 } from "src/utils/postsListPagination";
 import { getFilteredPrevNextPosts } from "./getFilteredPrevNextPosts";
 
-type PostRef = { uri: string; title: string; images?: string[] };
+// Enough of a post to link to it.
+export type PostLink = { uri: string; path?: string | null };
+type PostRef = PostLink & { title: string; images?: string[] };
 
 export type ResolvedPrevNext = {
   prev?: PostRef;
   next?: PostRef;
   first?: PostRef;
   last?: PostRef;
-  prevPreload?: string;
-  nextPreload?: string;
+  prevPreload?: PostLink;
+  nextPreload?: PostLink;
 };
 
 export function usePostPrevNext(): {
   prevNext: ResolvedPrevNext | undefined;
-  hrefFor: (uri: string) => string;
+  hrefFor: (post: PostLink) => string;
   loading: boolean;
 } {
   const { prevNext, publication, uri } = useDocument();
@@ -39,10 +40,13 @@ export function usePostPrevNext(): {
   );
 
   return useMemo(() => {
-    const base = publication ? getPublicationURL(publication) : undefined;
-    const href = (search: string) => (postUri: string) =>
-      base && postUri
-        ? `${base}/${new AtUri(postUri).rkey}${search}`
+    const href = (search: string) => (post: PostLink) =>
+      publication && post.uri
+        ? getDocumentURL(
+            { site: "", path: post.path ?? undefined },
+            post.uri,
+            publication,
+          ) + search
         : "leaflet.pub/not-found";
     const unfiltered = { prevNext, hrefFor: href(""), loading: false };
 
@@ -57,8 +61,8 @@ export function usePostPrevNext(): {
         next: around.next,
         first: around.first,
         last: around.last,
-        prevPreload: around.prevPreload?.uri,
-        nextPreload: around.nextPreload?.uri,
+        prevPreload: around.prevPreload,
+        nextPreload: around.nextPreload,
       },
       hrefFor: href(postsListFilterSearch(filterTags)),
       loading: false,

@@ -10,6 +10,7 @@ import {
 import { v7 } from "uuid";
 import { idResolver } from "src/identity";
 import { documentUriFilter } from "src/utils/uriHelpers";
+import { postPathFromUrl, resolvePublicationPost } from "src/utils/postPaths";
 
 export const index_post_mention = inngest.createFunction(
   {
@@ -79,22 +80,20 @@ export const index_post_mention = inngest.createFunction(
         };
       }
 
-      // Query the database to find the actual document URI (could be either namespace)
-      const { data: docDataArr } = await supabaseServerClient
-        .from("documents")
-        .select("uri")
-        .or(documentUriFilter(pub.identity_did, path[0]))
-        .order("uri", { ascending: false })
-        .limit(1);
-      const docData = docDataArr?.[0];
+      const postPath = postPathFromUrl(url.pathname);
+      const postUri = await resolvePublicationPost(
+        supabaseServerClient,
+        pub.uri,
+        postPath,
+      );
 
-      if (!docData) {
+      if (!postUri) {
         return {
-          message: `No document found for publication ${url.host}/${path[0]}`,
+          message: `No document found for publication ${url.host}${postPath}`,
         };
       }
 
-      documentUri = docData.uri;
+      documentUri = postUri;
       authorDid = pub.identity_did;
     }
 

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { makeRoute } from "../lib";
 import type { Env } from "./route";
 import { getConstellationBacklinks } from "src/utils/getPostPageData";
-import { getDocumentURL } from "src/utils/getPublicationURL";
+import { getDocumentPathURLs } from "src/utils/getPublicationURL";
+import { getClaimedPaths } from "src/utils/postPaths";
 import {
   normalizeDocumentRecord,
   normalizePublicationRecord,
@@ -40,6 +41,7 @@ export const get_document_interactions = makeRoute({
       return {
         comments: [],
         quotesAndMentions: [],
+        otherPaths: [],
         totalMentionsCount: 0,
         document: null,
         publication: null,
@@ -59,22 +61,19 @@ export const get_document_interactions = makeRoute({
       ? normalizePublicationRecord(pub.record)
       : null;
 
-    // Compute document URL for constellation lookup
-    let absoluteUrl = "";
-    if (normalizedData) {
-      const postUrl = getDocumentURL(
-        normalizedData,
-        document.uri,
-        normalizedPubRecord,
-      );
-      absoluteUrl = postUrl.startsWith("/")
-        ? `https://leaflet.pub${postUrl}`
-        : postUrl;
-    }
+    const otherPaths = await getClaimedPaths(supabase, document.uri);
 
     // Fetch constellation backlinks
-    const constellationBacklinks = absoluteUrl
-      ? await getConstellationBacklinks(absoluteUrl, document.uri)
+    const constellationBacklinks = normalizedData
+      ? await getConstellationBacklinks(
+          getDocumentPathURLs(
+            normalizedData,
+            document.uri,
+            normalizedPubRecord,
+            otherPaths,
+          ),
+          document.uri,
+        )
       : [];
 
     // Deduplicate constellation backlinks internally
@@ -133,6 +132,7 @@ export const get_document_interactions = makeRoute({
     return {
       comments,
       quotesAndMentions,
+      otherPaths,
       totalMentionsCount: quotesAndMentions.length,
       document: normalizedData,
       publication: normalizedPubRecord,

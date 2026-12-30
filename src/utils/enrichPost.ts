@@ -1,7 +1,8 @@
 import { AtUri } from "@atproto/api";
 import { getPublicationURL } from "src/utils/getPublicationURL";
 import { getConstellationBacklinks } from "src/utils/getPostPageData";
-import { getDocumentURL } from "src/utils/getPublicationURL";
+import { getDocumentPathURLs } from "src/utils/getPublicationURL";
+import { getClaimedPaths } from "src/utils/postPaths";
 import {
   getDocumentPages,
   normalizeDocumentRecord,
@@ -94,12 +95,13 @@ async function getAccurateMentionsCount(
   normalizedPubRecord: ReturnType<typeof normalizePublicationRecord>,
   dbMentionsCount: number,
 ): Promise<number> {
-  const postUrl = getDocumentURL(normalizedData, docUri, normalizedPubRecord);
-  const absoluteUrl = postUrl.startsWith("/")
-    ? `https://leaflet.pub${postUrl}`
-    : postUrl;
   const constellationBacklinks = await getConstellationBacklinks(
-    absoluteUrl,
+    getDocumentPathURLs(
+      normalizedData,
+      docUri,
+      normalizedPubRecord,
+      await getClaimedPaths(supabaseServerClient, docUri),
+    ),
     docUri,
   );
   if (constellationBacklinks.length === 0) return dbMentionsCount;

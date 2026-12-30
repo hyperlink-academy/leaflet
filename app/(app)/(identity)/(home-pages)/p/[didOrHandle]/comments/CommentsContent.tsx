@@ -14,7 +14,8 @@ import {
   type Cursor,
 } from "./getProfileComments";
 import { timeAgo } from "src/utils/timeAgo";
-import { getPublicationURL } from "src/utils/getPublicationURL";
+import { getDocumentURL } from "src/utils/getPublicationURL";
+import { normalizeDocumentRecord } from "src/utils/normalizeRecords";
 
 export const ProfileCommentsContent = (props: {
   did: string;
@@ -129,18 +130,13 @@ const CommentItem = ({ comment }: { comment: ProfileComment }) => {
     if (!comment.document) return null;
     const docUri = new AtUri(comment.document.uri);
 
-    // Get base URL using getPublicationURL if publication exists, otherwise build path
     let baseUrl: string;
     if (comment.publication) {
-      baseUrl = getPublicationURL(comment.publication);
-      const pubUri = new AtUri(comment.publication.uri);
-      // If getPublicationURL returns a relative path, append the document rkey
-      if (baseUrl.startsWith("/")) {
-        baseUrl = `${baseUrl}/${docUri.rkey}`;
-      } else {
-        // For custom domains, append the document rkey
-        baseUrl = `${baseUrl}/${docUri.rkey}`;
-      }
+      baseUrl = getDocumentURL(
+        normalizeDocumentRecord(comment.document.data) ?? { site: "" },
+        comment.document.uri,
+        comment.publication,
+      );
     } else {
       baseUrl = `/lish/${docUri.host}/-/${docUri.rkey}`;
     }

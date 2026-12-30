@@ -1523,6 +1523,52 @@ export type Database = {
           },
         ]
       }
+      post_paths: {
+        Row: {
+          created_at: string
+          document: string | null
+          leaflet: string | null
+          path: string
+          publication: string
+        }
+        Insert: {
+          created_at?: string
+          document?: string | null
+          leaflet?: string | null
+          path: string
+          publication: string
+        }
+        Update: {
+          created_at?: string
+          document?: string | null
+          leaflet?: string | null
+          path?: string
+          publication?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_paths_document_fkey"
+            columns: ["document"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["uri"]
+          },
+          {
+            foreignKeyName: "post_paths_leaflet_fkey"
+            columns: ["leaflet"]
+            isOneToOne: false
+            referencedRelation: "permission_tokens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_paths_publication_fkey"
+            columns: ["publication"]
+            isOneToOne: false
+            referencedRelation: "publications"
+            referencedColumns: ["uri"]
+          },
+        ]
+      }
       publication_contributors: {
         Row: {
           confirmed: boolean

@@ -1,4 +1,5 @@
 "use client";
+import { getDocumentURL } from "src/utils/getPublicationURL";
 import { publishToPublication } from "actions/publishToPublication";
 import { DotLoader } from "components/utils/DotLoader";
 import {
@@ -346,7 +347,7 @@ const PublishPostForm = (
 
     // Generate post URL based on whether it's in a publication or standalone
     let post_url = props.pubRecord?.url
-      ? `${props.pubRecord.url}/${result.rkey}`
+      ? getDocumentURL(result.record, result.uri, props.pubRecord)
       : `https://leaflet.pub/p/${props.viewerProfile.did}/${result.rkey}`;
 
     let [text, facets] = editorStateRef.current

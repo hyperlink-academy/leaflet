@@ -1,5 +1,5 @@
 import { AtUri } from "@atproto/syntax";
-import { getDocumentURL } from "src/utils/getPublicationURL";
+import { getDocumentPathURLs } from "src/utils/getPublicationURL";
 import type {
   NormalizedDocument,
   NormalizedPublication,
@@ -85,16 +85,10 @@ export function getDocumentUrls(
   doc: NormalizedDocument,
   docUri: string,
   publication?: NormalizedPublication | null,
+  otherPaths?: string[],
 ): string[] {
-  const urls: string[] = [];
   const docAtUri = new AtUri(docUri);
-
-  const canonicalUrl = getDocumentURL(doc, docUri, publication);
-  if (canonicalUrl.startsWith("http")) {
-    urls.push(canonicalUrl);
-  } else {
-    urls.push(`https://leaflet.pub${canonicalUrl}`);
-  }
+  const urls = getDocumentPathURLs(doc, docUri, publication, otherPaths);
   urls.push(`https://leaflet.pub/p/${docAtUri.host}/${docAtUri.rkey}`);
   if (doc.site && doc.site.startsWith("http")) {
     const path = doc.path || "/" + docAtUri.rkey;

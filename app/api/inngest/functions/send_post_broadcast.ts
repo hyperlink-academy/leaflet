@@ -6,6 +6,7 @@ import {
   normalizeDocumentRecord,
 } from "src/utils/normalizeRecords";
 import { getBylineDids, hasExplicitByline } from "src/utils/byline";
+import { getDocumentURL } from "src/utils/getPublicationURL";
 import {
   BROADCAST_PUBLICATION_COLUMNS,
   broadcastPostEmail,
@@ -79,8 +80,8 @@ export const send_post_broadcast = inngest.createFunction(
     const postTitle = docRecord?.title || "(untitled)";
     const postDescription = docRecord?.description;
     const postUrl =
-      pubRecord?.url && docRecord?.path
-        ? `${pubRecord.url.replace(/\/$/, "")}${docRecord.path}`
+      pubRecord?.url && docRecord
+        ? getDocumentURL(docRecord, document_uri, pubRecord)
         : pubProps.publicationUrl;
 
     // Byline: render contributor names when the doc has an explicit byline,

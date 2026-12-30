@@ -22,8 +22,8 @@ export type DocumentContextValue = Pick<
   | "recommendsCount"
 > &
   // Optional so non-post DocumentProvider consumers (publication pages,
-  // previews) don't have to supply it; absent means ungated.
-  Partial<Pick<NonNullPostPageData, "membersOnly" | "cta">>;
+  // previews) don't have to supply them; absent means ungated.
+  Partial<Pick<NonNullPostPageData, "membersOnly" | "cta" | "otherPaths">>;
 
 const DocumentContext = createContext<DocumentContextValue | null>(null);
 

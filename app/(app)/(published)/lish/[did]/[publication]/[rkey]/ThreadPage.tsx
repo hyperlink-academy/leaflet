@@ -171,6 +171,7 @@ function ThreadContent(props: {
             doc.normalizedDocument,
             doc.uri,
             doc.normalizedPublication,
+            doc.otherPaths,
           )
         : [],
     [doc],

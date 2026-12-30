@@ -8,6 +8,7 @@ export function publicationPostsCacheTag(publicationUri: string) {
 
 export type TaggedPrevNextCandidate = PrevNextCandidate & {
   uri: string;
+  path: string | null;
   tags: string[];
 };
 
@@ -19,7 +20,7 @@ export function getPublicationPrevNextCandidates(
       const { data } = await supabaseServerClient
         .from("documents_in_publications")
         .select(
-          "documents(uri, sort_date, title:data->>title, publishedAt:data->>publishedAt, tags:data->tags)",
+          "documents(uri, sort_date, path:data->>path, title:data->>title, publishedAt:data->>publishedAt, tags:data->tags)",
         )
         .eq("publication", publicationUri);
       return (data ?? []).flatMap(({ documents: doc }) =>
@@ -28,6 +29,7 @@ export function getPublicationPrevNextCandidates(
               {
                 uri: doc.uri,
                 sort_date: doc.sort_date,
+                path: doc.path,
                 title: doc.title,
                 publishedAt: doc.publishedAt,
                 tags: Array.isArray(doc.tags)

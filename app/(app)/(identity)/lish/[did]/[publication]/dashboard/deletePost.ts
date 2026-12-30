@@ -87,6 +87,12 @@ export async function deletePost(
 
   // Invalidated before the delete removes the join rows the lookup needs.
   await revalidateDocumentPaths(document_uri);
+  // Before the document goes, while its claims still name it. Unpublishing
+  // leaves them with the draft instead.
+  await supabaseServerClient
+    .from("post_paths")
+    .delete()
+    .eq("document", document_uri);
   await Promise.all([
     // Delete from both PDS collections (document exists in one or the other)
     agent.pub.leaflet.document.delete({

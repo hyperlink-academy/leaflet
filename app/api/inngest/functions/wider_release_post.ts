@@ -6,6 +6,7 @@ import {
   normalizeDocumentRecord,
 } from "src/utils/normalizeRecords";
 import { getBylineDids, hasExplicitByline } from "src/utils/byline";
+import { getDocumentURL } from "src/utils/getPublicationURL";
 import { revalidateDocumentPaths } from "src/utils/revalidatePublication";
 import { restoreOAuthSession } from "src/atproto-oauth";
 import { AtpBaseClient } from "lexicons/api";
@@ -173,8 +174,8 @@ export const wider_release_post = inngest.createFunction(
       postTitle,
       postDescription: docRecord?.description,
       postUrl:
-        pubRecord?.url && docRecord?.path
-          ? `${pubRecord.url.replace(/\/$/, "")}${docRecord.path}`
+        pubRecord?.url && docRecord
+          ? getDocumentURL(docRecord, document_uri, pubRecord)
           : sender.value.pubProps.publicationUrl,
       authorName,
       publishedAtLabel: docRecord?.publishedAt

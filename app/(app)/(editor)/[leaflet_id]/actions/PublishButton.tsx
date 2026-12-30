@@ -1,6 +1,6 @@
 "use client";
 import { publishToPublication } from "actions/publishToPublication";
-import { getPublicationURL } from "src/utils/getPublicationURL";
+import { getDocumentURL } from "src/utils/getPublicationURL";
 import { ActionButton } from "components/ActionBar/ActionButton";
 import {
   PubIcon,
@@ -194,7 +194,7 @@ const UpdateButton = () => {
 
         // Generate URL based on whether it's in a publication or standalone
         let docUrl = pub.publications
-          ? `${getPublicationURL(pub.publications)}/${result.rkey}`
+          ? getDocumentURL(result.record, result.uri, pub.publications)
           : `https://leaflet.pub/p/${identity?.atp_did}/${result.rkey}`;
 
         toaster({

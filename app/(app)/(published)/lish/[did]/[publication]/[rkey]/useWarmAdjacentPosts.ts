@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDocument } from "contexts/DocumentContext";
-import type { ResolvedPrevNext } from "./usePostPrevNext";
+import type { PostLink, ResolvedPrevNext } from "./usePostPrevNext";
 
 // An image that never resolves shouldn't hold speculative work back forever
 const SETTLE_TIMEOUT = 5000;
@@ -22,7 +22,7 @@ const SETTLE_TIMEOUT = 5000;
 export function useWarmAdjacentPosts(
   enabled: boolean,
   prevNext: ResolvedPrevNext | undefined,
-  hrefFor: (uri: string) => string,
+  hrefFor: (post: PostLink) => string,
 ) {
   const { uri } = useDocument();
   const router = useRouter();
@@ -32,8 +32,8 @@ export function useWarmAdjacentPosts(
     if (!settled || !enabled || !prevNext) return;
 
     for (const target of [
-      prevNext.next?.uri,
-      prevNext.prev?.uri,
+      prevNext.next,
+      prevNext.prev,
       prevNext.nextPreload,
       prevNext.prevPreload,
     ]) {

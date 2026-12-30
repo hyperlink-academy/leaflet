@@ -35,8 +35,7 @@ export const PostPrevNextButtons = (props: {
     return null;
 
   const posts = loading ? PLACEHOLDER_POSTS : prevNext;
-  const getPostLink = (post: PostRef) =>
-    loading ? undefined : hrefFor(post.uri);
+  const getPostLink = (post: PostRef) => (loading ? undefined : hrefFor(post));
   const arrowColor = loading ? "text-border" : "";
 
   let prevPost = props.showPrevNext ? posts?.prev : undefined;
