@@ -15,6 +15,8 @@ import {
   ColorToRGB,
   ColorToRGBA,
 } from "components/ThemeManager/colorToLexicons";
+import { darkThemeFromFacts } from "components/ThemeManager/darkThemeFromFacts";
+import { themeDarkToLexicon } from "components/ThemeManager/themeColors";
 import type { ProcessBlocksToPagesHooks } from "src/utils/factsToPagesRecord";
 import type { GatedImageStore } from "src/utils/gatedDocumentImages";
 import { ResponseType, XRPCError } from "@atproto/xrpc";
@@ -193,6 +195,7 @@ export async function extractThemeFromFacts(
   const primary = color("theme/primary");
   const accentBackground = color("theme/accent-background");
   const accentText = color("theme/accent-text");
+  const dark = darkThemeFromFacts(scan, root_entity);
   const showPageBackground = !scan.eav(
     root_entity,
     "theme/card-border-hidden",
@@ -218,6 +221,11 @@ export async function extractThemeFromFacts(
   if (primary) theme.primary = ColorToRGB(primary);
   if (accentBackground) theme.accentBackground = ColorToRGB(accentBackground);
   if (accentText) theme.accentText = ColorToRGB(accentText);
+  if (dark)
+    theme.dark = {
+      $type: "pub.leaflet.publication#darkTheme",
+      ...themeDarkToLexicon(dark),
+    };
   if (headingFont) theme.headingFont = headingFont.data.value;
   if (bodyFont) theme.bodyFont = bodyFont.data.value;
 

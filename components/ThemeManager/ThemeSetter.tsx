@@ -8,11 +8,13 @@ import {
   PageThemePickers,
 } from "./Pickers/PageThemePickers";
 import { PageWidthSetter } from "./Pickers/PageWidthSetter";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ReplicacheMutators, useEntity, useReplicache } from "src/replicache";
 import { Replicache } from "replicache";
 import { FilterAttributes } from "src/replicache/attributes";
 import { colorToString } from "components/ThemeManager/useColorAttribute";
+import { ThemeSchemeTabs } from "./ThemeSchemeTabs";
+import { useHomeThemeEditor, useLeafletThemeEditor } from "./useThemeEditor";
 import { useEntitySetContext } from "components/EntitySetProvider";
 import { ActionButton } from "components/ActionBar/ActionButton";
 import { CheckboxChecked } from "components/Icons/CheckboxChecked";
@@ -83,10 +85,11 @@ export const ThemeSetterContent = (props: {
   entityID: string;
   home?: boolean;
 }) => {
-  let { rep } = useReplicache();
   let { data: pub } = useLeafletPublicationData();
+  let leafletEditor = useLeafletThemeEditor(props.entityID);
+  let homeEditor = useHomeThemeEditor(props.entityID);
+  let editor = props.home ? homeEditor : leafletEditor;
 
-  // I need to get these variables from replicache and then write them to the DB. I also need to parse them into a state that can be used here.
   let permission = useEntitySetContext().permissions.write;
   let leafletBGImage = useEntity(props.entityID, "theme/background-image");
   let leafletBGRepeat = useEntity(
@@ -97,13 +100,9 @@ export const ThemeSetterContent = (props: {
   let [openPicker, setOpenPicker] = useState<pickers>(
     props.home === true ? "leaflet" : "null",
   );
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
-
   if (!permission) return null;
   if (pub?.publications) return null;
-  return (
+  let content = (
     <div className="themeSetterContent flex flex-col w-full overflow-y-scroll no-scrollbar">
       {!props.home && (
         <PageWidthSetter
@@ -119,6 +118,7 @@ export const ThemeSetterContent = (props: {
           <div className="bgPickerBody w-full flex flex-col gap-2 p-2 mt-1 border border-[#CCCCCC] rounded-md text-[#272727]">
             <LeafletBackgroundPicker
               entityID={props.entityID}
+              editor={editor}
               openPicker={openPicker}
               setOpenPicker={setOpenPicker}
             />
@@ -146,6 +146,7 @@ export const ThemeSetterContent = (props: {
       >
         <PageThemePickers
           entityID={props.entityID}
+          editor={editor}
           openPicker={openPicker}
           setOpenPicker={(pickers) => setOpenPicker(pickers)}
           home={props.home}
@@ -153,7 +154,7 @@ export const ThemeSetterContent = (props: {
         <div className="flex flex-col -gap-[6px]">
           <div className={`flex flex-col z-10  -mb-[6px] `}>
             <AccentPickers
-              entityID={props.entityID}
+              editor={editor}
               openPicker={openPicker}
               setOpenPicker={(pickers) => setOpenPicker(pickers)}
             />
@@ -178,6 +179,11 @@ export const ThemeSetterContent = (props: {
       </div>
       {!props.home && <WatermarkSetter entityID={props.entityID} />}
     </div>
+  );
+  return (
+    <ThemeSchemeTabs state={editor} personal={props.home}>
+      {content}
+    </ThemeSchemeTabs>
   );
 };
 

@@ -1,6 +1,12 @@
 "use client";
 
-import { createContext, CSSProperties, useContext, useEffect } from "react";
+import {
+  createContext,
+  CSSProperties,
+  useContext,
+  useEffect,
+  useMemo,
+} from "react";
 
 // Context for cardBorderHidden
 export const CardBorderHiddenContext = createContext<boolean>(false);
@@ -15,11 +21,7 @@ const HasBackgroundImageContext = createContext<boolean>(false);
 function useHasBackgroundImageContext() {
   return useContext(HasBackgroundImageContext);
 }
-import {
-  colorToString,
-  useColorAttribute,
-  useColorAttributeNullable,
-} from "./useColorAttribute";
+import { colorToString, useColorAttribute } from "./useColorAttribute";
 import { Color as AriaColor, parseColor } from "react-aria-components";
 
 import { useEntity } from "src/replicache";
@@ -28,7 +30,9 @@ import {
   PublicationBackgroundProvider,
   PublicationThemeProvider,
 } from "./PublicationThemeProvider";
-import { compareColors } from "./themeUtils";
+import type { ThemeColors } from "./themeColors";
+import { useDarkThemeColors, usePageColors } from "./useThemeColors";
+import { pageThemeVariables, themeVariables } from "./themeVariables";
 import {
   getFontConfig,
   getGoogleFontsUrl,
@@ -36,15 +40,6 @@ import {
   getFontBaseSize,
   defaultFontId,
 } from "src/fonts";
-
-// define a function to set an Aria Color to a CSS Variable in RGB
-function setCSSVariableToColor(
-  el: HTMLElement,
-  name: string,
-  value: AriaColor,
-) {
-  el?.style.setProperty(name, colorToString(value, "rgb"));
-}
 
 //Create a wrapper that applies a theme to each page
 export function ThemeProvider(props: {
@@ -75,6 +70,24 @@ export function LeafletThemeProvider(props: {
   initialHeadingFontId?: string;
   initialBodyFontId?: string;
 }) {
+  let theme = useLeafletTheme(props);
+
+  return (
+    <CardBorderHiddenContext.Provider value={!theme.showPageBackground}>
+      <HasBackgroundImageContext.Provider value={theme.hasBackgroundImage}>
+        <BaseThemeProvider local={props.local} {...theme}>
+          {props.children}
+        </BaseThemeProvider>
+      </HasBackgroundImageContext.Provider>
+    </CardBorderHiddenContext.Provider>
+  );
+}
+
+export function useLeafletTheme(props: {
+  entityID: string | null;
+  initialHeadingFontId?: string;
+  initialBodyFontId?: string;
+}) {
   let bgLeaflet = useColorAttribute(props.entityID, "theme/page-background");
   let bgPage = useColorAttribute(props.entityID, "theme/card-background");
   let cardBorderHiddenValue = useEntity(
@@ -92,6 +105,7 @@ export function LeafletThemeProvider(props: {
 
   let accent1 = useColorAttribute(props.entityID, "theme/accent-background");
   let accent2 = useColorAttribute(props.entityID, "theme/accent-text");
+  let dark = useDarkThemeColors(props.entityID);
 
   let pageWidth = useEntity(props.entityID, "theme/page-width");
   // Use initial font IDs as fallback until Replicache syncs
@@ -102,40 +116,33 @@ export function LeafletThemeProvider(props: {
     useEntity(props.entityID, "theme/body-font")?.data.value ??
     props.initialBodyFontId;
 
-  return (
-    <CardBorderHiddenContext.Provider value={!!cardBorderHiddenValue}>
-      <HasBackgroundImageContext.Provider value={hasBackgroundImage}>
-        <BaseThemeProvider
-          local={props.local}
-          bgLeaflet={bgLeaflet}
-          bgPage={bgPage}
-          primary={primary}
-          highlight2={highlight2}
-          highlight3={highlight3}
-          highlight1={highlight1?.data.value}
-          accent1={accent1}
-          accent2={accent2}
-          showPageBackground={showPageBackground}
-          pageWidth={pageWidth?.data.value}
-          hasBackgroundImage={hasBackgroundImage}
-          headingFontId={headingFontId}
-          bodyFontId={bodyFontId}
-        >
-          {props.children}
-        </BaseThemeProvider>
-      </HasBackgroundImageContext.Provider>
-    </CardBorderHiddenContext.Provider>
-  );
+  return {
+    bgLeaflet,
+    bgPage,
+    primary,
+    highlight1: highlight1?.data.value,
+    highlight2,
+    highlight3,
+    accent1,
+    accent2,
+    dark,
+    showPageBackground,
+    pageWidth: pageWidth?.data.value,
+    hasBackgroundImage,
+    headingFontId,
+    bodyFontId,
+  };
 }
 
 // handles setting all the Aria Color values to CSS Variables and wrapping the page the theme providers
 export const BaseThemeProvider = ({
   local,
   bgLeaflet,
-  bgPage: bgPageProp,
+  bgPage,
   primary,
   accent1,
   accent2,
+  dark,
   highlight1,
   highlight2,
   highlight3,
@@ -155,6 +162,7 @@ export const BaseThemeProvider = ({
   primary: AriaColor;
   accent1: AriaColor;
   accent2: AriaColor;
+  dark?: ThemeColors;
   highlight1?: string;
   highlight2: AriaColor;
   highlight3: AriaColor;
@@ -164,57 +172,6 @@ export const BaseThemeProvider = ({
   className?: string;
   children: React.ReactNode;
 }) => {
-  // When showPageBackground is false and there's no background image,
-  // pageBg should inherit from leafletBg
-  const bgPage =
-    !showPageBackground && !hasBackgroundImage ? bgLeaflet : bgPageProp;
-
-  let accentContrast;
-  let bgRef = colorToString(showPageBackground ? bgPage : bgLeaflet, "rgb");
-  let primaryStr = colorToString(primary, "rgb");
-
-  let sortedAccents = [accent1, accent2].sort((a, b) => {
-    // sort accents by contrast against the background
-    return (
-      compareColors(colorToString(b, "rgb"), bgRef).distance -
-      compareColors(colorToString(a, "rgb"), bgRef).distance
-    );
-  });
-
-  let bestVsText = compareColors(
-    colorToString(sortedAccents[0], "rgb"),
-    primaryStr,
-  );
-  let altVsBg = compareColors(colorToString(sortedAccents[1], "rgb"), bgRef);
-
-  if (
-    // if the contrast-y accent is too similar to text color
-    // (close in distance AND not distinguishable by hue/chroma)
-    bestVsText.distance < 0.15 &&
-    bestVsText.chromaDiff < 0.05 &&
-    // and if the other accent is different enough from the background
-    altVsBg.distance > 0.31
-  ) {
-    //then choose the less contrast-y accent
-    accentContrast = sortedAccents[1];
-  } else {
-    // otherwise, choose the more contrast-y option
-    accentContrast = sortedAccents[0];
-  }
-
-  // Check if the accent contrast color is visually similar to the text color.
-  // We check both overall OKLab distance AND chroma (hue/saturation) difference
-  // because dark colors are compressed in OKLab lightness — a dark blue accent
-  // vs black text can have a small OKLab distance yet be clearly distinguishable
-  // by hue. If the chroma difference is significant, the colors are visually
-  // distinct and don't need an underline to tell them apart.
-  let accentVsText = compareColors(
-    colorToString(accentContrast, "rgb"),
-    primaryStr,
-  );
-  let accentContrastSimilarToText =
-    accentVsText.distance < 0.45 && accentVsText.chromaDiff < 0.05;
-
   // Get font configs for CSS variables.
   // When using the default font (Quattro), use var(--font-quattro) which is
   // always available via next/font/local in layout.tsx, rather than the raw
@@ -292,118 +249,76 @@ export const BaseThemeProvider = ({
     bodyFontConfig.fontFamily,
   ]);
 
+  let variables = useMemo(
+    () => ({
+      ...themeVariables(
+        { bgLeaflet, bgPage, primary, accent1, accent2 },
+        dark,
+        { showPageBackground, hasBackgroundImage },
+      ),
+      //highlight 1 is special because its default value is a calculated value
+      "--highlight-1": highlight1
+        ? `rgb(${colorToString(parseColor(`hsba(${highlight1})`), "rgb")})`
+        : "color-mix(in oklab, rgb(var(--accent-contrast)), rgb(var(--bg-page)) 75%)",
+      "--highlight-2": colorToString(highlight2, "rgb"),
+      "--highlight-3": colorToString(highlight3, "rgb"),
+      "--page-width-setting": String(pageWidth || 624),
+      "--theme-heading-font": headingFontValue,
+      "--theme-font": bodyFontValue,
+    }),
+    [
+      bgLeaflet,
+      bgPage,
+      primary,
+      accent1,
+      accent2,
+      dark,
+      showPageBackground,
+      hasBackgroundImage,
+      highlight1,
+      highlight2,
+      highlight3,
+      pageWidth,
+      headingFontValue,
+      bodyFontValue,
+    ],
+  );
+
+  // Also published at :root so surfaces portaled out of .leafletWrapper
+  // (modals) can pick the theme up. Nothing in the app chrome reads the font
+  // variables, so this doesn't leak the theme font into the UI.
   useEffect(() => {
     if (local) return;
-    let el = document.querySelector(":root") as HTMLElement;
-    if (!el) return;
-    setCSSVariableToColor(el, "--bg-leaflet", bgLeaflet);
-    setCSSVariableToColor(el, "--bg-page", bgPage);
-    document.body.style.backgroundColor = `rgb(${colorToString(bgLeaflet, "rgb")})`;
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", `rgb(${colorToString(bgLeaflet, "rgb")})`);
-    el?.style.setProperty(
-      "--bg-page-alpha",
-      bgPage.getChannelValue("alpha").toString(),
-    );
-    setCSSVariableToColor(el, "--primary", primary);
-
-    setCSSVariableToColor(el, "--highlight-2", highlight2);
-    setCSSVariableToColor(el, "--highlight-3", highlight3);
-
-    //highlight 1 is special because its default value is a calculated value
-    if (highlight1) {
-      let color = parseColor(`hsba(${highlight1})`);
-      el?.style.setProperty(
-        "--highlight-1",
-        `rgb(${colorToString(color, "rgb")})`,
-      );
-    } else {
-      el?.style.setProperty(
-        "--highlight-1",
-        "color-mix(in oklab, rgb(var(--accent-contrast)), rgb(var(--bg-page)) 75%)",
-      );
+    let el = document.documentElement;
+    for (let [name, value] of Object.entries(variables)) {
+      if (value) el.style.setProperty(name, value);
+      else el.style.removeProperty(name);
     }
-    setCSSVariableToColor(el, "--accent-1", accent1);
-    setCSSVariableToColor(el, "--accent-2", accent2);
-    el?.style.setProperty(
-      "--accent-contrast",
-      colorToString(accentContrast, "rgb"),
-    );
-    el?.style.setProperty(
-      "--accent-1-is-contrast",
-      accentContrast === accent1 ? "1" : "0",
-    );
-    el?.style.setProperty(
-      "--accent-contrast-similar-to-text",
-      accentContrastSimilarToText ? "1" : "0",
-    );
-    el?.style.setProperty(
-      "--link-underline",
-      accentContrastSimilarToText ? "underline" : "none",
-    );
+    document.body.style.backgroundColor = "rgb(var(--bg-leaflet))";
+  }, [local, variables]);
 
-    // Set page width CSS variable
-    el?.style.setProperty(
-      "--page-width-setting",
-      (pageWidth || 624).toString(),
-    );
+  useEffect(() => {
+    if (local) return;
+    let prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+    let update = () => {
+      let color = (prefersDark.matches && dark?.bgLeaflet) || bgLeaflet;
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", `rgb(${colorToString(color, "rgb")})`);
+    };
+    update();
+    prefersDark.addEventListener("change", update);
+    return () => prefersDark.removeEventListener("change", update);
+  }, [local, bgLeaflet, dark]);
 
-    // Also publish the theme fonts at :root so surfaces portaled out of
-    // .leafletWrapper (modals) can pick them up. Nothing in the app chrome
-    // reads these variables, so this doesn't leak the theme font into the UI.
-    for (let [name, value] of [
-      ["--theme-heading-font", headingFontValue],
-      ["--theme-font", bodyFontValue],
-    ] as const) {
-      if (value) el?.style.setProperty(name, value);
-      else el?.style.removeProperty(name);
-    }
-  }, [
-    local,
-    headingFontValue,
-    bodyFontValue,
-    bgLeaflet,
-    bgPage,
-    primary,
-    highlight1,
-    highlight2,
-    highlight3,
-    accent1,
-    accent2,
-    accentContrast,
-    accentContrastSimilarToText,
-    pageWidth,
-  ]);
   return (
     <div
       className={`leafletWrapper w-full text-primary h-full min-h-fit flex flex-col bg-center items-stretch ${className || ""}`}
       style={
         {
-          "--bg-leaflet": colorToString(bgLeaflet, "rgb"),
-          "--bg-page": colorToString(bgPage, "rgb"),
-          "--bg-page-alpha": bgPage.getChannelValue("alpha"),
-          "--primary": colorToString(primary, "rgb"),
-          "--accent-1": colorToString(accent1, "rgb"),
-          "--accent-2": colorToString(accent2, "rgb"),
-          "--accent-contrast": colorToString(accentContrast, "rgb"),
-          "--accent-1-is-contrast": accentContrast === accent1 ? 1 : 0,
-          "--accent-contrast-similar-to-text": accentContrastSimilarToText
-            ? 1
-            : 0,
-          "--link-underline": accentContrastSimilarToText
-            ? "underline"
-            : "none",
-          "--highlight-1": highlight1
-            ? `rgb(${colorToString(parseColor(`hsba(${highlight1})`), "rgb")})`
-            : "color-mix(in oklab, rgb(var(--accent-contrast)), rgb(var(--bg-page)) 75%)",
-          "--highlight-2": colorToString(highlight2, "rgb"),
-          "--highlight-3": colorToString(highlight3, "rgb"),
-          "--page-width-setting": pageWidth || 624,
+          ...variables,
           "--page-width-unitless": pageWidth || 624,
           "--page-width-units": `min(${pageWidth || 624}px, calc(var(--leaflet-layout-width, 100vw) - 12px))`,
-          "--theme-heading-font": headingFontValue,
-          "--theme-font": bodyFontValue,
           "--theme-font-base-size": bodyFontBaseSize
             ? `${bodyFontBaseSize}px`
             : undefined,
@@ -434,53 +349,13 @@ export function CardThemeProvider(props: {
   entityID: string;
   children: React.ReactNode;
 }) {
-  let bgPage = useColorAttributeNullable(
-    props.entityID,
-    "theme/card-background",
-  );
-  let primary = useColorAttributeNullable(props.entityID, "theme/primary");
-  let accent1 = useColorAttributeNullable(
-    props.entityID,
-    "theme/accent-background",
-  );
-  let accent2 = useColorAttributeNullable(props.entityID, "theme/accent-text");
-  let accentContrast =
-    bgPage && accent1 && accent2
-      ? [accent1, accent2].sort((a, b) => {
-          let bgStr = colorToString(bgPage, "rgb");
-          return (
-            compareColors(colorToString(b, "rgb"), bgStr).distance -
-            compareColors(colorToString(a, "rgb"), bgStr).distance
-          );
-        })[0]
-      : null;
+  let { own, dark } = usePageColors(props.entityID);
 
   return (
     <CardThemeProviderContext.Provider value={props.entityID}>
       <div
         className="contents text-primary"
-        style={
-          {
-            "--accent-1": accent1
-              ? colorToString(accent1, "rgb")
-              : "var(--leaflet-accent-1)",
-            "--accent-2": accent2
-              ? colorToString(accent2, "rgb")
-              : "var(--leaflet-accent-2)",
-            "--accent-contrast": accentContrast
-              ? colorToString(accentContrast, "rgb")
-              : "var(--leaflet-accent-contrast)",
-            "--bg-page": bgPage
-              ? colorToString(bgPage, "rgb")
-              : "var(--leaflet-bg-page)",
-            "--bg-page-alpha": bgPage
-              ? bgPage.getChannelValue("alpha")
-              : "var(--leaflet-bg-page-alpha)",
-            "--primary": primary
-              ? colorToString(primary, "rgb")
-              : "var(--leaflet-primary)",
-          } as CSSProperties
-        }
+        style={pageThemeVariables(own, dark) as CSSProperties}
       >
         {props.children}
       </div>

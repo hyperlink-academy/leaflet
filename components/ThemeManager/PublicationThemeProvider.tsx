@@ -5,7 +5,7 @@ import { useEntity } from "src/replicache";
 import { useColorAttribute, colorToString } from "./useColorAttribute";
 import { BaseThemeProvider, CardBorderHiddenContext } from "./ThemeProvider";
 import { AtUri } from "@atproto/api";
-import { PubLeafletPublication, PubLeafletThemeColor } from "lexicons/api";
+import { PubLeafletPublication } from "lexicons/api";
 import type * as SiteStandardThemeBasic from "lexicons/api/types/site/standard/theme/basic";
 import { resolvePublicationTheme } from "lexicons/src/normalize";
 import {
@@ -14,6 +14,7 @@ import {
 } from "app/(app)/(identity)/lish/[did]/[publication]/dashboard/PublicationSWRProvider";
 import { blobRefToSrc } from "src/utils/blobRefToSrc";
 import { PubThemeDefaults } from "./themeDefaults";
+import { lexiconToColor, themeDarkColors } from "./themeColors";
 
 type PubThemeSource =
   | {
@@ -25,32 +26,14 @@ type PubThemeSource =
 
 // Default page background for standalone leaflets (matches editor default)
 const StandalonePageBackground = "#FFFFFF";
-function parseThemeColor(
-  c: PubLeafletThemeColor.Rgb | PubLeafletThemeColor.Rgba,
-) {
-  if (c.$type === "pub.leaflet.theme.color#rgba") {
-    return parseColor(`rgba(${c.r}, ${c.g}, ${c.b}, ${c.a / 100})`);
-  }
-  return parseColor(`rgb(${c.r}, ${c.g}, ${c.b})`);
-}
 
 let useColor = (
   theme: PubLeafletPublication.Record["theme"] | null | undefined,
   c: keyof typeof PubThemeDefaults,
 ) => {
-  return useMemo(() => {
-    let v = theme?.[c];
-    if (isColor(v)) {
-      return parseThemeColor(v);
-    } else return parseColor(PubThemeDefaults[c]);
-  }, [theme?.[c]]);
-};
-let isColor = (
-  c: any,
-): c is PubLeafletThemeColor.Rgb | PubLeafletThemeColor.Rgba => {
-  return (
-    c?.$type === "pub.leaflet.theme.color#rgb" ||
-    c?.$type === "pub.leaflet.theme.color#rgba"
+  return useMemo(
+    () => lexiconToColor(theme?.[c]) ?? parseColor(PubThemeDefaults[c]),
+    [theme?.[c]],
   );
 };
 
@@ -153,12 +136,7 @@ export function PublicationThemeWrapper(props: {
   enabled?: boolean;
   children: React.ReactNode;
 }) {
-  let isStandalone = !props.pubRecord;
-  let themeSource =
-    props.pubRecord?.theme || props.pubRecord?.basicTheme
-      ? props.pubRecord
-      : props.postRecord;
-  let theme = usePubTheme(themeSource, isStandalone);
+  let theme = usePostTheme(props.postRecord, props.pubRecord);
 
   if (props.enabled === false) return <>{props.children}</>;
   return (
@@ -168,6 +146,15 @@ export function PublicationThemeWrapper(props: {
       </BaseThemeProvider>
     </CardBorderHiddenContext.Provider>
   );
+}
+
+export function usePostTheme(
+  postRecord: PubThemeSource,
+  pubRecord: PubThemeSource,
+) {
+  let source =
+    pubRecord?.theme || pubRecord?.basicTheme ? pubRecord : postRecord;
+  return usePubTheme(source, !pubRecord);
 }
 
 export function WithPublicationTheme({
@@ -222,6 +209,7 @@ export const usePubTheme = (
 
   let accent1 = useColor(theme, "accentBackground");
   let accent2 = useColor(theme, "accentText");
+  let dark = useMemo(() => themeDarkColors(theme?.dark), [theme?.dark]);
 
   let highlight1 = useEntity(null, "theme/highlight-1")?.data.value;
   let highlight2 = useColorAttribute(null, "theme/highlight-2");
@@ -236,6 +224,7 @@ export const usePubTheme = (
     primary,
     accent1,
     accent2,
+    dark,
     highlight1,
     highlight2,
     highlight3,

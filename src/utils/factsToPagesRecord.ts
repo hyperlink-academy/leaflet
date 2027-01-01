@@ -65,6 +65,8 @@ import {
   ColorToRGB,
   ColorToRGBA,
 } from "components/ThemeManager/colorToLexicons";
+import { darkPageFromFacts } from "components/ThemeManager/darkThemeFromFacts";
+import { pageDarkToLexicon } from "components/ThemeManager/themeColors";
 import { ThemeDefaults } from "components/ThemeManager/themeUtils";
 import { parseColor } from "@react-stately/color";
 
@@ -787,7 +789,15 @@ export async function processBlocksToPages(opts: {
     const primary = color("theme/primary");
     const accentBackground = color("theme/accent-background");
     const accentText = color("theme/accent-text");
-    if (!pageBackground && !primary && !accentBackground && !accentText) return;
+    const dark = darkPageFromFacts(scan, pageID);
+    if (
+      !pageBackground &&
+      !primary &&
+      !accentBackground &&
+      !accentText &&
+      !dark
+    )
+      return;
     return {
       $type: "pub.leaflet.theme.page",
       ...(pageBackground && { pageBackground: ColorToRGBA(pageBackground) }),
@@ -796,6 +806,12 @@ export async function processBlocksToPages(opts: {
         accentBackground: ColorToRGB(accentBackground),
       }),
       ...(accentText && { accentText: ColorToRGB(accentText) }),
+      ...(dark && {
+        dark: {
+          $type: "pub.leaflet.theme.page#dark" as const,
+          ...pageDarkToLexicon(dark),
+        },
+      }),
     };
   }
 

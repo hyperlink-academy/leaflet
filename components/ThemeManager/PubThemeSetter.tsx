@@ -15,6 +15,14 @@ import { BackgroundPicker } from "./PubPickers/PubBackgroundPickers";
 import { PubAccentPickers } from "./PubPickers/PubAcccentPickers";
 
 import { ColorToRGB, ColorToRGBA } from "./colorToLexicons";
+import {
+  startingDarkColors,
+  themeDarkToLexicon,
+  type ThemeColors,
+  type ThemeScheme,
+} from "./themeColors";
+import { ThemeSchemeTabs } from "./ThemeSchemeTabs";
+import type { ThemeSchemeState } from "./useThemeEditor";
 import { useToaster } from "components/Toast";
 import { OAuthErrorMessage, isOAuthSessionError } from "components/OAuthError";
 import { PubPageWidthSetter } from "./PubPickers/PubPageWidthSetter";
@@ -27,22 +35,16 @@ export type ImageState = {
   repeat: number | null;
 };
 
-export type PubThemeColorSet = {
-  bgLeaflet: Color;
-  bgPage: Color;
-  primary: Color;
-  accent1: Color;
-  accent2: Color;
-};
-
 // The state PubThemePickerPanel needs; implemented by usePubThemeEditorState
 // (React state + explicit save) and useDraftPubThemeState (draft leaflet facts).
 export type PubThemePanelState = {
   openPicker: pickers;
   setOpenPicker: (p: pickers) => void;
+  schemes: ThemeSchemeState;
   showPageBackground: boolean;
   setShowPageBackground: (s: boolean) => void;
-  localPubTheme: PubThemeColorSet & {
+  // The colors here and in setTheme are those of the scheme being edited.
+  localPubTheme: ThemeColors & {
     highlight1?: string;
     highlight2: Color;
     highlight3: Color;
@@ -53,8 +55,8 @@ export type PubThemePanelState = {
   };
   setTheme: (
     action:
-      | Partial<PubThemeColorSet>
-      | ((t: Partial<PubThemeColorSet>) => Partial<PubThemeColorSet>),
+      | Partial<ThemeColors>
+      | ((t: Partial<ThemeColors>) => Partial<ThemeColors>),
   ) => void;
   image: ImageState | null;
   setImage: (i: ImageState | null) => void;
@@ -80,11 +82,29 @@ export function usePubThemeEditorState() {
     !!record?.theme?.showPageBackground,
   );
   let {
-    theme: localPubTheme,
-    setTheme,
-    changes,
-    resetChanges,
+    theme: { dark: publishedDark, ...lightTheme },
+    setTheme: setLightTheme,
+    changes: lightChanges,
+    resetChanges: resetLightChanges,
   } = useLocalPubTheme(record?.theme, showPageBackground);
+  let [scheme, setScheme] = useState<ThemeScheme>("light");
+  // Undefined until it is edited, null once it is removed.
+  let [localDark, setLocalDark] = useState<ThemeColors | null>();
+  let dark = localDark === undefined ? publishedDark : localDark;
+  let localPubTheme =
+    scheme === "dark" && dark ? { ...lightTheme, ...dark } : lightTheme;
+  let changes = lightChanges || localDark !== undefined;
+
+  let setTheme: PubThemePanelState["setTheme"] = (action) => {
+    if (scheme === "light") return setLightTheme(action);
+    if (!dark) return;
+    let next = typeof action === "function" ? action(dark) : action;
+    setLocalDark({ ...dark, ...next });
+  };
+  let resetChanges = () => {
+    resetLightChanges();
+    setLocalDark(undefined);
+  };
   let [image, setImage] = useState<ImageState | null>(
     PubLeafletThemeBackgroundImage.isMain(record?.theme?.backgroundImage)
       ? {
@@ -117,17 +137,18 @@ export function usePubThemeEditorState() {
     let result = await updatePublicationTheme({
       uri: pub.uri,
       theme: {
-        pageBackground: ColorToRGBA(localPubTheme.bgPage),
+        pageBackground: ColorToRGBA(lightTheme.bgPage),
         showPageBackground: showPageBackground,
         backgroundColor: image
-          ? ColorToRGBA(localPubTheme.bgLeaflet)
-          : ColorToRGB(localPubTheme.bgLeaflet),
+          ? ColorToRGBA(lightTheme.bgLeaflet)
+          : ColorToRGB(lightTheme.bgLeaflet),
         backgroundRepeat: image?.repeat,
         backgroundImage: image ? image.file : null,
         pageWidth: pageWidth,
-        primary: ColorToRGB(localPubTheme.primary),
-        accentBackground: ColorToRGB(localPubTheme.accent1),
-        accentText: ColorToRGB(localPubTheme.accent2),
+        primary: ColorToRGB(lightTheme.primary),
+        accentBackground: ColorToRGB(lightTheme.accent1),
+        accentText: ColorToRGB(lightTheme.accent2),
+        dark: dark ? themeDarkToLexicon(dark) : undefined,
         headingFont: headingFont,
         bodyFont: bodyFont,
       },
@@ -165,6 +186,13 @@ export function usePubThemeEditorState() {
   return {
     openPicker,
     setOpenPicker,
+    schemes: {
+      scheme,
+      setScheme,
+      hasDark: !!dark,
+      addDark: () => setLocalDark(startingDarkColors(lightTheme)),
+      removeDark: dark ? () => setLocalDark(null) : undefined,
+    },
     pub,
     record,
     mutate,
@@ -223,93 +251,99 @@ export function PubThemePickerPanel(props: { state: PubThemePanelState }) {
           Reset to Published
         </button>
       )}
-      <div className="themeBGLeaflet flex flex-col">
-        <div
-          className={`themeBgPicker flex flex-col gap-0 -mb-[6px] z-10 w-full `}
-        >
-          <PresetThemePicker state={props.state} />
-          <div className="bgPickerBody w-full flex flex-col gap-2 p-2  border border-[#CCCCCC] rounded-md text-[#595959] bg-white">
-            <PubPageWidthSetter
-              pageWidth={pageWidth}
-              setPageWidth={setPageWidth}
-              thisPicker="page-width"
-              openPicker={openPicker}
-              setOpenPicker={setOpenPicker}
+      <ThemeSchemeTabs state={props.state.schemes}>
+        <div className="themeBGLeaflet flex flex-col">
+          <div
+            className={`themeBgPicker flex flex-col gap-0 -mb-[6px] z-10 w-full `}
+          >
+            <PresetThemePicker state={props.state} />
+            <div className="bgPickerBody w-full flex flex-col gap-2 p-2  border border-[#CCCCCC] rounded-md text-[#595959] bg-white">
+              <PubPageWidthSetter
+                pageWidth={pageWidth}
+                setPageWidth={setPageWidth}
+                thisPicker="page-width"
+                openPicker={openPicker}
+                setOpenPicker={setOpenPicker}
+              />
+              <hr className="border-[#CCCCCC] my-0.5" />
+              <BackgroundPicker
+                bgImage={image}
+                setBgImage={setImage}
+                backgroundColor={localPubTheme.bgLeaflet}
+                pageBackground={localPubTheme.bgPage}
+                setPageBackground={(color) => {
+                  setTheme((t) => ({ ...t, bgPage: color }));
+                }}
+                setBackgroundColor={(color) => {
+                  setTheme((t) => ({ ...t, bgLeaflet: color }));
+                }}
+                openPicker={openPicker}
+                setOpenPicker={setOpenPicker}
+                hasPageBackground={!!showPageBackground}
+                setHasPageBackground={setShowPageBackground}
+              />
+            </div>
+
+            <SectionArrow
+              fill="white"
+              stroke="#CCCCCC"
+              className="ml-2 -mt-[1px]"
             />
-            <hr className="border-[#CCCCCC] my-0.5" />
-            <BackgroundPicker
-              bgImage={image}
-              setBgImage={setImage}
-              backgroundColor={localPubTheme.bgLeaflet}
+          </div>
+        </div>
+
+        <div
+          style={{
+            backgroundImage: pubBGImage ? `url(${pubBGImage})` : undefined,
+            backgroundRepeat: leafletBGRepeat ? "repeat" : "no-repeat",
+            backgroundPosition: "center",
+            backgroundSize: !leafletBGRepeat
+              ? "cover"
+              : `calc(${leafletBGRepeat}px / 2 )`,
+          }}
+          className={` relative bg-bg-leaflet px-3 py-4 flex flex-col rounded-md  border border-border `}
+        >
+          <div className={`flex flex-col  gap-3 z-10`}>
+            <PagePickers
               pageBackground={localPubTheme.bgPage}
+              primary={localPubTheme.primary}
               setPageBackground={(color) => {
                 setTheme((t) => ({ ...t, bgPage: color }));
               }}
-              setBackgroundColor={(color) => {
-                setTheme((t) => ({ ...t, bgLeaflet: color }));
+              setPrimary={(color) => {
+                setTheme((t) => ({ ...t, primary: color }));
               }}
               openPicker={openPicker}
-              setOpenPicker={setOpenPicker}
-              hasPageBackground={!!showPageBackground}
-              setHasPageBackground={setShowPageBackground}
+              setOpenPicker={(pickers) => setOpenPicker(pickers)}
+              hasPageBackground={showPageBackground}
+            />
+            <div className="bg-bg-page p-2 rounded-md border border-primary shadow-[0_0_0_1px_rgb(var(--bg-page))] flex flex-col gap-1">
+              <FontPicker
+                label="Heading"
+                value={headingFont}
+                onChange={setHeadingFont}
+              />
+              <FontPicker
+                label="Body"
+                value={bodyFont}
+                onChange={setBodyFont}
+              />
+            </div>
+            <PubAccentPickers
+              accent1={localPubTheme.accent1}
+              setAccent1={(color) => {
+                setTheme((t) => ({ ...t, accent1: color }));
+              }}
+              accent2={localPubTheme.accent2}
+              setAccent2={(color) => {
+                setTheme((t) => ({ ...t, accent2: color }));
+              }}
+              openPicker={openPicker}
+              setOpenPicker={(pickers) => setOpenPicker(pickers)}
             />
           </div>
-
-          <SectionArrow
-            fill="white"
-            stroke="#CCCCCC"
-            className="ml-2 -mt-[1px]"
-          />
         </div>
-      </div>
-
-      <div
-        style={{
-          backgroundImage: pubBGImage ? `url(${pubBGImage})` : undefined,
-          backgroundRepeat: leafletBGRepeat ? "repeat" : "no-repeat",
-          backgroundPosition: "center",
-          backgroundSize: !leafletBGRepeat
-            ? "cover"
-            : `calc(${leafletBGRepeat}px / 2 )`,
-        }}
-        className={` relative bg-bg-leaflet px-3 py-4 flex flex-col rounded-md  border border-border `}
-      >
-        <div className={`flex flex-col  gap-3 z-10`}>
-          <PagePickers
-            pageBackground={localPubTheme.bgPage}
-            primary={localPubTheme.primary}
-            setPageBackground={(color) => {
-              setTheme((t) => ({ ...t, bgPage: color }));
-            }}
-            setPrimary={(color) => {
-              setTheme((t) => ({ ...t, primary: color }));
-            }}
-            openPicker={openPicker}
-            setOpenPicker={(pickers) => setOpenPicker(pickers)}
-            hasPageBackground={showPageBackground}
-          />
-          <div className="bg-bg-page p-2 rounded-md border border-primary shadow-[0_0_0_1px_rgb(var(--bg-page))] flex flex-col gap-1">
-            <FontPicker
-              label="Heading"
-              value={headingFont}
-              onChange={setHeadingFont}
-            />
-            <FontPicker label="Body" value={bodyFont} onChange={setBodyFont} />
-          </div>
-          <PubAccentPickers
-            accent1={localPubTheme.accent1}
-            setAccent1={(color) => {
-              setTheme((t) => ({ ...t, accent1: color }));
-            }}
-            accent2={localPubTheme.accent2}
-            setAccent2={(color) => {
-              setTheme((t) => ({ ...t, accent2: color }));
-            }}
-            openPicker={openPicker}
-            setOpenPicker={(pickers) => setOpenPicker(pickers)}
-          />
-        </div>
-      </div>
+      </ThemeSchemeTabs>
     </div>
   );
 }

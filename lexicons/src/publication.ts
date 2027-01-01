@@ -67,8 +67,31 @@ export const PubLeafletPublication: LexiconDoc = {
         showPageBackground: { type: "boolean", default: false },
         accentBackground: ColorUnion,
         accentText: ColorUnion,
+        dark: {
+          type: "ref",
+          ref: "#darkTheme",
+          description:
+            "Colors for readers whose system is in dark mode. Without them the theme looks the same for everyone.",
+        },
         headingFont: { type: "string", maxLength: 100 },
         bodyFont: { type: "string", maxLength: 100 },
+      },
+    },
+    darkTheme: {
+      type: "object",
+      required: [
+        "backgroundColor",
+        "pageBackground",
+        "primary",
+        "accentBackground",
+        "accentText",
+      ],
+      properties: {
+        backgroundColor: ColorUnion,
+        pageBackground: ColorUnion,
+        primary: ColorUnion,
+        accentBackground: ColorUnion,
+        accentText: ColorUnion,
       },
     },
   },

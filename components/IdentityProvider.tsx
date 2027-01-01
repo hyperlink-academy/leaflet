@@ -26,6 +26,8 @@ import {
 
 export type InterfaceState = {
   dashboards: { [id: string]: DashboardState | undefined };
+  // On unless it is false.
+  readerFollowsPostTheme?: boolean;
 };
 export type Identity = Awaited<ReturnType<typeof getIdentityData>>;
 // Two SWR keys on purpose: dashboard surfaces are seeded server-side with the
@@ -106,7 +108,7 @@ export function IdentityContextProvider(props: {
 }) {
   const initialValue = props.identityPromise
     ? use(props.identityPromise)
-    : (props.initialValue ?? null);
+    : props.initialValue ?? null;
   let { data: identity, mutate } = useSWR("identity", () => getIdentityData(), {
     fallbackData: initialValue,
     revalidateOnFocus: false,

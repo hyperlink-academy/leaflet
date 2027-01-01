@@ -82,6 +82,7 @@ export interface Theme {
     | $Typed<PubLeafletThemeColor.Rgba>
     | $Typed<PubLeafletThemeColor.Rgb>
     | { $type: string }
+  dark?: DarkTheme
   headingFont?: string
   bodyFont?: string
 }
@@ -94,4 +95,38 @@ export function isTheme<V>(v: V) {
 
 export function validateTheme<V>(v: V) {
   return validate<Theme & V>(v, id, hashTheme)
+}
+
+export interface DarkTheme {
+  $type?: 'pub.leaflet.publication#darkTheme'
+  backgroundColor:
+    | $Typed<PubLeafletThemeColor.Rgba>
+    | $Typed<PubLeafletThemeColor.Rgb>
+    | { $type: string }
+  pageBackground:
+    | $Typed<PubLeafletThemeColor.Rgba>
+    | $Typed<PubLeafletThemeColor.Rgb>
+    | { $type: string }
+  primary:
+    | $Typed<PubLeafletThemeColor.Rgba>
+    | $Typed<PubLeafletThemeColor.Rgb>
+    | { $type: string }
+  accentBackground:
+    | $Typed<PubLeafletThemeColor.Rgba>
+    | $Typed<PubLeafletThemeColor.Rgb>
+    | { $type: string }
+  accentText:
+    | $Typed<PubLeafletThemeColor.Rgba>
+    | $Typed<PubLeafletThemeColor.Rgb>
+    | { $type: string }
+}
+
+const hashDarkTheme = 'darkTheme'
+
+export function isDarkTheme<V>(v: V) {
+  return is$typed(v, id, hashDarkTheme)
+}
+
+export function validateDarkTheme<V>(v: V) {
+  return validate<DarkTheme & V>(v, id, hashDarkTheme)
 }

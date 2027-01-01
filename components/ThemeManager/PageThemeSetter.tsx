@@ -1,13 +1,15 @@
 import { useEntity, useReplicache } from "src/replicache";
 import { useEntitySetContext } from "components/EntitySetProvider";
-import { pickers, SectionArrow, setColorAttribute } from "./ThemeSetter";
+import { pickers } from "./ThemeSetter";
+import { ThemeSchemeTabs } from "./ThemeSchemeTabs";
+import { themeColorAttributes } from "./themeColors";
+import { usePageThemeEditor } from "./useThemeEditor";
 
 import {
   SubpageBackgroundPicker,
   PageThemePickers,
 } from "./Pickers/PageThemePickers";
-import { useMemo, useState } from "react";
-import { theme } from "tailwind.config";
+import { useState } from "react";
 import { ButtonPrimary } from "components/Buttons";
 import { PaintSmall } from "components/Icons/PaintSmall";
 import { AccentPickers } from "./Pickers/AccentPickers";
@@ -20,12 +22,9 @@ export const PageThemeSetter = (props: { entityID: string }) => {
   let leafletBGImage = useEntity(rootEntity, "theme/background-image");
   let leafletBGRepeat = useEntity(rootEntity, "theme/background-image-repeat");
 
-  if (!permission) return null;
+  let editor = usePageThemeEditor(props.entityID);
 
-  let { rep } = useReplicache();
-  let set = useMemo(() => {
-    return setColorAttribute(rep, props.entityID);
-  }, [rep, props.entityID]);
+  if (!permission) return null;
 
   return (
     <>
@@ -36,44 +35,50 @@ export const PageThemeSetter = (props: { entityID: string }) => {
         <ResetButton entityID={props.entityID} />
       </div>
 
-      <div
-        className="pageThemeSetterContent bg-bg-leaflet w-80 p-3 pb-0 flex flex-col gap-4 rounded-md -mb-1"
-        style={{
-          backgroundImage: leafletBGImage
-            ? `url(${leafletBGImage.data.src})`
-            : undefined,
-          backgroundPosition: "center",
-          backgroundRepeat: leafletBGRepeat ? "repeat" : "no-repeat",
-          backgroundSize: !leafletBGRepeat
-            ? "cover"
-            : `calc(${leafletBGRepeat.data.value}px / 2 )`,
-        }}
-      >
-        <div
-          className="pageThemeBG flex flex-col gap-2 h-full text-primary bg-bg-leaflet p-2 rounded-md border border-primary shadow-[0_0_0_1px_rgb(var(--bg-page))]"
-          style={{ backgroundColor: "rgba(var(--bg-page), 0.6)" }}
-        >
-          <SubpageBackgroundPicker
-            entityID={props.entityID}
-            openPicker={openPicker}
-            setOpenPicker={setOpenPicker}
-          />
-        </div>
+      <div className="w-80 max-w-full">
+        <ThemeSchemeTabs state={editor}>
+          <div
+            className="pageThemeSetterContent bg-bg-leaflet p-3 pb-0 flex flex-col gap-4 rounded-md -mb-1"
+            style={{
+              backgroundImage: leafletBGImage
+                ? `url(${leafletBGImage.data.src})`
+                : undefined,
+              backgroundPosition: "center",
+              backgroundRepeat: leafletBGRepeat ? "repeat" : "no-repeat",
+              backgroundSize: !leafletBGRepeat
+                ? "cover"
+                : `calc(${leafletBGRepeat.data.value}px / 2 )`,
+            }}
+          >
+            <div
+              className="pageThemeBG flex flex-col gap-2 h-full text-primary bg-bg-leaflet p-2 rounded-md border border-primary shadow-[0_0_0_1px_rgb(var(--bg-page))]"
+              style={{ backgroundColor: "rgba(var(--bg-page), 0.6)" }}
+            >
+              <SubpageBackgroundPicker
+                entityID={props.entityID}
+                editor={editor}
+                openPicker={openPicker}
+                setOpenPicker={setOpenPicker}
+              />
+            </div>
 
-        <div className="flex flex-col  z-10">
-          <PageThemePickers
-            entityID={props.entityID}
-            openPicker={openPicker}
-            setOpenPicker={(pickers) => setOpenPicker(pickers)}
-            hideFonts
-          />
-        </div>
-        <AccentPickers
-          entityID={props.entityID}
-          openPicker={openPicker}
-          setOpenPicker={(pickers) => setOpenPicker(pickers)}
-        />
-        <SamplePage entityID={props.entityID} />
+            <div className="flex flex-col  z-10">
+              <PageThemePickers
+                entityID={props.entityID}
+                editor={editor}
+                openPicker={openPicker}
+                setOpenPicker={(pickers) => setOpenPicker(pickers)}
+                hideFonts
+              />
+            </div>
+            <AccentPickers
+              editor={editor}
+              openPicker={openPicker}
+              setOpenPicker={(pickers) => setOpenPicker(pickers)}
+            />
+            <SamplePage entityID={props.entityID} />
+          </div>
+        </ThemeSchemeTabs>
       </div>
     </>
   );
@@ -94,6 +99,7 @@ const ResetButton = (props: { entityID: string }) => {
             "theme/card-background",
             "theme/accent-background",
             "theme/accent-text",
+            ...Object.values(themeColorAttributes.dark),
             "theme/card-background-image",
             "theme/card-background-image-repeat",
             "theme/card-background-image-opacity",
